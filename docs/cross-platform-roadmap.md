@@ -251,3 +251,19 @@ Path checks cannot prevent a concurrent rename, reparse-point replacement or
 hardlink access by themselves. Handle-relative operations, file identity checks,
 Windows ACLs and separate conformance tests for read/write/recursive operations
 remain required before claiming native filesystem support.
+
+### Isolated Windows handle-verified read
+
+The native read prototype opens an existing root directory and file with
+`CreateFileW`, rejects reparse handles and non-disk objects, validates the
+normalized handle paths, volume and file identity, and rejects files with more
+than one hardlink. It reads at most 1 MiB from the verified file handle itself,
+without reopening the path, and checks identity and paths again before returning.
+The file handle denies write/delete sharing. Native tests cover bounded reads,
+Unicode filenames, empty files, out-of-scope files, hardlinks and symlinks.
+This does not establish race-free directory traversal or ACL confinement:
+ancestor replacement, privileged local actors, mapped writes and filesystem
+specific identity semantics remain separate gates. Root directories must be
+operator-protected. No remote filesystem endpoint, mutation or command cwd
+is enabled by this slice.
+References: https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfinalpathnamebyhandlew and https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew.

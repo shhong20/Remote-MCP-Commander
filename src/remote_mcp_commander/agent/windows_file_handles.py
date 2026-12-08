@@ -1,0 +1,187 @@
+"""Isolated, bounded Windows read-only file handle validation."""
+from __future__ import annotations
+
+import ctypes
+import os
+import stat
+from contextlib import contextmanager
+from ctypes import wintypes
+from dataclasses import dataclass
+from pathlib import Path
+
+from remote_mcp_commander.agent.windows_paths import (
+    parse_local_windows_path,
+    resolve_existing_windows_path,
+)
+
+_GENERIC_READ = 0x80000000
+_FILE_READ_ATTRIBUTES = 0x80
+_FILE_SHARE_READ = 1
+_FILE_SHARE_WRITE = 2
+_OPEN_EXISTING = 3
+_OPEN_REPARSE_POINT = 0x00200000
+_BACKUP_SEMANTICS = 0x02000000
+_INVALID_HANDLE = ctypes.c_void_p(-1).value
+_FILE_TYPE_DISK = 1
+_MAX_READ = 1048576
+
+
+class _FileInformation(ctypes.Structure):
+    _fields_ = [
+        ("dwFileAttributes", wintypes.DWORD),
+        ("ftCreationTime", wintypes.FILETIME),
+        ("ftLastAccessTime", wintypes.FILETIME),
+        ("ftLastWriteTime", wintypes.FILETIME),
+        *[(name, wintypes.DWORD) for name in (
+            "dwVolumeSerialNumber", "nFileSizeHigh", "nFileSizeLow",
+            "nNumberOfLinks", "nFileIndexHigh", "nFileIndexLow",
+        )],
+    ]
+
+
+@dataclass(frozen=True)
+class FileIdentity:
+    volume: int
+    index: int
+    size: int
+    links: int
+    attributes: int
+
+
+@dataclass(frozen=True)
+class VerifiedRead:
+    path: str
+    identity: FileIdentity
+    data: bytes
+    eof: bool
+
+
+def _kernel32():
+    if os.name != "nt":
+        raise OSError("Windows file handles are unavailable")
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    signatures = {
+        "CreateFileW": (
+            [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+             wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE], wintypes.HANDLE,
+        ),
+        "CloseHandle": ([wintypes.HANDLE], wintypes.BOOL),
+        "GetFileType": ([wintypes.HANDLE], wintypes.DWORD),
+        "GetFileInformationByHandle": (
+            [wintypes.HANDLE, ctypes.POINTER(_FileInformation)], wintypes.BOOL,
+        ),
+        "GetFinalPathNameByHandleW": (
+            [wintypes.HANDLE, wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD], wintypes.DWORD,
+        ),
+        "ReadFile": (
+            [wintypes.HANDLE, ctypes.c_void_p, wintypes.DWORD,
+             ctypes.POINTER(wintypes.DWORD), ctypes.c_void_p], wintypes.BOOL,
+        ),
+    }
+    for name, (arguments, result) in signatures.items():
+        function = getattr(kernel, name)
+        function.argtypes = arguments
+        function.restype = result
+    return kernel
+
+
+@contextmanager
+def _open_handle(kernel, path: Path, *, directory: bool):
+    access = _FILE_READ_ATTRIBUTES if directory else _GENERIC_READ
+    share = _FILE_SHARE_READ | _FILE_SHARE_WRITE if directory else _FILE_SHARE_READ
+    flags = _OPEN_REPARSE_POINT | (_BACKUP_SEMANTICS if directory else 0)
+    handle = kernel.CreateFileW(str(path), access, share, None, _OPEN_EXISTING, flags, None)
+    if handle is None or handle == _INVALID_HANDLE:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        yield handle
+    finally:
+        if not kernel.CloseHandle(handle):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+
+def _identity(kernel, handle: int) -> FileIdentity:
+    if kernel.GetFileType(handle) != _FILE_TYPE_DISK:
+        raise PermissionError("not a disk file handle")
+    info = _FileInformation()
+    if not kernel.GetFileInformationByHandle(handle, ctypes.byref(info)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    if info.dwFileAttributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise PermissionError("reparse point handle is not permitted")
+    return FileIdentity(
+        info.dwVolumeSerialNumber,
+        (info.nFileIndexHigh << 32) | info.nFileIndexLow,
+        (info.nFileSizeHigh << 32) | info.nFileSizeLow,
+        info.nNumberOfLinks,
+        info.dwFileAttributes,
+    )
+
+
+def _final_path(kernel, handle: int) -> Path:
+    buffer = ctypes.create_unicode_buffer(32768)
+    size = kernel.GetFinalPathNameByHandleW(handle, buffer, len(buffer), 0)
+    if not 0 < size < len(buffer):
+        raise OSError("unable to obtain normalized file handle path")
+    value = buffer.value
+    if not value.startswith("\\\\?\\"):
+        raise PermissionError("unexpected normalized Windows handle path")
+    return Path(parse_local_windows_path(value[4:]))
+
+
+def _read_prefix(kernel, handle: int, limit: int) -> bytes:
+    data = bytearray()
+    while len(data) < limit:
+        length = min(65536, limit - len(data))
+        buffer = ctypes.create_string_buffer(length)
+        read = wintypes.DWORD()
+        if not kernel.ReadFile(handle, buffer, length, ctypes.byref(read), None):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if not read.value:
+            break
+        data.extend(buffer.raw[:read.value])
+    return bytes(data)
+
+
+def read_verified_windows_file(raw: str, root: Path, *, max_bytes: int) -> VerifiedRead:
+    """Read one existing regular file from the same handle that was validated.
+
+    This primitive is not a race-free filesystem sandbox or a remote API.
+    It rejects multiply linked files and does not grant write/delete sharing.
+    The configured root must be protected from untrusted directory changes.
+    """
+    if not 1 <= max_bytes <= _MAX_READ:
+        raise ValueError("invalid native read limit")
+    kernel = _kernel32()
+    base = resolve_existing_windows_path(str(root))
+    candidate = resolve_existing_windows_path(raw)
+    if base == base.parent or not base.is_dir():
+        raise PermissionError("root must be a non-volume directory")
+    if candidate.parts[:len(base.parts)] != base.parts or candidate == base:
+        raise PermissionError("file is outside configured root")
+    with _open_handle(kernel, base, directory=True) as root_handle:
+        root_info = _identity(kernel, root_handle)
+        root_path = _final_path(kernel, root_handle)
+        if root_path.parts != base.parts or not (
+            root_info.attributes & stat.FILE_ATTRIBUTE_DIRECTORY
+        ):
+            raise PermissionError("root handle does not match configured directory")
+        with _open_handle(kernel, candidate, directory=False) as file_handle:
+            before = _identity(kernel, file_handle)
+            path = _final_path(kernel, file_handle)
+            if (
+                path.parts != candidate.parts
+                or path.parts[:len(root_path.parts)] != root_path.parts
+                or before.volume != root_info.volume
+                or before.attributes & stat.FILE_ATTRIBUTE_DIRECTORY
+                or before.links != 1
+            ):
+                raise PermissionError("file handle is outside the verified single-link scope")
+            data = _read_prefix(kernel, file_handle, max_bytes)
+            after = _identity(kernel, file_handle)
+            if (
+                after != before or _final_path(kernel, file_handle).parts != path.parts
+                or _identity(kernel, root_handle) != root_info
+                or _final_path(kernel, root_handle).parts != root_path.parts
+            ):
+                raise PermissionError("file or root changed during read")
+            return VerifiedRead(str(path), after, data, len(data) >= after.size)
