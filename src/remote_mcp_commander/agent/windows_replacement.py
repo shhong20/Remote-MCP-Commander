@@ -48,11 +48,14 @@ class WindowsReplacementPreparation:
 
     def __init__(
         self, raw: str, root: Path, *, expected_sha256: str, size: int, sha256: str,
+        transaction_id: str | None = None,
     ) -> None:
         if not 0 <= size <= MAX_REPLACEMENT_BYTES:
             raise ValueError("invalid replacement size")
         if not all(re.fullmatch(r"[0-9a-f]{64}", value) for value in (expected_sha256, sha256)):
             raise ValueError("invalid replacement SHA-256")
+        if transaction_id is not None and not re.fullmatch(r"[0-9a-f]{32}", transaction_id):
+            raise ValueError("invalid replacement transaction ID")
         # Reject an invalid original path before creating any staging file.
         parse_local_windows_path(raw)
         self._stack = ExitStack()
@@ -84,7 +87,8 @@ class WindowsReplacementPreparation:
             if not secrets.compare_digest(digest.hexdigest(), expected_sha256):
                 raise ValueError("original SHA-256 does not match expected SHA-256")
             self._candidate_path = original.parent / (
-                ".remote-mcp-replacement-" + secrets.token_hex(16) + ".candidate"
+                ".remote-mcp-replacement-" + (transaction_id or secrets.token_hex(16))
+                + ".candidate"
             )
             self._upload = self._stack.enter_context(
                 WindowsNewFileUpload(

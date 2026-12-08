@@ -33,7 +33,9 @@ class RecoveryCopy:
     security_sha256: str
 
 
-def create_verified_recovery_copy(raw: str, root: Path, *, expected_sha256: str) -> RecoveryCopy:
+def create_verified_recovery_copy(
+    raw: str, root: Path, *, expected_sha256: str, transaction_id: str | None = None,
+) -> RecoveryCopy:
     """Create a separate data backup only when inherited security matches exactly.
 
     No replacement is performed. No SACL, EFS or full metadata recovery claim.
@@ -41,6 +43,8 @@ def create_verified_recovery_copy(raw: str, root: Path, *, expected_sha256: str)
     """
     if not re.fullmatch(r"[0-9a-f]{64}", expected_sha256):
         raise ValueError("invalid recovery SHA-256")
+    if transaction_id is not None and not re.fullmatch(r"[0-9a-f]{32}", transaction_id):
+        raise ValueError("invalid recovery transaction ID")
     with open_verified_file(
         raw, root, allow_root_metadata_changes=True,
     ) as (kernel, handle, path, identity, revalidate):
@@ -55,7 +59,8 @@ def create_verified_recovery_copy(raw: str, root: Path, *, expected_sha256: str)
         revalidate()
         if len(data) != identity.size or hashlib.sha256(data).hexdigest() != expected_sha256:
             raise ValueError("original SHA-256 does not match expected SHA-256")
-        backup = path.parent / (".remote-mcp-recovery-" + secrets.token_hex(16) + ".backup")
+        identifier = transaction_id or secrets.token_hex(16)
+        backup = path.parent / (".remote-mcp-recovery-" + identifier + ".backup")
         with WindowsNewFileUpload(
             str(backup), root, size=len(data), sha256=expected_sha256,
         ) as upload:

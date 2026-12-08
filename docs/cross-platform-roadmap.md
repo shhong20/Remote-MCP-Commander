@@ -439,3 +439,20 @@ journal or authorization to restore. Protected roots and operator-controlled
 retention remain required. Tests exercise the stream parser, actual recovery
 copy integrity, ACL mismatch rejection and NTFS named streams.
 Reference: https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilew.
+
+### Local durable Windows recovery preparation journal
+
+An operator-owned SQLite database records transaction intent before the separate
+backup and candidate are published. Transaction IDs determine both artifact
+names. FULL synchronous SQLite commits and compare-state transitions record
+planned, backup_ready and prepared phases; aborted/review_required are explicit
+operator bookkeeping states, not automatic recovery. Reopened journals can
+inspect original identity, content and owner/group/DACL digests, and detect
+missing or changed artifacts. A failure leaves the last committed phase and
+does not automatically modify the original. A prepared record is only ready
+for operator review, not authorized for overwrite. The database must reside in
+an operator-protected local directory; durability depends on storage and OS.
+Intermediate randomly named upload staging files may remain after a crash.
+The tests simulate interruption after backup and reopen the journal; actual
+power-loss behavior, atomic replacement, SACL preservation and remote restore
+remain unverified. No Gateway or MCP permissions are changed.
