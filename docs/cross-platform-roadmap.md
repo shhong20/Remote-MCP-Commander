@@ -876,3 +876,19 @@ is idempotent and does not imply terminal EOF or Ctrl-C. The Job is
 closed before input and HPCON, while output keeps draining. Native tests
 exercise interactive input, oversize rejection, closure, and redirected
 parent output isolation. No remote session or shell capability enabled.
+
+### Local asynchronous ConPTY ownership
+
+A bounded registry and dedicated native owner thread isolate console
+creation, resize, input, wait and teardown from the caller event loop.
+A single-operation mailbox rejects overlapping requests. Snapshots retain
+bounded raw bytes, terminal dimensions, PID, state and exit code when
+available. Session deadline or cancellation closes the Job and console
+through the owner. Cancelled or timed-out input stops the session rather
+than continuing an uncertain partial write. A blocked native call cannot
+be forcibly interrupted by the Python wait deadline: the session remains
+active and retains its registry slot until the owner exits. The registry
+rejects new starts after shutdown. No remote capability or shell profile
+is enabled. Tests cover slow cleanup, startup failure, timeout, cancelled
+input and real Windows interactive execution. Correct the prior Ruff E501
+in the native input test without dropping coverage.

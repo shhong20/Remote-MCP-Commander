@@ -61,7 +61,10 @@ elif mode == "cancel":
     assert not proc.is_running()
 elif mode == "input":
     async def main():
-        script = "import time; print('READY', flush=True); value = input(); print('GOT:' + value.upper(), flush=True); time.sleep(0.5)"
+        script = (
+            "import time; print('READY', flush=True); value = input(); "
+            "print('GOT:' + value.upper(), flush=True); time.sleep(0.5)"
+        )
         with open_local_conpty(
             Path(sys.executable), ["-I", "-c", script], max_input_bytes=8,
         ) as console:
