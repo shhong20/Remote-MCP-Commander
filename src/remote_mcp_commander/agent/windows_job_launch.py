@@ -174,7 +174,9 @@ def create_in_job(
         raise ctypes.WinError(ctypes.get_last_error())
     buffer = ctypes.create_string_buffer(size.value)
     attributes = ctypes.cast(buffer, ctypes.c_void_p)
-    if not kernel.InitializeProcThreadAttributeList(attributes, attribute_count, 0, ctypes.byref(size)):
+    if not kernel.InitializeProcThreadAttributeList(
+        attributes, attribute_count, 0, ctypes.byref(size)
+    ):
         raise ctypes.WinError(ctypes.get_last_error())
     try:
         handles = (wintypes.HANDLE * 1)(job_handle)
