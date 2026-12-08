@@ -31,3 +31,21 @@ as the intended user before activation. Windows ACLs, protected POSIX parents,
 native autostart registration, rollback and enrollment/reconnect E2E are not
 implemented by this command. The current runtime lock targets CPython/Linux;
 cross-platform wheelhouse support is a separate release gate.
+
+## Isolated credential storage primitives
+
+The POSIX create-only token primitive accepts an existing mode-0700 directory
+owned by the ordinary user. It walks ancestors using no-follow directory
+handles, rejects group/world-writable ancestors or unrelated owners, stages
+mode-0600 data, fsyncs it, and publishes using a no-replace hard link. The reader
+uses the checked file descriptor, requires a single regular link and bounded
+ASCII token content. Extended POSIX/macOS ACLs, filesystem-specific durability
+and concurrent changes by the same UID or privileged actors remain separate
+gates. A failed post-publication operation may leave a valid token; reconcile
+before retry. The Windows inspection primitive checks a protected canonical
+DACL with the process user as owner and explicit full-access ACE, optionally
+SYSTEM and Administrators. It rejects unfamiliar ACLs rather than computing
+arbitrary effective access. No Windows token creation or ACL change is made.
+The native SID is obtained from the process token. Parent ACL validation and
+secure native creation are required before Windows credential installation.
+These modules are not wired to legacy enrollment or Agent token loading.
