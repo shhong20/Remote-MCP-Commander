@@ -219,7 +219,13 @@ def test_runtime_lock_rejects_target_change(
     if os.name != "nt":
         path.chmod(0o644)
     payload = json.loads(path.read_text())
-    payload["target"]["platform_tag"] = "other-linux-x86_64"
+    if payload["target"]["system"] == "darwin":
+        current = payload["target"]["platform_tag"]
+        payload["target"]["platform_tag"] = (
+            "macosx-99.0-" + current.rsplit("-", 1)[1]
+        )
+    else:
+        payload["target"]["platform_tag"] = "other-linux-x86_64"
     path.write_text(json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n")
     if os.name != "nt":
         path.chmod(0o444)

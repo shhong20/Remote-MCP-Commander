@@ -12,7 +12,7 @@ signed package bundle
   -> offline pip closure verification
 ```
 
-The first supported runtime target is intentionally narrow: CPython 3.11, Linux x86_64, with `pip==26.2.1` as the resolver contract.
+The resolver contract remains CPython 3.11 and `pip==26.2.1`. Linux x86_64 retains its original v1 target format. Experimental native macOS x86_64/arm64 targets bind the exact sysconfig platform tag (including universal2 where reported). Windows x64 target inspection is supported, but runtime lock creation, signing and intake remain blocked pending native trust-path ACL and reparse verification. Windows ARM64 and Linux ARM64 are not enabled.
 
 ## Create and verify
 
@@ -50,3 +50,12 @@ This stage locks and validates dependency inputs. Use the separate runtime publi
 See `runtime-publication.md` for the domain-separated Ed25519 signature, trust store, rotation, and `remote-mcp-runtime sign|verify-trusted` contract.
 
 The lock also does not claim that the final virtual-environment directory is byte-for-byte reproducible. Installation paths, generated scripts, bytecode policy, and platform/runtime details remain separate from the exact input-wheel guarantee.
+
+Use remote-mcp-runtime target --json to inspect the selected interpreter without
+resolving dependencies. Native macOS verification compares the complete target,
+including architecture and platform tag, before resolving the wheelhouse.
+This is not cross-compilation, cross-host compatibility inference or a new
+signature format. The existing package and runtime signature domains remain
+unchanged. Hosted macOS fixture CI tests the signed wheelhouse lifecycle with
+a small dependency-free project; the full application wheelhouse and each
+architecture still require separate native release qualification.

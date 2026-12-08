@@ -89,3 +89,7 @@ local write failure requires operator reconciliation/revocation, not a retry.
 The existing parent must be provisioned by the operator; extended ACL and
 ancestor protection remain prerequisites. No actual installation, service
 activation or credential migration is performed by this feature.
+
+Native runtime target inspection and experimental macOS lock support are now
+available. Windows runtime intake remains deliberately disabled until its trust
+path verification is implemented. Neither is an installer activation gate pass.
