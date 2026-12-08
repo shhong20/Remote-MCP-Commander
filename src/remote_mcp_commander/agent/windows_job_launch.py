@@ -208,6 +208,12 @@ def create_in_job(
                 startup.StartupInfo.hStdError,
             ) = _stdio_handles
         if _pseudoconsole is not None:
+            # Explicit NULL standard handles prevent a redirected parent stream
+            # from leaking into the new console session. No handle inheritance.
+            startup.StartupInfo.dwFlags = _STARTF_USESTDHANDLES
+            startup.StartupInfo.hStdInput = None
+            startup.StartupInfo.hStdOutput = None
+            startup.StartupInfo.hStdError = None
             # This attribute takes the HPCON value itself, not a pointer to a HANDLE.
             if not kernel.UpdateProcThreadAttribute(
                 attributes, 0, _PSEUDOCONSOLE, ctypes.c_void_p(_pseudoconsole),

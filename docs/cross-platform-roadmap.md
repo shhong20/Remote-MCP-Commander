@@ -855,3 +855,24 @@ failed startup. Older Windows versions can still block on native console
 teardown; runtime deadlines and isolated lifecycle handling need further
 validation before remote use. See Microsoft Learn's Creating a Pseudoconsole
 session and ClosePseudoConsole API documentation.
+
+### ConPTY standard stream isolation and bounded input
+
+The first native Windows run exposed redirected-parent standard streams:
+normal output and the large-output test failed (283 passed, 4 skipped).
+ConPTY launch now explicitly sets STARTF_USESTDHANDLES with all three
+standard handles NULL, still without inheritable handles or a global
+SetStdHandle change. This follows the Microsoft Terminal maintainers'
+explanation in microsoft/terminal issue #11276. The native regression
+requires no leaked child stdout and retains the original output checks.
+
+The local console reuses NativeInputWriter with PIPE_NOWAIT compatibility
+mode, default 4096 bytes per request, maximum 16384, and 0–10 second
+exclusive timeout bounds (zero rejected). Input acceptance counts bytes
+written to the pipe, not application-level acknowledgement. The writer
+is serialized on its owning event loop and fails closed when the pipe
+cannot support nonblocking mode; no blocking fallback. Closing input
+is idempotent and does not imply terminal EOF or Ctrl-C. The Job is
+closed before input and HPCON, while output keeps draining. Native tests
+exercise interactive input, oversize rejection, closure, and redirected
+parent output isolation. No remote session or shell capability enabled.
