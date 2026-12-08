@@ -72,3 +72,17 @@ def test_publication_failure_cleans_stage(private_parent, monkeypatch):
     with pytest.raises(FileExistsError):
         credentials.create_windows_token(target, _TOKEN)
     assert not list(private_parent.iterdir())
+
+
+def test_create_private_child_and_preflight(private_parent):
+    child = private_parent / "config"
+    credentials.create_private_directory(child)
+    with pytest.raises(OSError):
+        credentials.create_private_directory(child)
+    target = child / "agent-token"
+    credentials.require_new_token_destination(target)
+    assert not target.exists()
+    credentials.create_windows_token(target, _TOKEN)
+    with pytest.raises(FileExistsError):
+        credentials.require_new_token_destination(target)
+    assert credentials.read_windows_token(target) == _TOKEN

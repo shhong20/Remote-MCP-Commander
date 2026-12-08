@@ -26,6 +26,7 @@ class Settings(BaseSettings):
 
     agent_token: str = ""
     agent_token_file: str = "~/.remote-mcp-commander/agent-token"
+    native_credential_storage_enabled: bool = False
     agent_tokens_json: str = "{}"
     agent_policies_json: str = "{}"
     control_token: str = ""
@@ -258,6 +259,12 @@ class Settings(BaseSettings):
         return self.agent_token or None
 
     def load_agent_token(self) -> str:
+        if self.native_credential_storage_enabled:
+            from remote_mcp_commander.agent.credential_store import read_token
+
+            if self.agent_token:
+                raise ValueError("native credential storage requires a file, not an inline token")
+            return read_token(self.agent_token_path)
         if self.agent_token:
             return self.agent_token
         path = self.agent_token_path

@@ -98,3 +98,18 @@ def test_symlink_ancestor_denied(private_parent):
     with pytest.raises(OSError):
         credentials.create_posix_token(alias / "agent-token", _TOKEN)
     assert not list(child.iterdir())
+
+
+def test_create_private_child_and_preflight(private_parent):
+    child = private_parent / "config"
+    credentials.create_private_directory(child)
+    assert child.stat().st_mode & 0o777 == 0o700
+    with pytest.raises(FileExistsError):
+        credentials.create_private_directory(child)
+    target = child / "agent-token"
+    credentials.require_new_token_destination(target)
+    assert not target.exists()
+    credentials.create_posix_token(target, _TOKEN)
+    with pytest.raises(FileExistsError):
+        credentials.require_new_token_destination(target)
+    assert credentials.read_posix_token(target) == _TOKEN

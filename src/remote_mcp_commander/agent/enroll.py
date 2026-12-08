@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import getpass
 import os
 from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
 
+from remote_mcp_commander.agent.credential_store import create_token, require_new_destination
 from remote_mcp_commander.config import get_settings
 from remote_mcp_commander.protocol import EnrollmentClaimResult
 
@@ -41,8 +43,38 @@ async def enroll_agent(
     agent_id: str,
     code: str,
     token_path: Path,
+    native_storage: bool = False,
 ) -> Path:
     require_secure_enrollment_url(gateway_url)
+    if native_storage:
+        parsed = urlparse(gateway_url)
+        if (
+            not parsed.hostname or parsed.username is not None or parsed.password is not None
+            or parsed.path not in ("", "/") or parsed.query or parsed.fragment
+        ):
+            raise ValueError("native enrollment requires a Gateway origin URL")
+        token_path = token_path.expanduser()
+        require_new_destination(token_path)
+        # Never claim a code before the local preflight. A network success
+        # followed by a local failure still requires operator reconciliation.
+        async with httpx.AsyncClient(
+            base_url=gateway_url, timeout=15.0, trust_env=False, follow_redirects=False,
+        ) as client:
+            response = await client.post(
+                "/api/v1/enrollments/claim", json={"agent_id": agent_id, "code": code},
+            )
+        if not response.is_success:
+            raise RuntimeError("native Gateway enrollment failed")
+        try:
+            result = EnrollmentClaimResult.model_validate(response.json())
+            if result.agent_id != agent_id:
+                raise ValueError("identity mismatch")
+            create_token(token_path, result.agent_token)
+        except (OSError, ValueError):
+            raise RuntimeError(
+                "native enrollment result requires local review; do not retry the code"
+            ) from None
+        return token_path
     async with httpx.AsyncClient(base_url=gateway_url, timeout=15.0) as client:
         response = await client.post(
             "/api/v1/enrollments/claim",
@@ -63,18 +95,28 @@ async def enroll_agent(
 def run() -> None:
     settings = get_settings()
     parser = argparse.ArgumentParser(description="Enroll a Remote MCP Commander Agent")
-    parser.add_argument("--code", required=True, help="one-time pairing code from the Gateway")
+    parser.add_argument(
+        "--code", required=not settings.native_credential_storage_enabled,
+        help="one-time pairing code (legacy storage only; native mode prompts)",
+    )
     parser.add_argument("--agent-id", default=settings.agent_id)
     parser.add_argument("--gateway", default=settings.gateway_http)
     parser.add_argument("--token-file", default=str(settings.agent_token_path))
     args = parser.parse_args()
+    if settings.native_credential_storage_enabled:
+        if args.code is not None or settings.agent_token:
+            parser.error("native enrollment requires an interactive code and file-only storage")
+        code = getpass.getpass("One-time pairing code: ")
+    else:
+        code = args.code
 
     path = asyncio.run(
         enroll_agent(
             gateway_url=args.gateway,
             agent_id=args.agent_id,
-            code=args.code,
+            code=code,
             token_path=Path(args.token_file),
+            native_storage=settings.native_credential_storage_enabled,
         )
     )
     print(f"Enrolled {args.agent_id}; credential stored at {path}")

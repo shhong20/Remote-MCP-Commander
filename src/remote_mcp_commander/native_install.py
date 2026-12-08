@@ -1,4 +1,4 @@
-"""Read-only native Agent installation planning. No enrollment or activation."""
+"""Native Agent installation planning and isolated credential directory preparation."""
 from __future__ import annotations
 
 import argparse
@@ -9,6 +9,7 @@ import sys
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
+from remote_mcp_commander.agent.credential_store import create_private_directory
 from remote_mcp_commander.agent.platform_adapter import native_adapter
 
 
@@ -152,9 +153,22 @@ def build_plan() -> dict:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Plan native user Agent installation (read-only)")
-    parser.add_argument("command", choices=("plan",))
-    parser.parse_args(argv)
+    parser = argparse.ArgumentParser(description="Native user Agent installation preparation")
+    parser.add_argument("command", choices=("plan", "prepare-credentials"))
+    parser.add_argument("--directory", type=Path)
+    args = parser.parse_args(argv)
+    if args.command == "prepare-credentials":
+        if args.directory is None:
+            parser.error("prepare-credentials requires an explicit absolute directory")
+        try:
+            create_private_directory(args.directory)
+        except (OSError, ValueError):
+            print(json.dumps({"ok": False, "status": "rejected_or_requires_local_review"}))
+            return 1
+        print(json.dumps({"ok": True, "status": "private_directory_created"}))
+        return 0
+    if args.directory is not None:
+        parser.error("--directory is only valid with prepare-credentials")
     plan = build_plan()
     print(json.dumps(plan, ensure_ascii=True, sort_keys=True))
     return 0 if plan["ok"] else 1

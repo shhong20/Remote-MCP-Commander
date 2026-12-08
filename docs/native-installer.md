@@ -65,3 +65,27 @@ Administrators retain access; same-user and privileged actors are not isolated.
 Ancestor protection remains an operator precondition, not a general sandbox.
 No ACL editing, directory creation API, enrollment integration or credential
 rotation is included. Tests create temporary protected directories only.
+
+
+## Opt-in native credential directory and enrollment
+
+Use remote-mcp-install prepare-credentials --directory ABSOLUTE_PATH to
+create exactly one absent child under an existing, verified private parent.
+This deliberately does not recursively create the installation layout, change
+an existing ACL, or migrate credentials. POSIX mode 0700 and Windows protected
+DACL creation are verified after creation; failure may leave a new directory
+requiring local review. Existing destinations are never overwritten.
+
+Set COMMANDER_NATIVE_CREDENTIAL_STORAGE_ENABLED=true and
+COMMANDER_AGENT_TOKEN_FILE to the absolute new token path in the prepared
+directory. Inline COMMANDER_AGENT_TOKEN must be empty. With these settings,
+remote-mcp-enroll prompts for the pairing code instead of accepting it on
+the command line, preflights the absent token destination, claims against a
+secure Gateway origin (loopback HTTP for development only), validates returned
+Agent identity, and uses the native create-only backend. Agent startup and
+doctor use the same protected reader with no fallback to legacy storage.
+The option is disabled by default. A successful remote claim followed by
+local write failure requires operator reconciliation/revocation, not a retry.
+The existing parent must be provisioned by the operator; extended ACL and
+ancestor protection remain prerequisites. No actual installation, service
+activation or credential migration is performed by this feature.

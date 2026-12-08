@@ -116,3 +116,32 @@ def read_posix_token(path: Path) -> str:
     except (UnicodeError, ValueError):
         raise ValueError("invalid stored credential") from None
     return token
+
+
+def create_private_directory(path: Path) -> None:
+    """Create one new private child in an existing protected directory."""
+    with _private_parent(path) as (parent, uid):
+        os.mkdir(path.name, mode=0o700, dir_fd=parent)
+        flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+        fd = os.open(path.name, flags, dir_fd=parent)
+        try:
+            info = os.fstat(fd)
+            named = os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+            if (
+                info.st_uid != uid or stat.S_IMODE(info.st_mode) != 0o700
+                or (info.st_dev, info.st_ino) != (named.st_dev, named.st_ino)
+            ):
+                raise PermissionError("new private directory requires local review")
+            os.fsync(fd)
+            os.fsync(parent)
+        finally:
+            os.close(fd)
+
+
+def require_new_token_destination(path: Path) -> None:
+    with _private_parent(path) as (parent, _):
+        try:
+            os.stat(path.name, dir_fd=parent, follow_symlinks=False)
+        except FileNotFoundError:
+            return
+        raise FileExistsError("credential destination already exists")

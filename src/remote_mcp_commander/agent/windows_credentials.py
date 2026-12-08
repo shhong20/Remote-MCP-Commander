@@ -205,3 +205,35 @@ def read_windows_token(path: Path) -> str:
     except (UnicodeError, ValueError):
         raise ValueError("invalid stored credential") from None
     return token
+
+
+def create_private_directory(path: Path) -> None:
+    """Create one new directory with a protected DACL; never edit existing ACLs."""
+    with _private_parent(path) as (kernel, target, volume, sid, check_parent):
+        check_parent()
+        create = kernel.CreateDirectoryW
+        create.argtypes = [wintypes.LPCWSTR, ctypes.c_void_p]
+        create.restype = wintypes.BOOL
+        with _private_security(sid) as attributes:
+            if not create(str(target), ctypes.byref(attributes)):
+                raise ctypes.WinError(ctypes.get_last_error())
+        # Failure after creation is uncertain. Do not remove a directory by name.
+        with _open_handle(kernel, target, directory=True, read_security=True) as handle:
+            info = _identity(kernel, handle)
+            if (
+                not info.attributes & stat.FILE_ATTRIBUTE_DIRECTORY or info.volume != volume
+                or _final_path(kernel, handle).parts != target.parts
+            ):
+                raise PermissionError("new private directory requires local review")
+            require_private_sddl(security_descriptor_sddl(handle), sid)
+            check_parent()
+
+
+def require_new_token_destination(path: Path) -> None:
+    with _private_parent(path) as (_, target, _, _, check_parent):
+        check_parent()
+        try:
+            target.lstat()
+        except FileNotFoundError:
+            return
+        raise FileExistsError("credential destination already exists")
