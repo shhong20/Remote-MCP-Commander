@@ -84,3 +84,12 @@ explicitly sets install_ready and dependency_closure_verified to false. No pip
 resolution or installation is performed, and the normal Windows runtime lock,
 sign and verify-trusted gate is still closed. Native signed fixture and offline
 resolver verification, trusted interpreter and protected staging remain gates.
+
+The Windows native CI fixture generates two inert valid wheels, a normalized
+source tar, a signed package manifest and a separately signed runtime lock with
+ephemeral Ed25519 keys. It uses explicit creation-time protected ACLs, exercises
+the real signed-input verifier, resolves the fixture dependency offline under
+pinned handles, and rejects wheel, lock, public-key and signature tampering.
+The fixture-only pip test does not enable general Windows dependency resolution.
+Before enabling that path, reject direct URL requirements, isolate pip config
+and environment, and qualify a protected interpreter and staging environment.

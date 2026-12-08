@@ -1,0 +1,226 @@
+"""Actual signed wheel inputs and offline fixture closure on Windows.
+
+All signing keys are ephemeral test keys. No deployment or installation.
+"""
+from __future__ import annotations
+
+import base64
+import ctypes
+import hashlib
+import io
+import json
+import os
+import sys
+import tarfile
+import zipfile
+from ctypes import wintypes
+from pathlib import Path
+
+import pytest
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from remote_mcp_commander import package, package_signing, runtime_lock, runtime_signing
+from remote_mcp_commander.agent import windows_credentials
+from remote_mcp_commander.agent.windows_credential_acl import current_user_sid
+from remote_mcp_commander.agent.windows_file_handles import _kernel32
+from remote_mcp_commander.agent.windows_trust_paths import verified_trust_inputs
+from remote_mcp_commander.windows_runtime_inputs import verify_windows_signed_inputs
+
+pytestmark = pytest.mark.skipif(os.name != "nt", reason="native Windows signed-input fixture")
+
+
+def _private_root(path: Path):
+    kernel = _kernel32()
+    kernel.CreateDirectoryW.argtypes = [wintypes.LPCWSTR, ctypes.c_void_p]
+    kernel.CreateDirectoryW.restype = wintypes.BOOL
+    with windows_credentials._private_security(current_user_sid()) as attributes:
+        if not kernel.CreateDirectoryW(str(path), ctypes.byref(attributes)):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+
+def _write_private(path: Path, data: bytes):
+    import msvcrt
+
+    kernel = _kernel32()
+    with windows_credentials._private_security(current_user_sid()) as attributes:
+        handle = kernel.CreateFileW(
+            str(path), 0x40000000, 0, ctypes.byref(attributes), 1, 0x00200000, None,
+        )
+    if handle is None or handle == ctypes.c_void_p(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        fd = msvcrt.open_osfhandle(handle, os.O_WRONLY | os.O_BINARY)
+    except OSError:
+        kernel.CloseHandle(handle)
+        raise
+    with os.fdopen(fd, "wb") as stream:
+        stream.write(data)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def _wheel(name: str, version: str, dependency: str | None = None):
+    normalized = name.replace("-", "_")
+    dist = f"{normalized}-{version}.dist-info"
+    metadata = f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
+    if dependency:
+        metadata += f"Requires-Dist: {dependency}\n"
+    contents = {
+        f"{normalized}/__init__.py": b"# inert CI fixture\n",
+        f"{dist}/METADATA": (metadata + "\n").encode(),
+        f"{dist}/WHEEL": (
+            b"Wheel-Version: 1.0\nGenerator: commander-fixture\n"
+            b"Root-Is-Purelib: true\nTag: py3-none-any\n"
+        ),
+    }
+    rows = []
+    for filename, content in sorted(contents.items()):
+        digest = base64.urlsafe_b64encode(hashlib.sha256(content).digest()).rstrip(b"=").decode()
+        rows.append(f"{filename},sha256={digest},{len(content)}")
+    rows.append(f"{dist}/RECORD,,")
+    contents[f"{dist}/RECORD"] = ("\n".join(rows) + "\n").encode()
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for filename, content in sorted(contents.items()):
+            archive.writestr(filename, content)
+    return f"{normalized}-{version}-py3-none-any.whl", buffer.getvalue()
+
+
+def _source():
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w", format=tarfile.USTAR_FORMAT) as archive:
+        data = b"# inert source fixture\n"
+        info = tarfile.TarInfo("remote-mcp-commander-1.2.3/README.md")
+        info.size = len(data)
+        info.mode = 0o644
+        info.mtime = 1700000000
+        archive.addfile(info, io.BytesIO(data))
+    return buffer.getvalue()
+
+
+def _json(model):
+    return (json.dumps(model.model_dump(mode="json"), sort_keys=True) + "\n").encode()
+
+
+def _sign(key, domain, data):
+    return base64.b64encode(key.sign(domain + data)).decode()
+
+
+def _public_key(key):
+    return key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo,
+    )
+
+
+@pytest.fixture
+def signed_inputs(tmp_path):
+    root = tmp_path.resolve() / "protected"
+    _private_root(root)
+    p, r, pk, rk = (root / name for name in ("package", "runtime", "package-keys", "runtime-keys"))
+    for directory in (p, r, pk, rk):
+        windows_credentials.create_private_directory(directory)
+    wheelhouse = r / runtime_lock.WHEELHOUSE_DIRNAME
+    windows_credentials.create_private_directory(wheelhouse)
+
+    name, data = _wheel("remote-mcp-commander", "1.2.3", "fixture-dependency == 1.0.0")
+    dep_name, dep_data = _wheel("fixture-dependency", "1.0.0")
+    source_name = "remote-mcp-commander-1.2.3.tar"
+    source = _source()
+    _write_private(p / name, data)
+    _write_private(p / source_name, source)
+    _write_private(wheelhouse / name, data)
+    _write_private(wheelhouse / dep_name, dep_data)
+
+    def artifact(kind, filename, payload):
+        return package.ArtifactRecord(
+            kind=kind, filename=filename,
+            sha256=hashlib.sha256(payload).hexdigest(), size=len(payload),
+        )
+
+    manifest = package.PackageManifest(
+        commit_sha="1" * 40, git_tree_sha="2" * 40, source_date_epoch=1700000000,
+        package_version="1.2.3", protocol_min=1, protocol_max=1,
+        toolchain=package.BUILD_TOOLCHAIN,
+        artifacts=[artifact("source", source_name, source), artifact("wheel", name, data)],
+    )
+    manifest_bytes = _json(manifest)
+    package_key = Ed25519PrivateKey.generate()
+    package_sig = package_signing.PackageSignature(
+        key_id="fixture-package", manifest_sha256=hashlib.sha256(manifest_bytes).hexdigest(),
+        signature=_sign(package_key, package_signing.SIGNATURE_DOMAIN, manifest_bytes),
+    )
+    _write_private(p / package.PACKAGE_MANIFEST, manifest_bytes)
+    _write_private(p / package.PACKAGE_SIGNATURE, _json(package_sig))
+    _write_private(pk / "fixture-package.pem", _public_key(package_key))
+
+    target = runtime_lock.inspect_runtime_target(sys.executable)
+    assert target.system == "windows"
+    lock = runtime_lock.RuntimeLock(
+        package_manifest_sha256=package_sig.manifest_sha256,
+        package_signing_key_id=package_sig.key_id, package_commit_sha=manifest.commit_sha,
+        package_git_tree_sha=manifest.git_tree_sha, package_version=manifest.package_version,
+        target=target, resolver={"pip": target.pip_version, "only_binary": True},
+        wheels=runtime_lock._wheelhouse_records(wheelhouse),
+    )
+    lock_bytes = _json(lock)
+    runtime_key = Ed25519PrivateKey.generate()
+    runtime_sig = runtime_signing.RuntimeSignature(
+        key_id="fixture-runtime", lock_sha256=hashlib.sha256(lock_bytes).hexdigest(),
+        signature=_sign(runtime_key, runtime_signing.SIGNATURE_DOMAIN, lock_bytes),
+    )
+    _write_private(r / runtime_lock.RUNTIME_LOCK_FILENAME, lock_bytes)
+    _write_private(r / runtime_lock.RUNTIME_SIGNATURE_FILENAME, _json(runtime_sig))
+    _write_private(rk / "fixture-runtime.pem", _public_key(runtime_key))
+    return dict(
+        runtime_bundle=r, package_bundle=p, trusted_package_keys=pk, trusted_runtime_keys=rk,
+    )
+
+
+def test_real_signed_inputs_and_fixture_offline_closure(signed_inputs, monkeypatch):
+    result = verify_windows_signed_inputs(**signed_inputs)
+    assert result["ok"] and result["wheel_count"] == 2
+    assert not result["install_ready"] and not result["dependency_closure_verified"]
+    p, r, pk, rk = (signed_inputs[name] for name in (
+        "package_bundle", "runtime_bundle", "trusted_package_keys", "trusted_runtime_keys",
+    ))
+    # Only the test-generated inert wheels enter pip in this slice. Clear
+    # inherited pip configuration for this CI fixture, not production input.
+    for key in tuple(os.environ):
+        if key.upper().startswith(("PIP_", "PYTHON")):
+            monkeypatch.delenv(key, raising=False)
+    with verified_trust_inputs(p, r, pk, rk):
+        resolved, signature, digest = runtime_signing._verify_lock_signature(r, rk)
+        lock, record = runtime_lock._verify_runtime_inputs(
+            runtime_bundle=resolved, package_bundle=p, trusted_package_keys=pk,
+            current_target=runtime_lock.inspect_runtime_target(sys.executable),
+        )
+        versions = runtime_lock._offline_resolution(
+            python_executable=sys.executable,
+            wheelhouse=r / runtime_lock.WHEELHOUSE_DIRNAME, package_wheel=record,
+        )
+        assert versions == {item.normalized_name: item.version for item in lock.wheels}
+        assert versions == {"remote-mcp-commander": "1.2.3", "fixture-dependency": "1.0.0"}
+        runtime_signing._assert_lock_signature_unchanged(resolved, signature, digest)
+
+
+@pytest.mark.parametrize("tamper", ["wheel", "lock", "public-key", "package-signature"])
+def test_real_signed_inputs_reject_tamper(signed_inputs, tamper):
+    r = signed_inputs["runtime_bundle"]
+    if tamper == "wheel":
+        path = r / runtime_lock.WHEELHOUSE_DIRNAME / "fixture_dependency-1.0.0-py3-none-any.whl"
+        with path.open("ab") as stream:
+            stream.write(b"tamper")
+    elif tamper == "lock":
+        path = r / runtime_lock.RUNTIME_LOCK_FILENAME
+        path.write_bytes(path.read_bytes() + b" ")
+    elif tamper == "public-key":
+        path = signed_inputs["trusted_runtime_keys"] / "fixture-runtime.pem"
+        path.write_bytes(_public_key(Ed25519PrivateKey.generate()))
+    else:
+        path = signed_inputs["package_bundle"] / package.PACKAGE_SIGNATURE
+        signature = json.loads(path.read_text(encoding="utf-8"))
+        signature["signature"] = base64.b64encode(bytes(64)).decode()
+        path.write_text(json.dumps(signature), encoding="utf-8")
+    with pytest.raises(runtime_lock.RuntimeLockError, match="verification failed"):
+        verify_windows_signed_inputs(**signed_inputs)

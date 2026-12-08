@@ -50,3 +50,9 @@ jobs:
           python -m pip install -e ".[dev,packaging]"
           remote-mcp-runtime target --json
           python -m pytest -q tests/test_runtime_lock.py -k "round_trip or target_change or wheel_tamper"
+      - name: Windows native signed-input and offline wheel fixture
+        if: runner.os == 'Windows'
+        run: |
+          python -m pip install pip==26.2.1
+          remote-mcp-runtime target --json
+          python -m pytest -q tests/test_windows_runtime_signed_e2e.py
