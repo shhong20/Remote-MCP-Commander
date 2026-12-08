@@ -1,0 +1,114 @@
+"""Read-only native bootstrap checks, not full Python distribution attestation."""
+from __future__ import annotations
+
+import hashlib
+import os
+import re
+import stat
+import sys
+from pathlib import Path
+
+from remote_mcp_commander.native_candidate import _venv_layout
+from remote_mcp_commander.runtime_lock import RuntimeLockError
+
+_DIGEST = re.compile(r"[a-f0-9]{64}")
+_MAX_EXECUTABLE = 128 * 1024**2
+
+
+def _file_sha256(path: Path) -> str:
+    """Bounded hash of a regular file with identity checks around the read."""
+    named = path.lstat()
+    if (
+        not stat.S_ISREG(named.st_mode)
+        or getattr(named, "st_file_attributes", 0)
+        & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+        or not 0 < named.st_size <= _MAX_EXECUTABLE
+    ):
+        raise RuntimeLockError("bootstrap executable metadata rejected")
+
+    def identity(info):
+        return (info.st_dev, info.st_ino, info.st_size, info.st_mode,
+                info.st_mtime_ns, info.st_ctime_ns)
+
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags)
+    try:
+        before = os.fstat(fd)
+        if identity(before) != identity(named):
+            raise RuntimeLockError("bootstrap executable identity changed")
+        digest = hashlib.sha256()
+        size = 0
+        while data := os.read(fd, 1024**2):
+            size += len(data)
+            if size > before.st_size:
+                raise RuntimeLockError("bootstrap executable grew")
+            digest.update(data)
+        if (
+            size != before.st_size or identity(os.fstat(fd)) != identity(before)
+            or identity(path.lstat()) != identity(before)
+        ):
+            raise RuntimeLockError("bootstrap executable changed")
+        return digest.hexdigest()
+    finally:
+        os.close(fd)
+
+
+def _read_venv_home(config: Path) -> Path:
+    info = config.lstat()
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or getattr(info, "st_file_attributes", 0)
+        & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+        or not 0 < info.st_size <= 16384
+    ):
+        raise RuntimeLockError("bootstrap configuration rejected")
+    settings = {}
+    with config.open("rb") as stream:
+        raw = stream.read(16385)
+    if len(raw) > 16384:
+        raise RuntimeLockError("bootstrap configuration too large")
+    for line in raw.decode("utf-8").splitlines():
+        if "=" not in line:
+            raise RuntimeLockError("bootstrap configuration invalid")
+        key, value = (part.strip() for part in line.split("=", 1))
+        if key in settings:
+            raise RuntimeLockError("duplicate bootstrap configuration")
+        settings[key] = value
+    if settings.get("include-system-site-packages", "").lower() != "false":
+        raise RuntimeLockError("bootstrap must exclude system site packages")
+    home = Path(settings.get("home", ""))
+    if not home.is_absolute():
+        raise RuntimeLockError("bootstrap home must be absolute")
+    return home
+
+
+def verify_bootstrap(
+    candidate: Path, *, expected_base_sha256: str, expected_launcher_sha256: str,
+) -> dict:
+    """Compare independently trusted base and candidate launcher hashes.
+
+    Windows venv launchers and POSIX copied interpreters may have different
+    bytes from their base executable. No candidate program is executed.
+    The trusted running Python and protected base/candidate paths remain
+    prerequisites; this does not authenticate stdlib, shared libraries,
+    interpreter loaders or the OS.
+    """
+    for digest in (expected_base_sha256, expected_launcher_sha256):
+        if not _DIGEST.fullmatch(digest):
+            raise ValueError("independent bootstrap digests required")
+    base_input = Path(sys._base_executable)
+    base = base_input.resolve(strict=True)
+    launcher, _ = _venv_layout(candidate / "venv")
+    if launcher.resolve(strict=True).parts != launcher.parts:
+        raise RuntimeLockError("candidate launcher must be canonical")
+    home = _read_venv_home(candidate / "venv" / "pyvenv.cfg")
+    if home.resolve(strict=True) != base_input.parent.resolve(strict=True):
+        raise RuntimeLockError("candidate bootstrap home differs from trusted interpreter")
+    if _file_sha256(base) != expected_base_sha256:
+        raise RuntimeLockError("base executable digest mismatch")
+    if _file_sha256(launcher) != expected_launcher_sha256:
+        raise RuntimeLockError("candidate launcher digest mismatch")
+    return {
+        "base_executable_matched": True, "candidate_launcher_matched": True,
+        "bootstrap_home_matched": True, "interpreter_provenance": False,
+    }

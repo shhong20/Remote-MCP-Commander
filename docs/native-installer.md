@@ -180,3 +180,20 @@ when created by an elevated installer. That group is already trusted by the
 candidate DACL policy. The exact current-user effective ACE is still required;
 other owners/trustees are rejected. Candidate root, credentials and trust
 input ownership requirements remain unchanged.
+
+## Independent bootstrap checks and anonymous Gateway health
+
+Activation preflight optionally requires both --expected-base-sha256 and
+--expected-launcher-sha256, independently retained trusted executable digests.
+The checker binds pyvenv.cfg home to the running trusted interpreter's base
+home and verifies both executable bytes without running the candidate. This
+is not full interpreter provenance: stdlib, DLLs/shared libraries, loaders,
+OS trust and protected ancestors remain external gates. Never obtain the
+expected hashes solely by hashing an untrusted candidate.
+
+The separate probe-gateway-health command takes only --agent-id and
+--gateway-ws and explicitly performs an HTTPS GET to the same origin's
+/healthz, with TLS verification, no redirects, no proxy configuration and no
+Agent token. This establishes health reachability only, not Agent login or
+WebSocket authentication. CI uses an in-process ASGI Gateway and mock HTTP
+responses, not an operational Gateway. Activation remains blocked.

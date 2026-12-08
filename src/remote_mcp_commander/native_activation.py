@@ -8,6 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from remote_mcp_commander.agent.credential_store import read_token
+from remote_mcp_commander.native_bootstrap import verify_bootstrap
 from remote_mcp_commander.native_candidate_audit import audit_candidate
 from remote_mcp_commander.native_stage import _check_separation
 from remote_mcp_commander.runtime_lock import RuntimeLockError
@@ -39,6 +40,7 @@ def activation_preflight(
     *, destination: Path, runtime_bundle: Path, package_bundle: Path,
     trusted_package_keys: Path, trusted_runtime_keys: Path,
     expected_inventory_sha256: str, credential: Path, agent_id: str, gateway_ws: str,
+    expected_base_sha256: str | None = None, expected_launcher_sha256: str | None = None,
 ) -> dict:
     """Validate prerequisites without issuing an activation authorization.
 
@@ -66,11 +68,20 @@ def activation_preflight(
     )
     if not result["ok"] or not result["baseline_matched"]:
         raise RuntimeLockError("candidate inventory baseline not verified")
+    if (expected_base_sha256 is None) != (expected_launcher_sha256 is None):
+        raise ValueError("both independent bootstrap digests are required")
+    bootstrap = {}
+    if expected_base_sha256 is not None and expected_launcher_sha256 is not None:
+        bootstrap = verify_bootstrap(
+            destination, expected_base_sha256=expected_base_sha256,
+            expected_launcher_sha256=expected_launcher_sha256,
+        )
     # This is a descriptive binding, never an approval token.
     binding = hashlib.sha256(json.dumps({
         "agent_id": agent_id, "gateway_ws": gateway_ws, "candidate": str(destination),
         "credential_path": str(credential), "inventory": result["inventory_sha256"],
         "lock": result["lock_sha256"],
+        "base_sha256": expected_base_sha256, "launcher_sha256": expected_launcher_sha256,
     }, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     return {
         "ok": True, "status": "preflight_checked", "activated": False,
@@ -80,7 +91,7 @@ def activation_preflight(
             "candidate_baseline": True, "signed_payloads": True,
             "credential_storage": True, "gateway_identity": True,
             "gateway_connectivity": False, "interpreter_provenance": False,
-            "service_registration": False,
+            "service_registration": False, **bootstrap,
         },
     }
 

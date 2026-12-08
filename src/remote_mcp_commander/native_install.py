@@ -157,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "command", choices=(
             "plan", "prepare-credentials", "stage-runtime", "install-candidate", "audit-candidate",
-            "activation-preflight",
+            "activation-preflight", "probe-gateway-health",
         ),
     )
     parser.add_argument("--directory", type=Path)
@@ -169,7 +169,30 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--credential", type=Path)
     parser.add_argument("--agent-id")
     parser.add_argument("--gateway-ws")
+    parser.add_argument("--expected-base-sha256")
+    parser.add_argument("--expected-launcher-sha256")
     args = parser.parse_args(argv)
+    if args.command == "probe-gateway-health":
+        import asyncio
+
+        from remote_mcp_commander.native_gateway_health import probe_gateway_health
+
+        if args.agent_id is None or args.gateway_ws is None or any(item is not None for item in (
+            args.directory, args.runtime_bundle, args.package_bundle, args.trusted_package_keys,
+            args.trusted_runtime_keys, args.credential, args.expected_inventory_sha256,
+            args.expected_base_sha256, args.expected_launcher_sha256,
+        )):
+            parser.error("probe-gateway-health requires only Agent ID and Gateway address")
+        try:
+            result = asyncio.run(probe_gateway_health(args.agent_id, args.gateway_ws))
+        except ValueError:
+            result = {"ok": False, "gateway_health": False, "agent_authenticated": False}
+        print(json.dumps(result, sort_keys=True))
+        return 0 if result["ok"] else 1
+    if args.command != "activation-preflight" and any(item is not None for item in (
+        args.expected_base_sha256, args.expected_launcher_sha256,
+    )):
+        parser.error("bootstrap digests require activation-preflight")
     activation = (args.credential, args.agent_id, args.gateway_ws)
     if args.command != "activation-preflight" and any(item is not None for item in activation):
         parser.error("activation arguments require activation-preflight")
@@ -201,6 +224,8 @@ def main(argv: list[str] | None = None) -> int:
                 destination=args.directory, **inputs,
                 expected_inventory_sha256=args.expected_inventory_sha256,
                 credential=args.credential, agent_id=args.agent_id, gateway_ws=args.gateway_ws,
+                expected_base_sha256=args.expected_base_sha256,
+                expected_launcher_sha256=args.expected_launcher_sha256,
             )
         elif args.command == "audit-candidate":
             result = audit_candidate_cli(
