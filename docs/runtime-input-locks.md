@@ -59,3 +59,16 @@ signature format. The existing package and runtime signature domains remain
 unchanged. Hosted macOS fixture CI tests the signed wheelhouse lifecycle with
 a small dependency-free project; the full application wheelhouse and each
 architecture still require separate native release qualification.
+
+## Windows trust-path preflight (internal)
+
+The isolated windows_trust_paths module inspects four disjoint local fixed-drive
+roots (package, runtime, package keys and runtime keys). It checks canonical
+paths, protected explicit current-user DACLs, non-reparse handles, single-link
+files and default data streams. It bounds depth and total entries, pins handles
+and rechecks identities, ACLs and directory membership on successful exit.
+SYSTEM and Administrators remain trusted. External ancestor protection and
+same-user/privileged exclusion remain operator prerequisites. This is metadata
+preflight, not signature verification or runtime installation. Windows intake
+remains disabled until trusted reads, protected staging, interpreter validation
+and the real signed-runtime lifecycle are integrated and tested.
