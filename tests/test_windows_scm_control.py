@@ -1,4 +1,5 @@
 import os
+import time
 from contextlib import contextmanager
 
 import pytest
@@ -132,3 +133,9 @@ def test_concurrent_control_rejected(fake):
 def test_native_entry_not_available_on_posix():
     with pytest.raises(OSError, match="unavailable"):
         run("restart")
+
+
+def test_expired_deadline_never_dispatches(fake):
+    with pytest.raises(control.ControlRejected, match="deadline expired"):
+        run("restart", deadline=time.monotonic() - 1)
+    assert not fake.calls

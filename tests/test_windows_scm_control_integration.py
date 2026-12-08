@@ -106,7 +106,8 @@ async def test_gateway_approval_binding_single_use_and_secret_redaction(monkeypa
             sent.append(payload)
             connection.pending[payload["request_id"]].set_result(WindowsServiceControlResult(
                 request_id=payload["request_id"], name=payload["name"], action=payload["action"],
-                initial_state="running", final_state="running", outcome="completed", dispatched=True,
+                initial_state="running", final_state="running",
+                outcome="completed", dispatched=True,
             ))
 
     connection = gateway.AgentConnection(

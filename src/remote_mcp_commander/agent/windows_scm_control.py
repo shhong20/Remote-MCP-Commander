@@ -154,8 +154,9 @@ def _wait(service, desired, pending, deadline):
     return "unknown"
 
 
-def _run(service, action, expected_state, timeout):
-    deadline = time.monotonic() + timeout
+def _run(service, action, expected_state, deadline):
+    if time.monotonic() >= deadline:
+        raise ControlRejected("deadline expired before status query")
     initial = service.status()
     expected = _STOPPED if expected_state == "stopped" else _RUNNING
     _check(initial, expected)
@@ -201,6 +202,7 @@ def _run(service, action, expected_state, timeout):
 def control_service(
     name: str, action: str, *, expected_state: str, approved: bool = False,
     allowed_services: Collection[str] = (), timeout: float = 15,
+    deadline: float | None = None,
 ) -> ControlResult:
     """Trusted local entry; the caller enforces the shared SCM lock and approval."""
     scm.validate_service_name(name)
@@ -214,10 +216,17 @@ def control_service(
         raise ControlRejected("invalid expected state")
     if not math.isfinite(timeout) or not 0.1 <= timeout <= 30:
         raise ControlRejected("invalid service control timeout")
+    if deadline is not None and not math.isfinite(deadline):
+        raise ControlRejected("invalid service control deadline")
+    local_deadline = time.monotonic() + timeout
+    if deadline is not None:
+        local_deadline = min(local_deadline, deadline)
+    if time.monotonic() >= local_deadline:
+        raise ControlRejected("deadline expired before open")
     if not _LOCK.acquire(blocking=False):
         raise ControlRejected("service control already active")
     try:
         with _open(name, action) as service:
-            return _run(service, action, expected_state, timeout)
+            return _run(service, action, expected_state, local_deadline)
     finally:
         _LOCK.release()

@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import signal as signal_module
+import time
 from threading import Lock
 
 import psutil
@@ -28,9 +29,9 @@ from remote_mcp_commander.protocol import (
     ServiceActionResult,
     ServiceStatusResult,
     WindowsServiceConfigResult,
+    WindowsServiceConfiguration,
     WindowsServiceControlRequest,
     WindowsServiceControlResult,
-    WindowsServiceConfiguration,
     WindowsServiceInfo,
     WindowsServiceListResult,
 )
@@ -167,12 +168,13 @@ async def windows_service_control(
     # Keep the same SCM lock as list/status/config even when a worker outlives
     # its caller. No retries, compensation, or new mutation on timeout.
     timeout = min(settings.exec_timeout_s, 30.0)
+    deadline = time.monotonic() + timeout
     try:
         result = await asyncio.wait_for(
             asyncio.to_thread(
                 _scm_once, control_service, request.name, request.action,
                 expected_state=request.expected_state, approved=True,
-                allowed_services=allowed, timeout=timeout,
+                allowed_services=allowed, timeout=timeout, deadline=deadline,
             ), timeout=timeout,
         )
         return WindowsServiceControlResult(
@@ -185,7 +187,8 @@ async def windows_service_control(
         )
     except (TimeoutError, OSError, ValueError):
         return WindowsServiceControlResult(
-            **identity, outcome="uncertain", error="SCM outcome unknown; reconcile state before retry",
+            **identity, outcome="uncertain",
+            error="SCM outcome unknown; reconcile state before retry",
         )
 
 
