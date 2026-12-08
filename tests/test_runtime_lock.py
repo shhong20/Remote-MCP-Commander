@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,8 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from remote_mcp_commander.native_candidate import install_runtime_candidate
+from remote_mcp_commander.native_candidate_audit import audit_candidate
 from remote_mcp_commander.package import build_bundle
 from remote_mcp_commander.package_signing import sign_package_bundle
 from remote_mcp_commander.runtime_lock import (
@@ -580,3 +583,32 @@ def test_runtime_cli_sign_and_verify_trusted(
     )
     payload = json.loads(capsys.readouterr().out)
     assert payload["signature"]["key_id"] == "runtime-2026"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX native candidate audit")
+def test_candidate_audit_round_trip(runtime_fixture, tmp_path):
+    if os.getuid() == 0:
+        pytest.skip("ordinary POSIX user required")
+    package, package_trust, runtime = _copy_fixture(runtime_fixture, tmp_path)
+    private, runtime_trust = _make_runtime_keypair(tmp_path / "runtime-keys")
+    sign_runtime_bundle(
+        runtime, package_bundle=package, trusted_package_keys=package_trust,
+        key_id="runtime-2026", private_key_path=private,
+    )
+    with tempfile.TemporaryDirectory(dir=Path.home()) as raw:
+        destination = Path(raw) / "candidate"
+        options = dict(
+            destination=destination, runtime_bundle=runtime, package_bundle=package,
+            trusted_package_keys=package_trust, trusted_runtime_keys=runtime_trust,
+        )
+        installed = install_runtime_candidate(**options)
+        assert installed["ok"] and not installed["activated"]
+        result = audit_candidate(**options)
+        assert result["ok"] and result["signed_payload_files"] > 0
+        assert not result["activation_ready"]
+        assert audit_candidate(
+            **options, expected_inventory_sha256=result["inventory_sha256"],
+        )["baseline_matched"]
+        (destination / "extra").write_bytes(b"change")
+        with pytest.raises(RuntimeLockError, match="inventory digest mismatch"):
+            audit_candidate(**options, expected_inventory_sha256=result["inventory_sha256"])

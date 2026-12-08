@@ -25,6 +25,7 @@ from remote_mcp_commander.agent import windows_credentials
 from remote_mcp_commander.agent.windows_credential_acl import current_user_sid
 from remote_mcp_commander.agent.windows_file_handles import _kernel32
 from remote_mcp_commander.native_candidate import install_runtime_candidate
+from remote_mcp_commander.native_candidate_audit import _inventory
 from remote_mcp_commander.native_stage import stage_runtime
 from remote_mcp_commander.windows_runtime_inputs import verify_windows_signed_inputs
 
@@ -240,3 +241,17 @@ def test_native_candidate_install_is_create_only(signed_inputs):
     with pytest.raises(OSError):
         install_runtime_candidate(destination=destination, **signed_inputs)
     assert (site / "fixture_dependency-1.0.0.dist-info" / "METADATA").is_file()
+
+
+def test_native_windows_inventory_detects_file_change(signed_inputs):
+    root = signed_inputs["runtime_bundle"].parent / "inventory"
+    windows_credentials.create_private_directory(root)
+    file = root / "fixture"
+    _write_private(file, b"fixture")
+    first = _inventory(root)
+    assert first["fixture"]["sha256"] == hashlib.sha256(b"fixture").hexdigest()
+    file.write_bytes(b"changed")
+    assert _inventory(root) != first
+    os.link(file, root / "hardlink")
+    with pytest.raises(PermissionError):
+        _inventory(root)
