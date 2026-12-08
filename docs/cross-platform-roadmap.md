@@ -619,3 +619,22 @@ execute_reviewed_commit or commit_local_replacement. Actual execution still
 requires a trusted local operator and external maintenance isolation.
 Timeout is an uncertain recording outcome, never a reason to retry
 automatically. Tests cover opt-in, replay denial and original preservation.
+
+### Local Windows recovery operator console
+
+Run python -m remote_mcp_commander.windows_recovery_cli list (or inspect,
+commit, acknowledge, restore followed by a transaction ID). The console uses
+the same local settings and existing protected journal, checks current
+exported roots, and displays the target, bound hashes, artifact states and
+intent expiration/claim state. Commit requires a fresh intent and matching
+prepared artifacts. Acknowledge only records review of an in-progress
+operation. Restore remains create-only. Mutating operations require an
+interactive terminal and an exact action/transaction confirmation; there is
+no --yes override. Stop the Agent and competing writers first. TTY checks
+do not prove physical presence or enforce exclusive maintenance. Operator
+account and workspace ACLs are the security boundary. This module is not
+registered as an MCP tool, command profile, or remote dispatch handler.
+List/inspect do not modify artifacts or transition records, although opening
+the journal/store may initialize schema tables. List is a bounded scan,
+not complete pagination. Tests cover interactive refusal, explicit review,
+approved commit and missing-original restoration.

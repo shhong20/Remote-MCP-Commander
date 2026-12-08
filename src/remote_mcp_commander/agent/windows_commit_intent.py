@@ -83,6 +83,19 @@ class CommitIntentStore:
             )
         return CommitIntent(record.transaction_id, request.binding_sha256, expires, False)
 
+    def get(self, transaction_id: str) -> CommitIntent | None:
+        with closing(self.journal._connect()) as db:
+            row = db.execute(
+                "SELECT * FROM replacement_commit_intent WHERE transaction_id = ?",
+                (transaction_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        return CommitIntent(
+            row["transaction_id"], row["binding_sha256"],
+            row["expires_at"], bool(row["claimed"]),
+        )
+
     def claim(self, record: RecoveryRecord, *, confirmed_binding: str) -> None:
         """Atomically consume one unexpired intent, even if later execution fails."""
         if record.state != "prepared" or not secrets.compare_digest(
