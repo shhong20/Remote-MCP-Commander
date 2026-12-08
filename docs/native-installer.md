@@ -239,3 +239,20 @@ action with a harmless local exit command and remove only their own fixture.
 These tests do not register the generated production definition, run an Agent,
 configure login persistence, or establish activation readiness. Linux performs
 parser verification only. No production registration engine is enabled.
+
+The native systemd parser requires an unquoted WorkingDirectory value. The
+renderer now doubles specifiers in that value and rejects ambiguous trailing
+whitespace or backslashes; ExecStart retains its separate argument escaping.
+The Linux fixture includes spaces and a literal percent specifier in its path.
+
+## Bounded native Agent handshake diagnostic
+
+An internal asynchronous diagnostic uses the isolated protected native Agent
+settings and the real protocol models to authenticate over WSS, send Hello
+with zero operational capabilities, reply to exactly one PingRequest, and
+close. Other messages are rejected. TLS uses the packaged CA bundle and
+ambient proxies are disabled. No reconnect, file or command dispatcher, CLI
+activation or automatic startup is provided. Use a distinct diagnostic Agent
+ID: the existing Gateway can replace a live connection for the same ID.
+CI tests the connection contract with an injected WebSocket transport, not
+an operational Gateway. Actual authenticated loopback E2E remains a gate.

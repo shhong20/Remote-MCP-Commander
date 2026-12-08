@@ -121,11 +121,14 @@ def render_autostart_preview(
             raise ValueError("unexpected Windows SID")
         # The ':' executable prefix suppresses environment expansion in
         # ExecStart. No [Install] target and no automatic restart.
+        if cwd != cwd.rstrip() or "\\" in cwd:
+            raise ValueError("unsupported systemd working directory")
+        working_directory = cwd.replace("%", "%%")
         invocation = ":" + " ".join(_systemd_quote(arg) for arg in argv)
         content = (
             "[Unit]\nDescription=Remote MCP Commander disabled review definition\n"
             "RefuseManualStart=yes\n\n[Service]\nType=exec\n"
-            f"WorkingDirectory={_systemd_quote(cwd)}\n"
+            f"WorkingDirectory={working_directory}\n"
             f"ExecStart={invocation}\nRestart=no\nUMask=0077\nNoNewPrivileges=yes\n"
         )
         name, format_name = _UNIT, "systemd_user_unit"

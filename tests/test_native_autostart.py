@@ -54,7 +54,7 @@ def test_linux_definition_escapes_specifiers_and_disables_expansion():
     )
     unit = result["definition"]
     assert 'ExecStart=:"/home/test/a %%n $HOME \\"quoted\\"/venv/bin/python"' in unit
-    assert 'WorkingDirectory="/home/test/config %%i"' in unit
+    assert "WorkingDirectory=/home/test/config %%i" in unit
     assert "RefuseManualStart=yes" in unit and "[Install]" not in unit
     assert "Restart=no" in unit
     assert not result["activated"]

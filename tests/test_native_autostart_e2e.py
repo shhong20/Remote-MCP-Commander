@@ -41,7 +41,7 @@ def test_systemd_native_verify(tmp_path):
     assert tool, "systemd-analyze required on Linux CI"
     # Resolve actual runner Python and provide only a disposable candidate path.
     candidate = tmp_path.resolve() / "runtime"
-    config = tmp_path.resolve() / "config"
+    config = tmp_path.resolve() / "config with spaces %n"
     launcher = candidate / "venv" / "bin" / "python"
     launcher.parent.mkdir(parents=True)
     launcher.symlink_to(Path(sys.executable).resolve())
