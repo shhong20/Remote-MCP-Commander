@@ -509,6 +509,7 @@ async def agent_loop() -> None:
                                 request.request_id,
                                 request.path,
                                 roots=roots,
+                                windows_read_enabled=settings.windows_verified_read_enabled,
                                 depth=request.depth,
                                 include_hidden=request.include_hidden,
                                 per_directory_limit=request.per_directory_limit,

@@ -24,7 +24,7 @@ def test_unverified_windows_filesystem_dispatch_is_denied(message_type: str) -> 
 
 @pytest.mark.parametrize("message_type", [
     "file_read_request", "file_read_many_request", "file_root_list_request",
-    "directory_list_request", "file_info_request",
+    "directory_list_request", "file_info_request", "directory_tree_request",
 ])
 def test_verified_read_requires_opt_in(message_type: str) -> None:
     assert native_file_request_allowed(

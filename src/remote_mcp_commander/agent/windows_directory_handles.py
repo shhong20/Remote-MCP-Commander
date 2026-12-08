@@ -103,9 +103,9 @@ def _directory_records(buffer: bytes):
     raise OSError("truncated Windows directory record")
 
 
-def list_verified_directory(
-    raw: str, roots: list[Path], *, limit: int,
-) -> tuple[str, list[DirectoryEntry], bool]:
+def _list_verified_directory(
+    raw: str, roots: list[Path], *, limit: int, include_hidden: bool,
+) -> tuple[str, list[DirectoryEntry], bool, int]:
     if not 1 <= limit <= 500:
         raise ValueError("invalid native directory limit")
     entries: list[DirectoryEntry] = []
@@ -133,6 +133,10 @@ def list_verified_directory(
                     break
                 if attrs & stat.FILE_ATTRIBUTE_REPARSE_POINT:
                     continue
+                if not include_hidden and (
+                    name.startswith(".") or attrs & stat.FILE_ATTRIBUTE_HIDDEN
+                ):
+                    continue
                 try:
                     if "/" in name or "\\" in name:
                         continue
@@ -147,7 +151,16 @@ def list_verified_directory(
                     modified_at=_modified(modified),
                 ))
         entries.sort(key=lambda item: (item.kind != "directory", item.name.casefold(), item.name))
-        return str(path), entries, truncated
+        return str(path), entries, truncated, scanned
+
+
+def list_verified_directory(
+    raw: str, roots: list[Path], *, limit: int,
+) -> tuple[str, list[DirectoryEntry], bool]:
+    path, entries, truncated, _ = _list_verified_directory(
+        raw, roots, limit=limit, include_hidden=True,
+    )
+    return path, entries, truncated
 
 
 def verified_file_info(request_id: str, raw: str, roots: list[Path]) -> FileInfoResult:

@@ -294,3 +294,18 @@ blocks unverified recursive search, binary transfer and mutations. The configure
 root must be protected against untrusted changes; this is not a complete
 filesystem sandbox. Directory records are metadata only and do not authorize
 subsequent reads. Tests include malformed record parsing and native integration.
+
+### Opt-in bounded Windows directory trees
+
+The verified-read opt-in now enables filesystem.tree_list and the existing
+DirectoryTree request. Each visited directory is independently verified through
+the native metadata handle reader; reparse entries are skipped, and descendants
+are scoped to the requested tree root. Depth is at most 5, results 2000,
+per-directory inspected entries 200 (plus one truncation probe), total inspected
+entries 10000, directory visits 256, with a cooperative 10-second deadline checked
+between operations (not a hard Windows syscall deadline). Hidden attributes and
+dot-prefixed names are filtered when requested. Child failures return partial
+results marked truncated; root failures reject. Directory paths can still be
+changed between visits; protected roots are required, and this is not an atomic
+snapshot or a complete confinement guarantee. Search, binary transfer, mutation
+and command cwd remain disabled. No deployment changes.
