@@ -276,7 +276,7 @@ pages using the existing request and result models. No path reopen for hashing.
 The Agent must explicitly configure COMMANDER_WINDOWS_VERIFIED_READ_ENABLED=true
 and protected allowed roots. The native capability set advertises only file.read
 and file.read_many for configured Windows roots; other filesystem capabilities
-are not advertised until separately implemented and verified. Legacy handlers
-still exist and their Agent-side enforcement needs review before deployment.
-The Gateway capability checks and configured roots remain necessary. This is
+are not advertised until separately implemented and verified. The Agent also refuses unverified filesystem requests at dispatch (WebSocket
+policy close if such a request reaches it). The Gateway capability checks and
+configured roots remain necessary. This is
 not a general Windows filesystem sandbox. No writes or mutations are enabled.

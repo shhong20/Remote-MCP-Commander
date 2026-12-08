@@ -31,7 +31,12 @@ def allowed_roots(raw_roots: list[str]) -> list[Path]:
         path = Path(raw).expanduser()
         if not path.is_absolute():
             raise ValueError(f"allowed root must be absolute: {raw}")
-        resolved = path.resolve(strict=True)
+        if os.name == "nt":
+            resolved = resolve_existing_windows_path(str(path))
+            if resolved == resolved.parent:
+                raise ValueError("Windows allowed root must not be a volume root")
+        else:
+            resolved = path.resolve(strict=True)
         if not resolved.is_dir():
             raise ValueError(f"allowed root must be a directory: {raw}")
         roots.append(resolved)
@@ -105,7 +110,9 @@ def _read_text_file_sync(
         else:
             path = resolve_allowed_path(raw_path, roots)
             if not path.is_file():
-                return FileReadResult(request_id=request_id, rejected=True, error="not a regular file")
+                return FileReadResult(
+                    request_id=request_id, rejected=True, error="not a regular file"
+                )
             size = path.stat().st_size
             if size > max_file_bytes:
                 return FileReadResult(

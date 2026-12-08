@@ -17,6 +17,23 @@ from remote_mcp_commander.policy import (
 )
 from remote_mcp_commander.protocol import CommandDiscoveryResult
 
+# Keep the Agent dispatch boundary independent of Gateway capability filtering.
+_WINDOWS_FILE_REQUEST_PREFIXES = (
+    "file_", "binary_", "directory_", "upload_", "download_", "transfer_",
+    "document_", "docx_", "xlsx_", "pdf_", "image_", "path_", "archive_", "tree_",
+    "git_status_",
+)
+_WINDOWS_VERIFIED_READ_REQUESTS = frozenset({"file_read_request", "file_read_many_request"})
+
+
+def native_file_request_allowed(
+    message_type: str, *, family: str, verified_read_enabled: bool,
+) -> bool:
+    if family != "windows" or not message_type.startswith(_WINDOWS_FILE_REQUEST_PREFIXES):
+        return True
+    return verified_read_enabled and message_type in _WINDOWS_VERIFIED_READ_REQUESTS
+
+
 BASE_CAPABILITIES = {
     "command.discovery",
     "device.ping",

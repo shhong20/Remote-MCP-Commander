@@ -10,7 +10,11 @@ import websockets
 from remote_mcp_commander import __version__
 from remote_mcp_commander.agent.archive_ops import create_archive, extract_archive, inspect_archive
 from remote_mcp_commander.agent.binary_ops import read_binary_file, write_binary_file
-from remote_mcp_commander.agent.capabilities import detect_capabilities, discover_commands
+from remote_mcp_commander.agent.capabilities import (
+    detect_capabilities,
+    discover_commands,
+    native_file_request_allowed,
+)
 from remote_mcp_commander.agent.diagnostics import lookup_port, service_logs, system_health
 from remote_mcp_commander.agent.document_edit_ops import edit_xlsx_range, replace_docx_text
 from remote_mcp_commander.agent.document_ops import preview_document
@@ -219,6 +223,13 @@ async def agent_loop() -> None:
                     async for raw in websocket:
                         payload = json.loads(raw)
                         message_type = payload.get("type")
+                        if isinstance(message_type, str) and not native_file_request_allowed(
+                            message_type,
+                            family=platform.system().lower(),
+                            verified_read_enabled=settings.windows_verified_read_enabled,
+                        ):
+                            await websocket.close(code=1008, reason="unverified filesystem request")
+                            break
                         if message_type == "ping_request":
                             ping = PingRequest.model_validate(payload)
                             await websocket.send(
