@@ -24,6 +24,7 @@ from remote_mcp_commander import package, package_signing, runtime_lock, runtime
 from remote_mcp_commander.agent import windows_credentials
 from remote_mcp_commander.agent.windows_credential_acl import current_user_sid
 from remote_mcp_commander.agent.windows_file_handles import _kernel32
+from remote_mcp_commander.native_candidate import install_runtime_candidate
 from remote_mcp_commander.native_stage import stage_runtime
 from remote_mcp_commander.windows_runtime_inputs import verify_windows_signed_inputs
 
@@ -225,3 +226,17 @@ def test_native_signed_stage_is_create_only(signed_inputs):
     with pytest.raises(OSError):
         stage_runtime(destination=destination, **signed_inputs)
     assert verify_windows_signed_inputs(**dict(signed_inputs, runtime_bundle=destination))["ok"]
+
+
+def test_native_candidate_install_is_create_only(signed_inputs):
+    destination = signed_inputs["runtime_bundle"].parent / "candidate"
+    result = install_runtime_candidate(destination=destination, **signed_inputs)
+    assert result["ok"] and result["status"] == "installed_candidate"
+    assert not result["activated"] and not result["activation_ready"]
+    assert result["wheel_count"] == 2
+    site = destination / "venv" / "Lib" / "site-packages"
+    assert (site / "fixture_dependency-1.0.0.dist-info" / "METADATA").is_file()
+    assert (site / "remote_mcp_commander-1.2.3.dist-info" / "METADATA").is_file()
+    with pytest.raises(OSError):
+        install_runtime_candidate(destination=destination, **signed_inputs)
+    assert (site / "fixture_dependency-1.0.0.dist-info" / "METADATA").is_file()

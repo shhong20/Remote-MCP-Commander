@@ -111,3 +111,20 @@ archives are copied. Failure may leave a partial protected stage; inspect
 locally instead of automatically deleting or retrying. Success explicitly
 sets install_ready and activated false. A later installer must reverify
 the stage before use. No virtual environment or service activation yet.
+
+
+## Non-activated runtime candidate installation
+
+remote-mcp-install install-candidate uses the same explicit paths as
+stage-runtime and a new destination under a protected parent. It reauthenticates
+the runtime and resolves closure before writing. A fresh copied CPython venv
+without bundled pip excludes system site packages. The trusted existing pip
+installs explicit local wheel URIs with require-hashes, no dependencies, no
+index and no compilation; the report and installed distribution metadata must
+exactly match the lock. The new interpreter is not launched after installation.
+The operation retains Windows input handles, and uses the existing POSIX
+operator trust contract. Generated venv files, interpreter provenance, scratch
+and ancestor ACL/ownership and installed file integrity still require native
+qualification before activation. No service, credential, active pointer,
+rollback or automatic cleanup is modified. A candidate success explicitly
+reports activation_ready=false and install_ready=false.
