@@ -148,6 +148,8 @@ def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
         and settings.macos_launchd_read_enabled and os.access("/bin/launchctl", os.X_OK)
     ):
         capabilities.add("service.status_macos_launchd")
+        if settings.macos_launchd_list_enabled:
+            capabilities.add("service.list_macos_launchd")
 
     journalctl = (
         shutil.which("journalctl", path=TRUSTED_SYSTEM_PATH) if adapter.supports_systemd else None

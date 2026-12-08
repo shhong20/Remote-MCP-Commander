@@ -1039,3 +1039,13 @@ and never claim that a zero/missing PID proves a stopped service. Return at most
 Reject missing, ambiguous or oversized tables; native output is capped at 1 MiB.
 The diagnostic format is not a stable API and listing is not a complete inventory.
 No remote list endpoint or additional capabilities are enabled in this slice.
+
+### macOS launchd list API integration
+
+The separate list_launchd_services tool and /services/macos/list endpoint require
+Personal mode and both macos_launchd_read_enabled and macos_launchd_list_enabled
+on Gateway and Agent, plus the service.list_macos_launchd capability. The native
+list and status share a single worker lock and original request deadline.
+The response is limited to labels, optional observed PID and explicit partial-list
+indicators. Gateway validates domain, request identity and requested count.
+No pagination, configuration reading or service mutation is enabled by this slice.

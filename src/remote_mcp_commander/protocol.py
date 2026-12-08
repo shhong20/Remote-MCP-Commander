@@ -1738,6 +1738,43 @@ class LaunchdStatusResult(LaunchdStatusBody):
         return self
 
 
+class LaunchdListBody(BaseModel):
+    domain: LaunchdDomain = "system"
+    limit: int = Field(default=100, ge=1, le=500)
+
+
+class LaunchdListRequest(LaunchdListBody):
+    type: Literal["launchd_list_request"] = "launchd_list_request"
+    request_id: str
+
+
+class LaunchdServiceInfo(BaseModel):
+    label: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,255}$")
+    pid: int | None = Field(default=None, gt=0, le=0x7fffffff)
+
+
+class LaunchdListResult(BaseModel):
+    type: Literal["launchd_list_result"] = "launchd_list_result"
+    request_id: str
+    domain: LaunchdDomain
+    services: list[LaunchdServiceInfo] = Field(default_factory=list, max_length=500)
+    truncated: bool = False
+    unparsed: bool = False
+    rejected: bool = False
+    error: Literal["disabled", "busy", "unavailable", "timed_out"] | None = None
+
+    @model_validator(mode="after")
+    def validate_listing(self):
+        if self.rejected:
+            if self.services or self.truncated or self.unparsed or self.error is None:
+                raise ValueError("invalid rejected launchd listing")
+        elif self.error is not None or len({item.label for item in self.services}) != len(
+            self.services
+        ):
+            raise ValueError("invalid launchd listing")
+        return self
+
+
 class WindowsServiceConfigBody(BaseModel):
     name: str = Field(min_length=1, max_length=256)
 

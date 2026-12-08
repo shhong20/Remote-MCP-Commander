@@ -68,6 +68,7 @@ from remote_mcp_commander.protocol import (
     GitStatusResult,
     ImagePreviewResult,
     LaunchdDomain,
+    LaunchdListResult,
     LaunchdStatusResult,
     MultiFileReadSpec,
     OperatorConfigKey,
@@ -1442,6 +1443,13 @@ def build_mcp(settings: Settings) -> MCPServer:
     async def process_info(agent_id: str, pid: int) -> ProcessInfoResult:
         """Read metadata for one PID without exposing command-line arguments or environments."""
         return await GatewayClient(settings).process_info(agent_id, pid)
+
+    @server.tool()
+    async def list_launchd_services(
+        agent_id: str, domain: LaunchdDomain = "system", limit: int = 100,
+    ) -> LaunchdListResult:
+        """Read a bounded launchd list; missing PID does not imply a stopped service."""
+        return await GatewayClient(settings).list_launchd_services(agent_id, domain, limit=limit)
 
     @server.tool()
     async def launchd_service_status(

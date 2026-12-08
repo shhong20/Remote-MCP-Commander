@@ -11,6 +11,7 @@ from threading import Lock
 import psutil
 
 from remote_mcp_commander.agent.macos_launchd import LaunchdQueryError
+from remote_mcp_commander.agent.macos_launchd import enumerate_services as enumerate_launchd_services
 from remote_mcp_commander.agent.macos_launchd import query_service as query_launchd_service
 from remote_mcp_commander.agent.platform_adapter import native_adapter
 from remote_mcp_commander.agent.windows_scm import (
@@ -21,6 +22,9 @@ from remote_mcp_commander.agent.windows_scm import (
 from remote_mcp_commander.agent.windows_scm_control import ControlRejected, control_service
 from remote_mcp_commander.config import Settings
 from remote_mcp_commander.protocol import (
+    LaunchdListRequest,
+    LaunchdListResult,
+    LaunchdServiceInfo,
     LaunchdStatusRequest,
     LaunchdStatusResult,
     ProcessInfo,
@@ -138,14 +142,14 @@ async def process_info(request_id: str, pid: int) -> ProcessInfoResult:
 _LAUNCHD_QUERY_LOCK = Lock()
 
 
-def _launchd_once(label, domain, deadline):
+def _launchd_once(operation, *args, deadline, **kwargs):
     if not _LAUNCHD_QUERY_LOCK.acquire(blocking=False):
         raise RuntimeError("launchd query busy")
     try:
         remaining = deadline - time.monotonic()
         if remaining < 0.1:
             raise TimeoutError
-        return query_launchd_service(label, domain, timeout=remaining)
+        return operation(*args, timeout=remaining, **kwargs)
     finally:
         _LAUNCHD_QUERY_LOCK.release()
 
@@ -165,7 +169,8 @@ async def launchd_service_status(
     try:
         item = await asyncio.wait_for(
             asyncio.to_thread(
-                _launchd_once, request.label, request.domain, time.monotonic() + timeout,
+                _launchd_once, query_launchd_service, request.label, request.domain,
+                deadline=time.monotonic() + timeout,
             ), timeout=timeout,
         )
         return LaunchdStatusResult(**identity, state=item.state, pid=item.pid)
@@ -176,6 +181,40 @@ async def launchd_service_status(
     except RuntimeError:
         error = "busy"
     return LaunchdStatusResult(**identity, rejected=True, error=error)
+
+
+async def list_launchd_services(
+    request: LaunchdListRequest, settings: Settings,
+) -> LaunchdListResult:
+    identity = dict(request_id=request.request_id, domain=request.domain)
+    if not (
+        native_adapter().family == "macos" and settings.personal_mode
+        and settings.macos_launchd_read_enabled and settings.macos_launchd_list_enabled
+    ):
+        return LaunchdListResult(**identity, rejected=True, error="disabled")
+    timeout = min(settings.exec_timeout_s, 15.0)
+    try:
+        page = await asyncio.wait_for(
+            asyncio.to_thread(
+                _launchd_once, enumerate_launchd_services, request.domain,
+                limit=request.limit, deadline=time.monotonic() + timeout,
+            ), timeout=timeout,
+        )
+        if len(page.services) > request.limit:
+            raise ValueError("launchd result exceeds requested limit")
+        return LaunchdListResult(
+            **identity, truncated=page.truncated, unparsed=page.unparsed,
+            services=[
+                LaunchdServiceInfo(label=item.label, pid=item.pid) for item in page.services
+            ],
+        )
+    except TimeoutError:
+        error = "timed_out"
+    except (LaunchdQueryError, OSError, ValueError):
+        error = "unavailable"
+    except RuntimeError:
+        error = "busy"
+    return LaunchdListResult(**identity, rejected=True, error=error)
 
 
 _SCM_QUERY_LOCK = Lock()
