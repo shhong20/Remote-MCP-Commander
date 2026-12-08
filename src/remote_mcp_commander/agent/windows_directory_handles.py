@@ -38,7 +38,10 @@ def _verified_metadata_handle(raw: str, roots: list[Path], *, listing: bool):
     base = None
     for root in roots:
         canonical = resolve_existing_windows_path(str(root))
-        if canonical != canonical.parent and lexical.parts[:len(canonical.parts)] == canonical.parts:
+        if (
+            canonical != canonical.parent
+            and lexical.parts[:len(canonical.parts)] == canonical.parts
+        ):
             base = canonical
             break
     if base is None or not base.is_dir():
