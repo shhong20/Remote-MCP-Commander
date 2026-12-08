@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import time
 from pathlib import Path
+from threading import Event
 
 from remote_mcp_commander.agent.windows_directory_handles import _list_verified_directory
 from remote_mcp_commander.protocol import DirectoryTreeEntry, DirectoryTreeResult
@@ -21,6 +22,8 @@ def list_verified_tree(
     include_hidden: bool,
     per_directory_limit: int,
     max_entries: int,
+    cancel_event: Event | None = None,
+    deadline: float | None = None,
 ) -> DirectoryTreeResult:
     if not (
         1 <= depth <= 5 and 1 <= per_directory_limit <= 200 and 1 <= max_entries <= 2000
@@ -32,11 +35,17 @@ def list_verified_tree(
     scanned_directories = 0
     inspected = 0
     truncated = False
-    deadline = time.monotonic() + _COOPERATIVE_DEADLINE_S
+    local_deadline = time.monotonic() + _COOPERATIVE_DEADLINE_S
+    deadline = min(deadline, local_deadline) if deadline is not None else local_deadline
+
+    def check_cancelled() -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise InterruptedError("search cancelled")
     root_path: Path | None = None
 
     def visit(raw_directory: str, current_depth: int) -> None:
         nonlocal scanned_directories, inspected, truncated, root_path
+        check_cancelled()
         if (
             len(entries) >= max_entries
             or scanned_directories >= _MAX_DIRECTORY_VISITS
@@ -61,6 +70,7 @@ def list_verified_tree(
             inspected += limit + 1
             truncated = True
             return
+        check_cancelled()
         inspected += scanned
         current = Path(canonical)
         if root_path is None:
@@ -72,6 +82,7 @@ def list_verified_tree(
         truncated |= limited
         children: list[str] = []
         for item in items:
+            check_cancelled()
             if len(entries) >= max_entries or time.monotonic() >= deadline:
                 truncated = True
                 break
@@ -97,6 +108,7 @@ def list_verified_tree(
             visit(child, current_depth + 1)
 
     visit(raw, 1)
+    check_cancelled()
     if root_path is None:
         raise OSError("native tree root could not be verified")
     return DirectoryTreeResult(

@@ -324,3 +324,17 @@ invalid UTF-8 content is skipped; inaccessible or oversized candidates and
 exhausted bounds mark results truncated. This is not an exhaustive index or
 atomic snapshot; protected roots remain necessary. Persistent search sessions
 and filesystem mutations remain disabled. No deployment or permission change.
+
+### Opt-in Windows stateful search sessions
+
+The existing search-session API now retains native search result snapshots
+(up to 2000 matches per session, 20 retained sessions by default), supports
+cursor and explicit-offset pages, listing completed sessions and stopping them.
+Windows starts reserve IDs before scanning and allow at most two pending starts.
+Stop and disconnect cancellation signal a cooperative worker event; cancelled
+starts cannot publish results. The same tree and 16 MiB read budgets apply,
+with a shared deadline; an in-flight Windows syscall is not forcibly cancelled.
+One-shot search remains capped at 200 matches. Sessions are connection-local,
+not durable disk indexes; later pages may describe files that have changed.
+No production configuration changes. Native tests verify over-200 pagination;
+portable tests verify cancellation, duplicate IDs and no late publication.

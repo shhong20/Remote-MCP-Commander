@@ -198,7 +198,9 @@ async def agent_loop() -> None:
                     roots=roots,
                     windows_tool_registry_json=settings.windows_tool_registry_json,
                 )
-                search_sessions = FileSearchSessionManager(roots=roots)
+                search_sessions = FileSearchSessionManager(
+                    roots=roots, windows_read_enabled=settings.windows_verified_read_enabled,
+                )
                 search_starts = FileSearchStartDispatcher(search_sessions)
                 line_waits = LineOutputWaitDispatcher(sessions, pty_sessions)
                 transfers = FileTransferManager(

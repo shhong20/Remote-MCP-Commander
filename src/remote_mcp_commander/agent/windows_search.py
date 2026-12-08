@@ -4,6 +4,7 @@ from __future__ import annotations
 import fnmatch
 import time
 from pathlib import Path
+from threading import Event
 
 from remote_mcp_commander.agent.windows_directory_handles import verified_file_info
 from remote_mcp_commander.agent.windows_directory_tree import list_verified_tree
@@ -27,16 +28,26 @@ def search_verified_windows(
     case_sensitive: bool,
     max_results: int,
     include_hidden: bool,
+    cancel_event: Event | None = None,
 ) -> FileSearchResult:
-    if mode not in {"files", "content"} or not 1 <= max_results <= 200:
+    limit = 2000 if cancel_event is not None else 200
+    if mode not in {"files", "content"} or not 1 <= max_results <= limit:
         raise ValueError("invalid native search mode or result limit")
     if not 1 <= len(query) <= 256 or (file_glob is not None and len(file_glob) > 256):
         raise ValueError("invalid native search query")
     deadline = time.monotonic() + _DEADLINE_S
+
+    def check_cancelled() -> None:
+        if cancel_event is not None and cancel_event.is_set():
+            raise InterruptedError("search cancelled")
+
+    check_cancelled()
     tree = list_verified_tree(
         request_id, raw_root, roots, depth=5, include_hidden=include_hidden,
-        per_directory_limit=200, max_entries=2000,
+        per_directory_limit=200, max_entries=2000, cancel_event=cancel_event,
+        deadline=deadline,
     )
+    check_cancelled()
     if tree.rejected:
         raise PermissionError(tree.error or "native search root rejected")
     root = Path(tree.path)
@@ -49,6 +60,7 @@ def search_verified_windows(
         item.kind == "directory" and item.depth == 5 for item in tree.entries
     )
     for item in tree.entries:
+        check_cancelled()
         if time.monotonic() >= deadline or len(matches) >= max_results:
             truncated = True
             break
@@ -87,6 +99,7 @@ def search_verified_windows(
         except (OSError, ValueError, RuntimeError):
             truncated = True
             continue
+        check_cancelled()
         remaining += allowance - len(snapshot.data)
         if not snapshot.eof:
             truncated = True
@@ -98,6 +111,7 @@ def search_verified_windows(
         except UnicodeDecodeError:
             continue
         for line_number, line in enumerate(text.splitlines(), start=1):
+            check_cancelled()
             if time.monotonic() >= deadline:
                 truncated = True
                 break
@@ -109,6 +123,7 @@ def search_verified_windows(
                 if len(matches) >= max_results:
                     truncated = True
                     break
+    check_cancelled()
     return FileSearchResult(
         request_id=request_id, matches=matches, scanned_files=scanned, truncated=truncated,
     )
