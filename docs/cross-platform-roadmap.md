@@ -690,3 +690,25 @@ after rename, the result is uncertain and there is no automatic rollback.
 No remote dispatch, cross-root or cross-volume operation is introduced.
 Native tests cover real same-depth sibling rename, simulated descriptor
 mismatch, outside roots, depth mismatch and late target collision.
+
+### Reversible logical deletion (local quarantine prototype)
+
+A dedicated SQLite table records original name, random quarantine ID,
+root, original hash, security digest, file identity and size before
+renaming the same file object to a reserved .remote-mcp-quarantine name
+in the same directory. The ordinary public move/copy validators still
+reject internal names. An internal rename helper checks the journaled
+identity and security on the actual read/delete handle before mutation.
+Restore requires a confirmed quarantined state, a verified preserved
+file and vacant original name, and uses the same no-replace rename.
+Both operations record intent and verify the outcome before advancing
+the state. Errors preserve artifacts and mark review_required; abrupt
+termination can leave an in-progress state for read-only inspection.
+No automatic retry, reconciliation, purge, remote capability or CLI
+is provided. This is logical removal of the original name, NOT security
+isolation: bytes remain in the same directory, accessible subject to
+existing ACLs. Other read tools may still discover or read them.
+The existing 16 MiB limit, protected workspace and external exclusive
+maintenance precondition remain. Tests cover durable CAS, identity
+preservation, stale hashes, reserved names, restoration conflict and
+uncertain post-rename failure.

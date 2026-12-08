@@ -58,6 +58,18 @@ def move_verified_windows_file(
     if not exclusive_maintenance:
         raise PermissionError("exclusive local maintenance is required")
     _validate_copy_paths(source, destination, expected_sha256)
+    return _move_verified_windows_file(
+        source, destination, root, expected_sha256=expected_sha256,
+        allow_cross_directory=allow_cross_directory,
+    )
+
+
+def _move_verified_windows_file(
+    source: str, destination: str, root: Path, *, expected_sha256: str,
+    allow_cross_directory: bool = False,
+    expected_snapshot: tuple[int, str, int, str] | None = None,
+) -> WindowsMoveResult:
+    """Internal rename engine. Caller owns path and maintenance authorization."""
     src = parse_local_windows_path(source)
     dst = parse_local_windows_path(destination)
     cross_directory = src.parent.parts != dst.parent.parts
@@ -142,6 +154,11 @@ def move_verified_windows_file(
                 raise PermissionError("move source is outside verified file scope")
             require_default_stream_only(kernel, handle)
             security = security_descriptor_sddl(handle)
+            security_hash = hashlib.sha256(security.encode()).hexdigest()
+            if expected_snapshot is not None and expected_snapshot != (
+                before.volume, str(before.index), before.size, security_hash,
+            ):
+                raise PermissionError("move source differs from journaled identity or security")
             data = _read_prefix(kernel, handle, before.size)
             if len(data) != before.size or not secrets.compare_digest(
                 hashlib.sha256(data).hexdigest(), expected_sha256,
