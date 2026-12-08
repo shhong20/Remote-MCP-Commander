@@ -77,3 +77,14 @@ def test_private_inheritance_is_explicit_and_restricted():
             require_private_inheritable_sddl(invalid, _SID)
     with pytest.raises(PermissionError):
         audit._require_generated_acl(f"O:{_SID}G:SYD:AI(A;OICIIO;FA;;;{_SID})", _SID)
+
+
+def test_generated_admin_owner_requires_exact_user_ace():
+    descriptor = f"O:BAG:SYD:(A;ID;FA;;;{_SID})(A;ID;FA;;;BA)"
+    audit._require_generated_acl(descriptor, _SID)
+    with pytest.raises(PermissionError):
+        audit._require_generated_acl("O:BAG:SYD:(A;ID;FA;;;BA)", _SID)
+    with pytest.raises(PermissionError):
+        audit._require_generated_acl(descriptor.replace("O:BA", "O:SY"), _SID)
+    with pytest.raises(PermissionError):
+        audit._require_generated_acl(descriptor + "(A;ID;FA;;;WD)", _SID)

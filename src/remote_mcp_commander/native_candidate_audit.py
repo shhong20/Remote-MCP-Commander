@@ -54,9 +54,15 @@ def _require_generated_acl(sddl: str, sid: str) -> None:
     unrelated trustees. The private candidate root is checked separately.
     """
     match = re.fullmatch(r"O:([^:]+)G:([^:]+)D:(?:P|AI|AR)*((?:\([^()]*\))+)", sddl)
-    if match is None or _numeric_sid(match[1]) != sid:
+    if match is None:
         raise PermissionError("candidate ACL owner or DACL rejected")
     known = {"SY": "S-1-5-18", "BA": "S-1-5-32-544"}
+    owner = known[match[1]] if match[1] in known else _numeric_sid(match[1])
+    # Elevated Windows processes can assign Administrators as the default
+    # owner. That group is already an explicitly trusted full-access trustee.
+    # The candidate root and credential/trust inputs remain exact-user owned.
+    if owner not in {sid, known["BA"]}:
+        raise PermissionError("candidate ACL owner or DACL rejected")
     allowed = {sid, *known.values()}
     entries = list(re.finditer(
         r"\(A;((?:OI|CI|ID|NP|IO)*);(?:FA|0x1f01ff);;;([^();]+)\)", match[3],

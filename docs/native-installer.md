@@ -174,3 +174,9 @@ registration, candidate execution or existing installation change occurs.
 Interpreter provenance, Gateway connectivity and service registration remain
 separate unverified gates; activation_ready remains false. Do not treat the
 binding or the operator-supplied digest as a signed approval.
+
+Windows-generated candidate descendants may be owned by built-in Administrators
+when created by an elevated installer. That group is already trusted by the
+candidate DACL policy. The exact current-user effective ACE is still required;
+other owners/trustees are rejected. Candidate root, credentials and trust
+input ownership requirements remain unchanged.
