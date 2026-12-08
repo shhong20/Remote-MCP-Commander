@@ -51,7 +51,7 @@ def test_unknown_or_ambiguous_projection(body):
     b"system/other = {\n}\n",
     b"system/com.example.fixture = {\n",
     b"system/com.example.fixture = {\n\xff\n}\n",
-    b"x" * (256 * 1024 + 1),
+    pytest.param(b"x" * (256 * 1024 + 1), id="oversized-output"),
 ])
 def test_invalid_output_rejected(raw):
     with pytest.raises(launchd.LaunchdQueryError):
