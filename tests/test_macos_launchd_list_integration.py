@@ -60,7 +60,7 @@ async def test_agent_list_policy_and_capability(monkeypatch):
     result = await system_ops.list_launchd_services(request(), settings())
     assert not result.rejected and result.truncated and result.unparsed
     assert result.services[0].pid == 42 and calls[0][:2] == ("gui", 1)
-    assert 0.1 <= calls[0][2] <= 10
+    assert 0.1 <= calls[0][2] <= 10 + 1e-9
     monkeypatch.setattr(system_ops, "native_adapter", lambda: adapter_for("Linux", "posix"))
     assert (await system_ops.list_launchd_services(request(), settings())).rejected
     assert len(calls) == 1

@@ -162,7 +162,7 @@ def _launchd_once(operation, *args, deadline, **kwargs):
         remaining = deadline - time.monotonic()
         if remaining < 0.1:
             raise TimeoutError
-        return operation(*args, timeout=remaining, **kwargs)
+        return operation(*args, timeout=min(remaining, 15.0), **kwargs)
     finally:
         _LAUNCHD_QUERY_LOCK.release()
 
@@ -276,7 +276,7 @@ def _control_launchd_once(request, allowed, deadline):
             request.label, request.domain, request.action,
             expected_state=request.expected_state, expected_pid=request.expected_pid,
             approved=request.approved, allowed_services=allowed,
-            timeout=remaining, deadline=deadline,
+            timeout=min(remaining, 15.0), deadline=deadline,
         )
     finally:
         _LAUNCHD_QUERY_LOCK.release()

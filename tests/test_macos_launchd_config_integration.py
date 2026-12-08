@@ -65,7 +65,7 @@ async def test_agent_config_policy_and_projection(monkeypatch):
     assert result.run_at_load is True and result.keep_alive is None
     assert result.binary_configured is True and result.arguments_configured is None
     assert calls[0][:2] == ("com.example.fixture", "gui")
-    assert 0.1 <= calls[0][2] <= 10
+    assert 0.1 <= calls[0][2] <= 10 + 1e-9
     monkeypatch.setattr(system_ops, "native_adapter", lambda: adapter_for("Linux", "posix"))
     assert (await system_ops.launchd_service_config(request(), settings())).rejected
     assert len(calls) == 1

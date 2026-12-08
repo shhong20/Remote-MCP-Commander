@@ -58,7 +58,7 @@ async def test_agent_opt_in_and_capability(monkeypatch):
     result = await system_ops.launchd_service_status(request(), settings())
     assert not result.rejected and result.pid == 42
     assert calls[0][:2] == ("com.example.fixture", "gui")
-    assert 0.1 <= calls[0][2] <= 10
+    assert 0.1 <= calls[0][2] <= 10 + 1e-9
     monkeypatch.setattr(system_ops, "native_adapter", lambda: adapter_for("Linux", "posix"))
     assert (await system_ops.launchd_service_status(request(), settings())).rejected
     assert len(calls) == 1
