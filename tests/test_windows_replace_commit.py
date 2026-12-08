@@ -60,6 +60,8 @@ def test_local_replace_preserves_two_original_backups(tmp_path: Path) -> None:
     assert observed.candidate == "missing"
     assert original.read_bytes() == b"replacement"
     assert record.backup.read_bytes() == native_backup_path(record).read_bytes() == b"original"
+    with open_verified_file(str(native_backup_path(record)), root) as (_, _, _, saved, _):
+        assert saved.volume == record.volume and str(saved.index) == record.file_index
     assert RecoveryJournal(journal.database).get(record.transaction_id).state == "replaced"
     with pytest.raises(ValueError, match="not prepared"):
         commit_local_replacement(journal, record.transaction_id, root, exclusive_maintenance=True)
@@ -70,7 +72,7 @@ def test_stale_original_blocks_native_replace(monkeypatch, tmp_path: Path) -> No
     root, original, journal, record = _prepared(tmp_path)
     original.write_bytes(b"external change")
 
-    def unexpected(*args):
+    def unexpected(*args, **kwargs):
         pytest.fail("native replace invoked for changed original")
 
     monkeypatch.setattr(windows_replace_commit, "_replace_native", unexpected)
@@ -85,7 +87,7 @@ def test_stale_original_blocks_native_replace(monkeypatch, tmp_path: Path) -> No
 def test_partial_native_failure_keeps_recovery_artifacts(monkeypatch, tmp_path: Path) -> None:
     root, original, journal, record = _prepared(tmp_path)
 
-    def partial_failure(target, candidate, backup):
+    def partial_failure(target, candidate, backup, **kwargs):
         target.rename(backup)
         raise OSError("simulated partial replacement failure")
 
@@ -121,3 +123,22 @@ def test_replacement_verification_reports_security_mismatch(monkeypatch, tmp_pat
     assert windows_replace_commit._verification_reason(
         path, record, tmp_path,
     ) == "security_descriptor"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows late replacement collision")
+def test_native_rename_pair_refuses_late_target(monkeypatch, tmp_path: Path) -> None:
+    root, original, journal, record = _prepared(tmp_path)
+    real = windows_replace_commit._rename_no_replace
+
+    def late_target(kernel, handle, target):
+        real(kernel, handle, target)
+        if target == native_backup_path(record):
+            original.write_bytes(b"late arrival")
+
+    monkeypatch.setattr(windows_replace_commit, "_rename_no_replace", late_target)
+    with pytest.raises(OSError):
+        commit_local_replacement(journal, record.transaction_id, root, exclusive_maintenance=True)
+    assert original.read_bytes() == b"late arrival"
+    assert record.backup.read_bytes() == native_backup_path(record).read_bytes() == b"original"
+    assert record.candidate.read_bytes() == b"replacement"
+    assert journal.get(record.transaction_id).state == "review_required"

@@ -2,9 +2,10 @@
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import os
 import stat
-from contextlib import ExitStack
+from contextlib import ExitStack, contextmanager
 from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,12 +15,18 @@ from remote_mcp_commander.agent.windows_file_handles import (
     _identity,
     _kernel32,
     _open_handle,
+    _read_prefix,
 )
+from remote_mcp_commander.agent.windows_new_upload import _RenameInfo
 from remote_mcp_commander.agent.windows_paths import resolve_existing_windows_path
 from remote_mcp_commander.agent.windows_recovery_journal import (
     RecoveryJournal,
     RecoveryRecord,
     _snapshot_metadata,
+)
+from remote_mcp_commander.agent.windows_security_metadata import (
+    require_default_stream_only,
+    security_descriptor_sddl,
 )
 
 # Only ordinary archive/normal attribute combinations are accepted in this prototype.
@@ -97,17 +104,84 @@ def inspect_replacement(record: RecoveryRecord, configured_root: Path) -> Replac
     )
 
 
-def _replace_native(original: Path, candidate: Path, backup: Path) -> None:
-    kernel = _kernel32()
-    replace = kernel.ReplaceFileW
-    replace.argtypes = [
-        wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR,
-        wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p,
-    ]
-    replace.restype = wintypes.BOOL
-    # Do not ignore ACL/merge failures or retry with weaker operations.
-    if not replace(str(original), str(candidate), str(backup), 0, None, None):
+@contextmanager
+def _open_rename_source(kernel, path: Path, record: RecoveryRecord, *, original: bool):
+    """Pin the exact validated source with read/delete access and no write sharing."""
+    handle = kernel.CreateFileW(
+        str(path), 0x80010000, 1, None, 3, 0x00200000, None,
+    )
+    if handle is None or handle == ctypes.c_void_p(-1).value:
         raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        identity = _identity(kernel, handle)
+        if (
+            _final_path(kernel, handle).parts != path.parts
+            or identity.volume != record.volume or identity.links != 1
+            or identity.attributes & ~_ALLOWED_ATTRIBUTES
+            or identity.size > 16 * 1048576
+        ):
+            raise PermissionError("rename source is outside verified file scope")
+        if original and str(identity.index) != record.file_index:
+            raise PermissionError("original rename identity changed")
+        if not original and identity.size != record.candidate_size:
+            raise PermissionError("candidate rename size changed")
+        require_default_stream_only(kernel, handle)
+        security = security_descriptor_sddl(handle)
+        if hashlib.sha256(security.encode()).hexdigest() != record.security_sha256:
+            raise PermissionError("rename source security changed")
+        data = _read_prefix(kernel, handle, identity.size)
+        expected = record.original_sha256 if original else record.candidate_sha256
+        if len(data) != identity.size or hashlib.sha256(data).hexdigest() != expected:
+            raise PermissionError("rename source content changed")
+        if (
+            _identity(kernel, handle) != identity
+            or _final_path(kernel, handle).parts != path.parts
+            or security_descriptor_sddl(handle) != security
+        ):
+            raise PermissionError("rename source changed during verification")
+        yield handle
+    finally:
+        if not kernel.CloseHandle(handle):
+            raise ctypes.WinError(ctypes.get_last_error())
+
+
+def _rename_no_replace(kernel, handle: int, target: Path) -> None:
+    """Rename one pinned file, never replacing an existing target."""
+    encoded = str(target).encode("utf-16-le")
+    offset = _RenameInfo.name.offset
+    buffer = ctypes.create_string_buffer(
+        max(ctypes.sizeof(_RenameInfo), offset + len(encoded) + 2)
+    )
+    info = _RenameInfo.from_buffer(buffer)
+    info.flags = 0
+    info.root = None
+    info.name_bytes = len(encoded)
+    ctypes.memmove(ctypes.addressof(buffer) + offset, encoded, len(encoded))
+    rename = kernel.SetFileInformationByHandle
+    rename.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    rename.restype = wintypes.BOOL
+    if not rename(handle, 3, buffer, len(buffer)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    if _final_path(kernel, handle).parts != target.parts:
+        raise PermissionError("native rename destination mismatch")
+
+
+def _replace_native(
+    original: Path, candidate: Path, backup: Path, *, record: RecoveryRecord,
+) -> None:
+    # Same-directory, same-volume renames avoid ReplaceFileW's DACL merge.
+    # The first move preserves the original file object. The second move is
+    # create-only: a new arrival at the original path is never overwritten.
+    # This pair is NOT an atomic replacement; the journal records uncertainty.
+    if not original.parent == candidate.parent == backup.parent:
+        raise PermissionError("replacement artifacts must share one directory")
+    kernel = _kernel32()
+    with (
+        _open_rename_source(kernel, original, record, original=True) as original_handle,
+        _open_rename_source(kernel, candidate, record, original=False) as candidate_handle,
+    ):
+        _rename_no_replace(kernel, original_handle, backup)
+        _rename_no_replace(kernel, candidate_handle, original)
 
 
 def commit_local_replacement(
@@ -121,7 +195,7 @@ def commit_local_replacement(
 
     The caller must ensure no other process can change files in this workspace.
     The explicit flag documents that precondition; it does not enforce it.
-    ReplaceFileW is path based and not an atomic compare-and-swap. Never expose
+    The two create-only renames are not an atomic compare-and-swap. Never expose
     this function as an MCP or Gateway operation. Failure preserves artifacts
     for manual investigation and never automatically retries or restores.
     """
@@ -178,7 +252,7 @@ def commit_local_replacement(
                 raise PermissionError("original changed before replacement")
             if inspect_replacement(record, root) != expected:
                 raise PermissionError("replacement artifacts changed before replacement")
-            _replace_native(original, record.candidate, backup)
+            _replace_native(original, record.candidate, backup, record=record)
             verify_directories()
             observed = inspect_replacement(record, root)
             if observed != ReplacementInspection(

@@ -503,3 +503,25 @@ errors. The synthetic CI fixture additionally captures before/after SDDL and
 attributes for diagnosis. The success postcondition remains unchanged; a
 security descriptor mismatch continues to fail closed. Remote replacement
 remains disabled.
+
+### ReplaceFileW DACL merge regression: handle-based create-only rename pair
+
+CI confirmed that ReplaceFileW produced correct replacement bytes and ordinary
+attributes, but converted inherited access entries into additional explicit
+entries and changed DACL control flags. That changes inheritance behavior,
+so duplicate ACEs are not ignored and exact SDDL checks are not relaxed.
+
+The local experiment now uses two same-directory FileRenameInfo operations
+with ReplaceIfExists false on verified read/delete source handles. First the
+original file object moves to the native backup name; then the candidate
+moves into the now-vacant original name. Source identity, single-link scope,
+data hashes, default stream and exact security descriptor are checked before
+renaming. There is no fallback to ReplaceFileW and no overwriting of a late
+arrival. Both backups remain. The pair is deliberately NOT atomic: the
+original name can be temporarily absent or a crash can leave only the first
+rename complete. The existing journal and manual create-only restoration
+cover inspection of that state. External exclusive maintenance and protected
+roots are still prerequisites; full metadata preservation is not claimed.
+Remote replacement stays disabled. Tests assert original backup file identity
+and reject a late arrival between the two actual native renames.
+Reference: https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_rename_info.
