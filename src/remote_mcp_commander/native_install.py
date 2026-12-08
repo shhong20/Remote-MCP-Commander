@@ -110,7 +110,7 @@ def build_plan() -> dict:
         checks.append(InstallCheck("identity", "fail", "ordinary non-root user required"))
     else:
         checks.append(InstallCheck("identity", "pass", "current-user installation scope"))
-    if sys.version_info < (3, 11):
+    if sys.version_info < (3, 11):  # noqa: UP036 - installer preflight for source execution
         checks.append(InstallCheck("python", "fail", "Python 3.11 or newer required"))
     elif sys.prefix == sys.base_prefix:
         checks.append(InstallCheck("python", "warn", "dedicated virtual environment required"))
