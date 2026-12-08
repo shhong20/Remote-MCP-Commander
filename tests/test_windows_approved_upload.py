@@ -57,7 +57,9 @@ async def test_approved_upload_manager_lifecycle(tmp_path: Path) -> None:
 
 def test_windows_upload_capability_is_explicit_and_distinct(tmp_path: Path) -> None:
     capability = "file.transfer_upload_approved_create"
-    disabled = Settings(_env_file=None, operation_mode="personal", windows_verified_read_enabled=True)
+    disabled = Settings(
+        _env_file=None, operation_mode="personal", windows_verified_read_enabled=True,
+    )
     enabled = Settings(
         _env_file=None, operation_mode="personal", windows_verified_read_enabled=True,
         windows_approved_upload_enabled=True,

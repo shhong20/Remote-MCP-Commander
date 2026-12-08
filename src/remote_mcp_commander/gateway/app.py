@@ -2453,7 +2453,9 @@ async def start_upload_transfer(
     approved_create = "file.transfer_upload_approved_create" in connection.capabilities
     if approved_create:
         if body.overwrite or body.expected_sha256 is not None or body.size > 16 * 1048576:
-            raise HTTPException(status_code=403, detail="approved upload is create-only and bounded")
+            raise HTTPException(
+                status_code=403, detail="approved upload is create-only and bounded",
+            )
         if body.approval_id is None or body.approval_secret is None:
             raise HTTPException(status_code=403, detail="upload approval is required")
         target = upload_create_approval_target(body.path, body.size, body.sha256)
