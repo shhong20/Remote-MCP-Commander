@@ -940,3 +940,18 @@ reconnection; a native cleanup timeout stops the Agent loop rather than
 allocating a new registry. Shared control credential semantics remain
 unchanged; there is no new per-user session ACL. No deployment or
 unrestricted shell support is enabled by this change.
+
+### Windows ConPTY loopback end-to-end regression
+
+The native Windows smoke suite includes a watchdog-bounded subprocess
+test that starts the real Gateway HTTP/WebSocket server on an ephemeral
+loopback port and the actual Agent loop. It uses isolated temporary
+registry/audit files and generated test credentials, never production
+settings. The in-process MCP client invokes start_pty through the real
+GatewayClient HTTP path; remaining requests use the same GatewayClient.
+Checks cover command discovery, unauthorized and reused approvals,
+argument rejection, native echo input/output and character offsets,
+resize, session listing, cancel/discard and process termination. Closing
+the real WebSocket tests Job cleanup before reconnect, stale-session
+rejection and absence of input contents/approval secrets in the audit.
+The test does not exercise external TLS, OAuth, SCM or a physical host.

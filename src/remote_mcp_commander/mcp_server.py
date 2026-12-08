@@ -685,7 +685,7 @@ def build_mcp(settings: Settings) -> MCPServer:
         columns: int = 80,
         rows: int = 24,
     ) -> PtySessionSnapshot:
-        """Start an interactive PTY. Hardened mode requires one-use approval."""
+        """Start a PTY under device policy. Windows fixed profiles always require approval."""
         return await GatewayClient(settings).start_pty_session(
             agent_id,
             argv,
