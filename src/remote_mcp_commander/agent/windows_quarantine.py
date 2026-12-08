@@ -19,11 +19,15 @@ from remote_mcp_commander.agent.windows_recovery_journal import (
     _snapshot_metadata,
 )
 
-_STATES = {"quarantine_started", "quarantined", "restore_started", "restored", "review_required"}
+_STATES = {
+    "quarantine_started", "quarantined", "restore_started", "restored",
+    "review_required", "original_preserved",
+}
 _TRANSITIONS = {
-    "quarantine_started": {"quarantined", "review_required"},
+    "quarantine_started": {"quarantined", "review_required", "original_preserved"},
     "quarantined": {"restore_started"},
-    "restore_started": {"restored", "review_required"},
+    "restore_started": {"restored", "review_required", "quarantined"},
+    "review_required": {"quarantined", "original_preserved"},
 }
 
 
@@ -114,6 +118,18 @@ class QuarantineJournal:
         record = QuarantineRecord(**dict(row))
         self._validate(record)
         return record
+
+    def list_records(self, *, limit: int = 100) -> list[QuarantineRecord]:
+        if not 1 <= limit <= 1000:
+            raise ValueError("invalid quarantine listing limit")
+        with closing(self.journal._connect()) as db:
+            rows = db.execute(
+                "SELECT * FROM file_quarantine ORDER BY transaction_id LIMIT ?", (limit,),
+            ).fetchall()
+        records = [QuarantineRecord(**dict(row)) for row in rows]
+        for record in records:
+            self._validate(record)
+        return records
 
     def advance(self, transaction_id: str, expected: str, target: str) -> None:
         if target not in _TRANSITIONS.get(expected, set()):
@@ -236,4 +252,45 @@ def restore_quarantined_file(
     except BaseException:
         store.advance(transaction_id, "restore_started", "review_required")
         raise
+    return store.get(transaction_id)
+
+
+def reconciliation_target(report: QuarantineInspection) -> str | None:
+    """Suggest a recorded location, never infer permission to rename."""
+    if report.recorded_state not in {
+        "quarantine_started", "restore_started", "review_required",
+    }:
+        return None
+    if (report.original, report.quarantined) == ("missing", "verified"):
+        return "quarantined"
+    if (report.original, report.quarantined) == ("verified", "missing"):
+        if report.recorded_state == "restore_started":
+            return "restored"
+        return "original_preserved"
+    return None
+
+
+def reconcile_quarantine(
+    store: QuarantineJournal, transaction_id: str, configured_root: Path,
+    *, expected_report: QuarantineInspection, confirmed_state: str,
+    exclusive_maintenance: bool = False,
+) -> QuarantineRecord:
+    """Local, journal-only acknowledgment after external worker quiescence.
+
+    Both the reviewed observation and the operator-selected state must match
+    a fresh inspection. No rename, deletion or automatic retry occurs.
+    """
+    if not exclusive_maintenance:
+        raise PermissionError("exclusive local maintenance is required")
+    if os.name != "nt":
+        raise OSError("Windows quarantine reconciliation unavailable")
+    record = store.get(transaction_id)
+    report = inspect_quarantine(store, transaction_id, configured_root)
+    target = reconciliation_target(report)
+    if (
+        report != expected_report or target is None or confirmed_state != target
+        or record.state != report.recorded_state or store.get(transaction_id) != record
+    ):
+        raise PermissionError("quarantine evidence changed or requires manual investigation")
+    store.advance(transaction_id, record.state, target)
     return store.get(transaction_id)

@@ -20,6 +20,14 @@ from remote_mcp_commander.agent.windows_commit_intent import (
 )
 from remote_mcp_commander.agent.windows_interrupted_recovery import acknowledge_interruption
 from remote_mcp_commander.agent.windows_paths import resolve_existing_windows_path
+from remote_mcp_commander.agent.windows_quarantine import (
+    QuarantineJournal,
+    QuarantineRecord,
+    inspect_quarantine,
+    reconcile_quarantine,
+    reconciliation_target,
+    restore_quarantined_file,
+)
 from remote_mcp_commander.agent.windows_recovery_journal import (
     RecoveryJournal,
     RecoveryRecord,
@@ -49,10 +57,15 @@ def _parser() -> argparse.ArgumentParser:
     for action in ("inspect", "commit", "acknowledge", "restore"):
         command = sub.add_parser(action)
         command.add_argument("transaction_id", type=_transaction_id)
+    qlist = sub.add_parser("quarantine-list", help="List logical deletion records")
+    qlist.add_argument("--limit", type=int, default=100, choices=range(1, 1001))
+    for action in ("quarantine-inspect", "quarantine-reconcile", "quarantine-restore"):
+        command = sub.add_parser(action)
+        command.add_argument("transaction_id", type=_transaction_id)
     return parser
 
 
-def _root_for(record: RecoveryRecord, roots: list[Path]) -> Path:
+def _root_for(record: RecoveryRecord | QuarantineRecord, roots: list[Path]) -> Path:
     for item in roots:
         base = resolve_existing_windows_path(str(item))
         if str(base) == record.root:
@@ -95,7 +108,7 @@ def _review(store: CommitIntentStore, record: RecoveryRecord, roots: list[Path])
     }
 
 
-def _confirm(action: str, record: RecoveryRecord) -> None:
+def _confirm(action: str, record: RecoveryRecord | QuarantineRecord) -> None:
     # A TTY is a usability check, not proof that a process is physically local.
     # Never allow a noninteractive --yes or piped confirmation.
     if not sys.stdin.isatty() or not sys.stdout.isatty():
@@ -109,6 +122,59 @@ def _confirm(action: str, record: RecoveryRecord) -> None:
     typed = input(f"Type {challenge} to confirm exclusive maintenance: ")
     if not secrets.compare_digest(typed, challenge):
         raise PermissionError("operator confirmation did not match")
+
+
+def _dispatch_quarantine(
+    args: argparse.Namespace, store: QuarantineJournal, roots: list[Path],
+) -> None:
+    if args.action == "quarantine-list":
+        rows = []
+        for record in store.list_records(limit=args.limit):
+            try:
+                _root_for(record, roots)
+            except (OSError, ValueError):
+                continue
+            rows.append(asdict(record))
+        _emit({"records": rows, "scan_limit": args.limit})
+        return
+
+    record = store.get(args.transaction_id)
+    root = _root_for(record, roots)
+    report = inspect_quarantine(store, record.transaction_id, root)
+    target = reconciliation_target(report)
+    _emit({
+        "transaction": asdict(record),
+        "quarantined_path": str(record.quarantined_path),
+        "artifacts": asdict(report),
+        "suggested_recorded_state": target,
+    })
+    if args.action == "quarantine-inspect":
+        return
+    if args.action == "quarantine-reconcile":
+        if target is None:
+            raise PermissionError("manual investigation required; no safe reconciliation")
+        _confirm("RECONCILE-" + target, record)
+        if store.get(record.transaction_id) != record:
+            raise PermissionError("transaction changed during review")
+        result = reconcile_quarantine(
+            store, record.transaction_id, root, expected_report=report,
+            confirmed_state=target, exclusive_maintenance=True,
+        )
+    elif args.action == "quarantine-restore":
+        if (
+            record.state != "quarantined" or report.original != "missing"
+            or report.quarantined != "verified"
+        ):
+            raise PermissionError("confirmed quarantine and vacant original path required")
+        _confirm("quarantine-restore", record)
+        if store.get(record.transaction_id) != record:
+            raise PermissionError("transaction changed during review")
+        result = restore_quarantined_file(
+            store, record.transaction_id, root, exclusive_maintenance=True,
+        )
+    else:
+        raise ValueError("unsupported quarantine operation")
+    _emit(asdict(result))
 
 
 def _dispatch(args: argparse.Namespace, store: CommitIntentStore, roots: list[Path]) -> None:
@@ -190,7 +256,11 @@ def main(argv: list[str] | None = None) -> int:
         database = configured_recovery_journal_path(settings.windows_recovery_journal_path, roots)
         if database is None:
             raise PermissionError("existing protected journal outside exported roots is required")
-        _dispatch(args, CommitIntentStore(RecoveryJournal(database)), roots)
+        journal = RecoveryJournal(database)
+        if args.action.startswith("quarantine-"):
+            _dispatch_quarantine(args, QuarantineJournal(journal), roots)
+        else:
+            _dispatch(args, CommitIntentStore(journal), roots)
         return 0
     except (KeyError, OSError, ValueError, RuntimeError, sqlite3.Error, EOFError) as exc:
         print(f"Recovery operation rejected: {exc}", file=sys.stderr)

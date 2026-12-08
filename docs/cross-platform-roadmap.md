@@ -712,3 +712,21 @@ The existing 16 MiB limit, protected workspace and external exclusive
 maintenance precondition remain. Tests cover durable CAS, identity
 preservation, stale hashes, reserved names, restoration conflict and
 uncertain post-rename failure.
+
+### Interrupted quarantine review and local CLI
+
+Read-only inspection classifies both names. An operator may explicitly
+reconcile an interrupted record to quarantined, restored (only from
+restore_started), or original_preserved, if exactly one name contains the
+journaled file identity, digest and security and the other is absent.
+Ambiguous evidence is refused. The confirmed observation and target are
+rechecked before a compare-state journal update; reconciliation itself
+does not rename any file. External exclusive maintenance is required.
+The local recovery module adds quarantine-list, quarantine-inspect,
+quarantine-reconcile and quarantine-restore. Mutations require interactive
+confirmation; the reconciliation challenge names the selected state.
+Initial quarantine creation remains a local Python primitive, not a CLI
+or remote operation. Tests terminate a real child immediately before and
+after the rename for both quarantine and restoration, and check reopening,
+manual reconciliation and late conflict refusal. This tests process exit,
+not machine power loss. No purge or automatic recovery is introduced.
