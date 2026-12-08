@@ -72,3 +72,15 @@ same-user/privileged exclusion remain operator prerequisites. This is metadata
 preflight, not signature verification or runtime installation. Windows intake
 remains disabled until trusted reads, protected staging, interpreter validation
 and the real signed-runtime lifecycle are integrated and tested.
+
+## Windows signed inputs (experimental)
+
+remote-mcp-runtime verify-windows-inputs takes the same four input paths as
+verify-trusted. It uses the current native CPython interpreter and retains
+Windows trust-tree handles through the existing Ed25519 runtime and package
+signature checks, exact target matching, manifest binding and wheel byte/hash
+and metadata validation. Success requires the final handle recheck. The result
+explicitly sets install_ready and dependency_closure_verified to false. No pip
+resolution or installation is performed, and the normal Windows runtime lock,
+sign and verify-trusted gate is still closed. Native signed fixture and offline
+resolver verification, trusted interpreter and protected staging remain gates.
