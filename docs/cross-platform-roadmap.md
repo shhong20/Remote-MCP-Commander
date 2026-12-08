@@ -730,3 +730,20 @@ or remote operation. Tests terminate a real child immediately before and
 after the rename for both quarantine and restoration, and check reopening,
 manual reconciliation and late conflict refusal. This tests process exit,
 not machine power loss. No purge or automatic recovery is introduced.
+
+### Local create-only Windows directory primitive
+
+The native directory engine creates exactly one absent name beneath an
+existing canonical directory in a protected configured root. It rejects
+reserved internal names, volume roots, ambiguous paths and missing
+parents. It pins every directory from the configured root to the parent,
+checks identity, volume and owner/group/DACL, invokes CreateDirectoryW
+with default inherited security, and validates the new directory handle,
+identity and security digest. An existing or late target is not modified.
+This does not clone the parent ACL or prove effective access equivalence.
+CreateDirectoryW is path based; external exclusive maintenance and
+protected directory ACLs remain required. Errors after creation may
+leave a directory and must be reviewed; no automatic deletion or retry.
+No remote dispatch, recursive creation, directory move or copy is added.
+Tests cover Unicode names, identity, existing files/directories, outside
+roots, missing parents, late collisions and uncertain completion.
