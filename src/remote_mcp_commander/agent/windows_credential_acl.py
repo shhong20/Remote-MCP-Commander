@@ -21,6 +21,56 @@ _SID = re.compile(r"S-1-[0-9]+(?:-[0-9]+)+")
 _ACE = re.compile(r"\(A;;(?:FA|0x1f01ff);;;([^();]+)\)")
 
 
+def _resolve_owner_alias(alias: str) -> str:
+    """Use the native SDDL parser, never infer a local/domain SID from a RID."""
+    if os.name != "nt" or re.fullmatch(r"[A-Z]{2}", alias) is None:
+        raise PermissionError("credential SID alias unavailable")
+    api = ctypes.WinDLL("advapi32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel.LocalFree.restype = ctypes.c_void_p
+    api.ConvertStringSecurityDescriptorToSecurityDescriptorW.argtypes = [
+        wintypes.LPCWSTR, wintypes.DWORD, ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(wintypes.DWORD),
+    ]
+    api.ConvertStringSecurityDescriptorToSecurityDescriptorW.restype = wintypes.BOOL
+    api.GetSecurityDescriptorOwner.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p), ctypes.POINTER(wintypes.BOOL),
+    ]
+    api.GetSecurityDescriptorOwner.restype = wintypes.BOOL
+    api.ConvertSidToStringSidW.argtypes = [
+        ctypes.c_void_p, ctypes.POINTER(ctypes.c_void_p),
+    ]
+    api.ConvertSidToStringSidW.restype = wintypes.BOOL
+    descriptor = ctypes.c_void_p()
+    if not api.ConvertStringSecurityDescriptorToSecurityDescriptorW(
+        "O:" + alias, 1, ctypes.byref(descriptor), None,
+    ):
+        raise PermissionError("credential SID alias rejected")
+    try:
+        sid = ctypes.c_void_p()
+        defaulted = wintypes.BOOL()
+        if not api.GetSecurityDescriptorOwner(
+            descriptor, ctypes.byref(sid), ctypes.byref(defaulted),
+        ) or not sid:
+            raise PermissionError("credential SID alias rejected")
+        value = ctypes.c_void_p()
+        if not api.ConvertSidToStringSidW(sid, ctypes.byref(value)):
+            raise PermissionError("credential SID alias rejected")
+        try:
+            return ctypes.wstring_at(value)
+        finally:
+            kernel.LocalFree(value)
+    finally:
+        kernel.LocalFree(descriptor)
+
+
+def _numeric_sid(value: str) -> str:
+    if _SID.fullmatch(value):
+        return value
+    return _resolve_owner_alias(value)
+
+
 def require_private_sddl(sddl: str, user_sid: str) -> None:
     """Accept only the narrow canonical protected owner/full-access DACL.
 
@@ -31,14 +81,15 @@ def require_private_sddl(sddl: str, user_sid: str) -> None:
     if _SID.fullmatch(user_sid) is None:
         raise ValueError("invalid current user identity")
     match = re.fullmatch(r"O:([^:]+)G:([^:]+)D:P(?:AI|AR)?((?:\([^()]*\))+)", sddl)
-    if match is None or match[1] != user_sid:
+    if match is None or _numeric_sid(match[1]) != user_sid:
         raise PermissionError("credential owner or protected DACL rejected")
     aces = match[3]
     entries = list(_ACE.finditer(aces))
     if "".join(item[0] for item in entries) != aces:
         raise PermissionError("credential ACE format rejected")
-    trustees = [item[1] for item in entries]
-    allowed = {user_sid, "SY", "BA", "S-1-5-18", "S-1-5-32-544"}
+    known = {"SY": "S-1-5-18", "BA": "S-1-5-32-544"}
+    trustees = [known[item[1]] if item[1] in known else _numeric_sid(item[1]) for item in entries]
+    allowed = {user_sid, "S-1-5-18", "S-1-5-32-544"}
     if user_sid not in trustees or any(item not in allowed for item in trustees):
         raise PermissionError("credential DACL trustees rejected")
 

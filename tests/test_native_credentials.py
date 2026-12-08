@@ -113,3 +113,14 @@ def test_create_private_child_and_preflight(private_parent):
     with pytest.raises(FileExistsError):
         credentials.require_new_token_destination(target)
     assert credentials.read_posix_token(target) == _TOKEN
+
+
+def test_sddl_alias_must_resolve_to_exact_user(monkeypatch):
+    from remote_mcp_commander.agent import windows_credential_acl as acl
+
+    admin = "S-1-5-21-123-456-789-500"
+    monkeypatch.setattr(acl, "_resolve_owner_alias", lambda alias: admin)
+    descriptor = "O:LAG:SYD:P(A;;FA;;;LA)(A;;FA;;;SY)(A;;FA;;;BA)"
+    require_private_sddl(descriptor, admin)
+    with pytest.raises(PermissionError):
+        require_private_sddl(descriptor, "S-1-5-21-999-456-789-500")
