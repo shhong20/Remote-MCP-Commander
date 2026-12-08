@@ -236,3 +236,18 @@ DLLs/dependencies, ACLs and protection against replacement between verification
 and launch remain required. Tests cover profile policy and a real Windows
 Python version query. Git/Node/Docker binaries are not validated on a real
 user device in this slice. No production configuration or permissions changed.
+
+### Windows filesystem path preflight
+
+The isolated `windows_paths.py` module accepts explicit local drive paths and
+rejects drive-relative, UNC, device namespace, ADS, traversal, reserved DOS names,
+trailing dots/spaces, control characters and ambiguous separators. Existing path
+preflight checks fixed drives, each ancestor for reparse points and canonical
+paths. Workspace validation uses exact canonical component comparisons and rejects
+volume-wide roots. The development tool registration parser shares the lexical
+validator. Tests cover lexical rules on all OSes and native directory boundaries.
+This is intentionally not yet wired to remote filesystem APIs or command cwd.
+Path checks cannot prevent a concurrent rename, reparse-point replacement or
+hardlink access by themselves. Handle-relative operations, file identity checks,
+Windows ACLs and separate conformance tests for read/write/recursive operations
+remain required before claiming native filesystem support.

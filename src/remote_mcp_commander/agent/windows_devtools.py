@@ -10,6 +10,8 @@ import stat
 from ctypes import wintypes
 from pathlib import Path
 
+from remote_mcp_commander.agent.windows_paths import parse_local_windows_path
+
 VERSION_PROFILES = {
     "windows-python-version": ("python.exe", ("-I", "-S", "--version")),
     "windows-git-version": ("git.exe", ("--version",)),
@@ -34,12 +36,8 @@ def parse_registration(raw: str, name: str) -> tuple[str, str] | None:
             return None
         if not re.fullmatch(r"[a-fA-F0-9]{64}", digest):
             return None
-        if not re.match(r"^[A-Za-z]:[\\/]", path) or "\x00" in path or ":" in path[2:]:
-            return None
-        segments = path[3:].replace("/", "\\").split("\\")
-        if any(not segment or segment.endswith((".", " ")) for segment in segments):
-            return None
-        if segments[-1].lower() != VERSION_PROFILES[name][0]:
+        lexical = parse_local_windows_path(path)
+        if lexical.name.lower() != VERSION_PROFILES[name][0]:
             return None
         return path, digest.lower()
     except (ValueError, TypeError, RecursionError):
