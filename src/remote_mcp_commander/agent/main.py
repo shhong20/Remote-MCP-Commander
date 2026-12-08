@@ -61,6 +61,7 @@ from remote_mcp_commander.agent.system_ops import (
 from remote_mcp_commander.agent.transfer_ops import FileTransferManager
 from remote_mcp_commander.agent.tree_ops import inspect_tree, mutate_tree
 from remote_mcp_commander.agent.windows_commit_intent import CommitIntentStore
+from remote_mcp_commander.agent.windows_conpty_sessions import WindowsPtySessionManager
 from remote_mcp_commander.agent.windows_directory_intent import (
     DirectoryIntentStore,
     record_directory_intent,
@@ -223,18 +224,22 @@ async def agent_loop() -> None:
                     roots=roots,
                     windows_tool_registry_json=settings.windows_tool_registry_json,
                 )
-                pty_sessions = PtySessionManager(
-                    allowlist=settings.pty_executable_allowlist,
-                    timeout_s=settings.pty_timeout_s,
-                    max_output_bytes=settings.max_output_bytes,
-                    max_input_bytes=settings.pty_input_max_bytes,
-                    max_active=settings.pty_max_active,
-                    history_limit=settings.session_history_limit,
-                    exec_search_path=settings.command_search_path,
-                    child_env=settings.command_environment,
-                    personal_mode=settings.personal_mode,
-                    roots=roots,
-                )
+                pty_sessions: PtySessionManager | WindowsPtySessionManager
+                if platform.system() == "Windows":
+                    pty_sessions = WindowsPtySessionManager(settings)
+                else:
+                    pty_sessions = PtySessionManager(
+                        allowlist=settings.pty_executable_allowlist,
+                        timeout_s=settings.pty_timeout_s,
+                        max_output_bytes=settings.max_output_bytes,
+                        max_input_bytes=settings.pty_input_max_bytes,
+                        max_active=settings.pty_max_active,
+                        history_limit=settings.session_history_limit,
+                        exec_search_path=settings.command_search_path,
+                        child_env=settings.command_environment,
+                        personal_mode=settings.personal_mode,
+                        roots=roots,
+                    )
                 one_shot = OneShotCommandDispatcher(
                     allowlist=settings.executable_allowlist,
                     timeout_s=settings.exec_timeout_s,
@@ -482,15 +487,19 @@ async def agent_loop() -> None:
 
                         if message_type == "pty_session_start_request":
                             request = PtySessionStartRequest.model_validate(payload)
-                            result = await pty_sessions.start(
-                                request.request_id,
-                                request.session_id,
-                                request.argv,
-                                cwd=request.cwd,
-                                env_overrides=request.env,
-                                columns=request.columns,
-                                rows=request.rows,
-                            )
+                            if isinstance(pty_sessions, WindowsPtySessionManager):
+                                result = await pty_sessions.start(
+                                    request.request_id, request.session_id, request.argv,
+                                    approved_start=request.approved_start, cwd=request.cwd,
+                                    env_overrides=request.env, columns=request.columns,
+                                    rows=request.rows,
+                                )
+                            else:
+                                result = await pty_sessions.start(
+                                    request.request_id, request.session_id, request.argv,
+                                    cwd=request.cwd, env_overrides=request.env,
+                                    columns=request.columns, rows=request.rows,
+                                )
                             await websocket.send(result.model_dump_json())
                             continue
 

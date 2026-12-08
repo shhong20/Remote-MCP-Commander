@@ -96,3 +96,32 @@ def test_native_policy_bound_terminal_echo() -> None:
     )
     assert result.returncode == 0, result.stderr.decode(errors="replace")
     assert result.stdout == b""
+
+
+@pytest.mark.asyncio
+async def test_legacy_request_and_windows_signal_fail_closed() -> None:
+    from remote_mcp_commander.protocol import PtySessionStartRequest
+
+    request = PtySessionStartRequest(request_id="r", session_id=_ID, argv=["hostname"])
+    assert request.approved_start is False
+    manager = WindowsPtySessionManager(Settings(operation_mode="personal"))
+    result = await manager.start(
+        request.request_id, request.session_id, request.argv,
+        approved_start=request.approved_start,
+    )
+    assert result.rejected
+    assert (await manager.signal_session("r", _ID, "term")).rejected
+    assert not await manager.list_infos(include_completed=True)
+    await manager.cancel_all()
+
+
+@pytest.mark.asyncio
+async def test_cleanup_timeout_is_not_reconnectable(monkeypatch) -> None:
+    manager = WindowsPtySessionManager(Settings(operation_mode="personal"))
+
+    async def stalled():
+        raise TimeoutError("native owner still active")
+
+    monkeypatch.setattr(manager.native, "close_all", stalled)
+    with pytest.raises(RuntimeError, match="Agent must stop"):
+        await manager.cancel_all()

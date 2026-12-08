@@ -19,6 +19,7 @@ from remote_mcp_commander.agent.windows_conpty_policy import resolve_conpty_prof
 from remote_mcp_commander.config import Settings
 from remote_mcp_commander.protocol import (
     SESSION_ID_PATTERN,
+    ProcessSignal,
     PtySessionDiscardResult,
     PtySessionInputResult,
     PtySessionLineOutput,
@@ -28,6 +29,7 @@ from remote_mcp_commander.protocol import (
     PtySessionResizeResult,
     PtySessionSnapshot,
     RuntimeSessionInfo,
+    SessionSignalResult,
 )
 
 
@@ -113,7 +115,10 @@ class WindowsPtySessionManager:
             except (TimeoutError, asyncio.CancelledError):
                 worker.request_stop()
                 raise
-            return await self.status(request_id, session_id)
+            view = await self.status(request_id, session_id)
+            if view.state == "failed":
+                return view.model_copy(update={"rejected": True})
+            return view
         except (OSError, ValueError, RuntimeError) as exc:
             return self._reject(request_id, session_id, str(exc))
 
@@ -224,7 +229,23 @@ class WindowsPtySessionManager:
             ))
         return result
 
+    async def list_infos(self, *, include_completed: bool) -> list[RuntimeSessionInfo]:
+        return self.list_sessions(include_completed=include_completed)
+
+    async def signal_session(
+        self, request_id: str, session_id: str, requested_signal: ProcessSignal,
+    ) -> SessionSignalResult:
+        return SessionSignalResult(
+            request_id=request_id, session_id=session_id, kind="pty",
+            signal=requested_signal, rejected=True,
+            error="Windows PTY signals are unavailable; use session cancel",
+        )
+
     async def cancel_all(self) -> None:
         async with self._lock:
             self._closed = True
-        await self.native.close_all()
+        try:
+            await self.native.close_all()
+        except TimeoutError as exc:
+            # Never reconnect with an old native owner still active.
+            raise RuntimeError("Windows PTY cleanup incomplete; Agent must stop") from exc

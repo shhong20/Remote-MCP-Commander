@@ -5,6 +5,7 @@ from collections.abc import Awaitable, Callable
 
 from remote_mcp_commander.agent.pty_ops import PtySessionManager
 from remote_mcp_commander.agent.session_ops import CommandSessionManager
+from remote_mcp_commander.agent.windows_conpty_sessions import WindowsPtySessionManager
 from remote_mcp_commander.protocol import (
     CommandSessionLineOutput,
     CommandSessionLineOutputRequest,
@@ -19,7 +20,7 @@ class LineOutputWaitDispatcher:
     def __init__(
         self,
         command_sessions: CommandSessionManager,
-        pty_sessions: PtySessionManager,
+        pty_sessions: PtySessionManager | WindowsPtySessionManager,
         *,
         max_active: int = 16,
     ) -> None:

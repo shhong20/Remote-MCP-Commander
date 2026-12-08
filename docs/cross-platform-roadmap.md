@@ -922,3 +922,21 @@ future integration. It uses existing PTY response models, input
 restrictions, bounded registry, paging and cancellation. No Agent
 dispatch or remote capability is advertised. Process identity signalling
 and finished timestamps are not yet exposed.
+
+### Opt-in Windows PTY wire integration
+
+The native Windows Agent uses the policy-bound Windows PTY facade and
+advertises command.pty_windows_fixed alongside existing PTY capabilities
+only when a fixed profile is explicitly enabled and resolvable.
+Command discovery reports available fixed profiles. The Gateway reuses
+existing PTY endpoints and MCP tools, but Windows starts additionally
+require Gateway opt-in, personal mode, an explicit per-Agent policy
+and a consumed pty.start approval even when POSIX personal approval
+bypass is configured. The missing pty.start approval schema entry is
+restored. Only the trusted Gateway sets approved_start after required
+audit. Legacy requests default false; POSIX wire requests stay unchanged.
+Windows signals are rejected. Disconnect cleanup must finish before
+reconnection; a native cleanup timeout stops the Agent loop rather than
+allocating a new registry. Shared control credential semantics remain
+unchanged; there is no new per-user session ACL. No deployment or
+unrestricted shell support is enabled by this change.

@@ -28,6 +28,7 @@ from fastapi import (
 )
 
 from remote_mcp_commander import __version__
+from remote_mcp_commander.agent.windows_conpty_policy import validate_windows_conpty_profile
 from remote_mcp_commander.config import Settings, apply_operator_overrides, get_settings
 from remote_mcp_commander.gateway.approvals import (
     ApprovalError,
@@ -1323,6 +1324,22 @@ async def start_pty_session(
     if connection is None:
         raise HTTPException(status_code=404, detail="agent not connected")
     require_agent_capability(connection, "command.pty")
+    windows_terminal = (
+        "command.pty_windows_fixed" in connection.capabilities
+        or (connection.platform or "").lower().startswith("windows")
+    )
+    if windows_terminal:
+        require_agent_capability(connection, "command.pty_windows_fixed")
+        if not settings.personal_mode or not settings.windows_conpty_enabled:
+            raise HTTPException(status_code=403, detail="Windows terminal is disabled by Gateway")
+        error = validate_windows_conpty_profile(body.argv, cwd=body.cwd, env=body.env)
+        if error is not None:
+            raise HTTPException(status_code=403, detail=error)
+        policy = settings.pty_agent_policies.get(agent_id)
+        if policy is None or body.argv[0] not in policy:
+            raise HTTPException(
+                status_code=403, detail="explicit Windows PTY Agent policy required",
+            )
     if body.cwd is not None:
         require_agent_capability(connection, "command.cwd")
     if body.env:
@@ -1336,7 +1353,9 @@ async def start_pty_session(
             status_code=422, detail="both PTY approval fields are required together"
         )
 
-    approval_required = not settings.personal_mode or settings.personal_pty_approval_required
+    approval_required = (
+        windows_terminal or not settings.personal_mode or settings.personal_pty_approval_required
+    )
     grant = None
     if approval_required or has_approval_id:
         if body.approval_id is None or body.approval_secret is None:
@@ -1389,10 +1408,14 @@ async def start_pty_session(
             env=body.env,
             columns=body.columns,
             rows=body.rows,
+            approved_start=windows_terminal and grant is not None,
         )
-        await connection.websocket.send_text(request.model_dump_json())
+        wire = request.model_dump_json(exclude=None if windows_terminal else {"approved_start"})
+        await connection.websocket.send_text(wire)
         reply = await asyncio.wait_for(future, timeout=settings.request_timeout_s)
-        if not isinstance(reply, PtySessionSnapshot):
+        if not isinstance(reply, PtySessionSnapshot) or (
+            windows_terminal and (reply.request_id != request_id or reply.session_id != session_id)
+        ):
             raise HTTPException(status_code=502, detail="unexpected agent response")
         audit(
             "pty_session_started",

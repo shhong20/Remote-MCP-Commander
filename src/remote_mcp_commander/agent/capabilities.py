@@ -9,6 +9,7 @@ from remote_mcp_commander.agent.git_ops import TRUSTED_GIT_PATH
 from remote_mcp_commander.agent.native_commands import WINDOWS_STDIN_PROFILE
 from remote_mcp_commander.agent.platform_adapter import native_adapter
 from remote_mcp_commander.agent.pty_ops import resolve_pty_executable
+from remote_mcp_commander.agent.windows_conpty_policy import available_conpty_profiles
 from remote_mcp_commander.agent.windows_devtools import VERSION_PROFILES
 from remote_mcp_commander.agent.windows_remote_prepare import configured_recovery_journal_path
 from remote_mcp_commander.config import Settings
@@ -244,6 +245,13 @@ def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
         for name in settings.pty_executable_allowlist
     ):
         capabilities.update({"command.pty", "command.pty_output_lines"})
+    elif adapter.family == "windows" and available_conpty_profiles(
+        enabled=settings.windows_conpty_enabled, personal_mode=settings.personal_mode,
+        allowlist=settings.explicit_pty_executable_allowlist,
+    ):
+        capabilities.update({
+            "command.pty", "command.pty_output_lines", "command.pty_windows_fixed",
+        })
 
     if {"command.output_lines", "command.pty_output_lines"}.intersection(capabilities):
         capabilities.add("command.output_wait")
@@ -277,6 +285,10 @@ def discover_commands(settings: Settings, request_id: str) -> CommandDiscoveryRe
 
     adapter = native_adapter()
     pty_profiles = sorted(settings.pty_executable_allowlist)
+    windows_profiles = available_conpty_profiles(
+        enabled=settings.windows_conpty_enabled, personal_mode=settings.personal_mode,
+        allowlist=settings.explicit_pty_executable_allowlist,
+    ) if adapter.family == "windows" else set()
     pty_available: list[str] = []
     pty_unavailable: list[str] = []
     for name in pty_profiles:
@@ -285,7 +297,8 @@ def discover_commands(settings: Settings, request_id: str) -> CommandDiscoveryRe
             if adapter.supports_posix_pty
             else None
         )
-        (pty_available if target is not None else pty_unavailable).append(name)
+        available = target is not None or name in windows_profiles
+        (pty_available if available else pty_unavailable).append(name)
 
     return CommandDiscoveryResult(
         request_id=request_id,

@@ -1834,6 +1834,7 @@ MutationOperation = Literal[
     "file.replacement.prepare",
     "file.replacement.commit",
     "filesystem.windows_directory.intent",
+    "pty.start",
     "process.terminate",
     "process.signal.term",
     "process.signal.kill",
@@ -2278,6 +2279,7 @@ class CommandSessionOutputBody(BaseModel):
 
 class PtySessionStartRequest(BaseModel):
     type: Literal["pty_session_start_request"] = "pty_session_start_request"
+    approved_start: bool = Field(default=False, strict=True)
     request_id: str
     session_id: str = Field(pattern=SESSION_ID_PATTERN)
     argv: list[CommandArg] = Field(min_length=1, max_length=64)
