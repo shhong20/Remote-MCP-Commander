@@ -955,3 +955,21 @@ resize, session listing, cancel/discard and process termination. Closing
 the real WebSocket tests Job cleanup before reconnect, stale-session
 rejection and absence of input contents/approval secrets in the audit.
 The test does not exercise external TLS, OAuth, SCM or a physical host.
+
+### Windows SCM read-only foundation
+
+The Windows SCM backend opens only the local manager with CONNECT or
+ENUMERATE_SERVICE rights and individual services with QUERY_STATUS.
+QueryServiceStatusEx provides a service-state snapshot; PID is omitted
+for stopped/start-pending/stop-pending/unknown states and is not treated
+as a unique service identity. EnumServicesStatusExW returns a bounded
+first page (256 KiB native buffer, at most 500 returned records) with
+explicit truncation. Enumeration is local-only for now. The existing
+service_status protocol is reused for an opt-in personal-mode Windows
+Agent (windows_scm_read_enabled, default false). Its native sub_state
+is authoritative; active_state is a compatibility projection, not a
+systemd state. No service configuration, executable path, account,
+drivers enumeration, event logs, action or installer is implemented.
+An SCM query timeout does not forcibly interrupt the OS RPC; a process-wide
+single-flight lock rejects overlapping queries until the native call returns.
+No service mutation is performed. Native CI queries EventLog and an absent name.

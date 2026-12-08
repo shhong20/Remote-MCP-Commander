@@ -1076,7 +1076,10 @@ async def agent_loop() -> None:
                         if message_type == "service_status_request":
                             request = ServiceStatusRequest.model_validate(payload)
                             result = await service_status(
-                                request.request_id, request.unit, settings.exec_timeout_s
+                                request.request_id, request.unit, settings.exec_timeout_s,
+                                windows_scm_enabled=(
+                                    settings.personal_mode and settings.windows_scm_read_enabled
+                                ),
                             )
                             await websocket.send(result.model_dump_json())
                             continue

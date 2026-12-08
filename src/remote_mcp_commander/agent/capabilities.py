@@ -127,6 +127,12 @@ def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
     if systemctl is not None:
         capabilities.update({"service.status", "service.action"})
 
+    if (
+        adapter.family == "windows" and settings.personal_mode
+        and settings.windows_scm_read_enabled
+    ):
+        capabilities.update({"service.status", "service.status_windows_scm"})
+
     journalctl = (
         shutil.which("journalctl", path=TRUSTED_SYSTEM_PATH) if adapter.supports_systemd else None
     )

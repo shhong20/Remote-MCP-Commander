@@ -1439,7 +1439,7 @@ def build_mcp(settings: Settings) -> MCPServer:
 
     @server.tool()
     async def service_status(agent_id: str, unit: str) -> ServiceStatusResult:
-        """Read systemd service state using a fixed systemctl show query."""
+        """Read service state using systemd or opt-in Windows SCM inspection."""
         return await GatewayClient(settings).service_status(agent_id, unit)
 
     @server.tool()

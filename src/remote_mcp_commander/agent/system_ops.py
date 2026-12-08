@@ -5,10 +5,12 @@ import os
 import re
 import shutil
 import signal as signal_module
+from threading import Lock
 
 import psutil
 
 from remote_mcp_commander.agent.platform_adapter import native_adapter
+from remote_mcp_commander.agent.windows_scm import query_service
 from remote_mcp_commander.protocol import (
     ProcessInfo,
     ProcessInfoResult,
@@ -116,7 +118,55 @@ async def process_info(request_id: str, pid: int) -> ProcessInfoResult:
     return await asyncio.to_thread(_process_info_sync, request_id, pid)
 
 
-async def service_status(request_id: str, unit: str, timeout_s: float) -> ServiceStatusResult:
+_SCM_QUERY_LOCK = Lock()
+
+
+def _query_scm_once(unit: str):
+    # A caller timeout cannot cancel a blocking native SCM RPC. Reject
+    # overlapping requests until the original worker has actually returned.
+    if not _SCM_QUERY_LOCK.acquire(blocking=False):
+        raise RuntimeError("Windows SCM query already active")
+    try:
+        return query_service(unit)
+    finally:
+        _SCM_QUERY_LOCK.release()
+
+
+async def service_status(
+    request_id: str, unit: str, timeout_s: float, *, windows_scm_enabled: bool = False,
+) -> ServiceStatusResult:
+    if native_adapter().family == "windows" and windows_scm_enabled:
+        try:
+            service = await asyncio.wait_for(
+                asyncio.to_thread(_query_scm_once, unit), timeout=timeout_s,
+            )
+        except TimeoutError:
+            return ServiceStatusResult(
+                request_id=request_id, unit=unit, error="Windows SCM query timed out",
+            )
+        except RuntimeError:
+            return ServiceStatusResult(
+                request_id=request_id, unit=unit, rejected=True,
+                error="Windows SCM query already active",
+            )
+        except (OSError, ValueError) as exc:
+            # Do not leak native paths or messages; the operating system
+            # enforces the caller's service query ACL.
+            code = getattr(exc, "winerror", None)
+            error = f"Windows SCM query failed ({code})" if code else "Windows SCM query failed"
+            return ServiceStatusResult(
+                request_id=request_id, unit=unit, rejected=True, error=error,
+            )
+        active = {
+            "running": "active", "stopped": "inactive",
+            "start_pending": "activating", "stop_pending": "deactivating",
+            "paused": "inactive", "pause_pending": "deactivating",
+            "continue_pending": "activating",
+        }.get(service.state, "unknown")
+        return ServiceStatusResult(
+            request_id=request_id, unit=unit, id=service.name,
+            load_state="loaded", active_state=active, sub_state=service.state, returncode=0,
+        )
     if not SERVICE_UNIT_RE.fullmatch(unit):
         return ServiceStatusResult(
             request_id=request_id,
