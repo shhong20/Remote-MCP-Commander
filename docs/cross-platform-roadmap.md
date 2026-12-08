@@ -369,3 +369,22 @@ The owner serializes access and waits for an in-flight worker on cancellation;
 this is not a hard syscall timeout. Unlike small snapshots, streaming may hold
 source files open and fail if metadata changes. No upload capability is added.
 Protected roots and the existing traversal limitations remain applicable.
+
+### Isolated native Windows create-only upload prototype
+
+The local prototype stages an exclusive CREATE_NEW file under a verified
+existing parent, holds non-delete-sharing directory handles from the allowed
+root to that parent, checks the staging identity and size, and accepts bounded
+sequential 256 KiB chunks with exact replay verification. Finish flushes and
+hashes the actual staging bytes before a handle-based FileRenameInfo operation
+with ReplaceIfExists false. No existing file is overwritten. Abort and failure
+cleanup use the exclusively owned file handle, not a caller path. Maximum size
+is 16 MiB for this initial prototype. No Gateway, MCP, capability or Agent
+upload permission is changed. Existing upload endpoints use authentication,
+capability and audit checks; a separate operator-approval boundary must be
+reviewed before enabling Windows mutations. Protected roots are required:
+absolute staging creation and rename are not proven race-free against hostile
+ancestor replacement, and a process crash may leave unpublished staging files.
+Tests cover success, replay, invalid offsets, late target collision, hash
+mismatch, cleanup, scope and reparse parents.
+References: https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_rename_info and https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfileinformationbyhandle.
