@@ -3,12 +3,14 @@ import ast
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
 from remote_mcp_commander.agent import windows_job_pipes
 from remote_mcp_commander.agent.windows_job import WindowsJob
+from remote_mcp_commander.agent.windows_job_async import _Capture, _PipeReader
 
 
 def test_agent_subprocess_launches_explicitly_close_unlisted_fds() -> None:
@@ -59,9 +61,6 @@ def test_unrelated_subprocess_cannot_retain_job_pipe_handles(monkeypatch) -> Non
             with windows_job_pipes.create_in_job_with_pipes(
                 job, Path(sys.executable), ["-I", "-c", "print('ready', flush=True)"]
             ) as pipes:
-                from remote_mcp_commander.agent.windows_job_async import _Capture, _PipeReader
-                import time
-
                 pipes.stdin.close()
                 assert pipes.process.wait(15000) == 0
                 job.close()
