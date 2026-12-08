@@ -158,6 +158,7 @@ def main(argv: list[str] | None = None) -> int:
         "command", choices=(
             "plan", "prepare-credentials", "stage-runtime", "install-candidate", "audit-candidate",
             "activation-preflight", "probe-gateway-health", "preview-autostart",
+            "prepare-review", "verify-review",
         ),
     )
     parser.add_argument("--directory", type=Path)
@@ -172,7 +173,38 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--expected-base-sha256")
     parser.add_argument("--expected-launcher-sha256")
     parser.add_argument("--config-directory")
+    parser.add_argument("--state-directory", type=Path)
+    parser.add_argument("--expected-review-sha256")
     args = parser.parse_args(argv)
+    review_commands = {"prepare-review", "verify-review"}
+    if args.command in review_commands:
+        from remote_mcp_commander.native_install_review import installation_review_cli
+
+        required = {
+            "state_directory": args.state_directory, "destination": args.directory,
+            "runtime_bundle": args.runtime_bundle, "package_bundle": args.package_bundle,
+            "trusted_package_keys": args.trusted_package_keys,
+            "trusted_runtime_keys": args.trusted_runtime_keys,
+            "expected_inventory_sha256": args.expected_inventory_sha256,
+            "expected_base_sha256": args.expected_base_sha256,
+            "expected_launcher_sha256": args.expected_launcher_sha256,
+            "credential": args.credential, "agent_id": args.agent_id,
+            "gateway_ws": args.gateway_ws,
+        }
+        if any(value is None for value in required.values()) or args.config_directory is not None:
+            parser.error(
+                "review requires all preflight inputs, bootstrap digests and state directory",
+            )
+        verify = args.command == "verify-review"
+        if verify != (args.expected_review_sha256 is not None):
+            parser.error("expected review digest is required only for verify-review")
+        if verify:
+            required["expected_review_sha256"] = args.expected_review_sha256
+        result = installation_review_cli(verify=verify, **required)
+        print(json.dumps(result, sort_keys=True))
+        return 0 if result["ok"] else 1
+    if args.state_directory is not None or args.expected_review_sha256 is not None:
+        parser.error("review arguments require a review command")
     if args.command == "preview-autostart":
         from remote_mcp_commander.native_autostart import native_autostart_preview
 

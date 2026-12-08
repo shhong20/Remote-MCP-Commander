@@ -268,3 +268,17 @@ Gateway, service or operational command is used. The temporary test private
 key is never a distribution artifact. Windows uses native protected creation;
 POSIX uses a private home-relative temporary directory. Production CA trust
 and persistent activation remain separate requirements.
+
+## Local installation review evidence
+
+prepare-review accepts the full activation-preflight inputs, both independent
+bootstrap digests, and a new --state-directory. It checks the protected
+agent.json identity and sibling agent-token, reruns preflight, builds the
+disabled autostart preview and writes a private create-only review.json.
+verify-review additionally requires --expected-review-sha256 retained
+independently, recomputes the evidence from fresh checks, and verifies exact
+record bytes and directory inventory. The record contains no token or key.
+It does not authorize activation, prove complete interpreter provenance or
+represent actual service registration. No active pointer is created and no
+existing service is altered. Partial records require operator review. The
+same-user/privileged concurrency and protected ancestor limitations remain.

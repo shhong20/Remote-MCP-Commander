@@ -301,3 +301,23 @@ async def test_native_windows_tls_gateway_handshake(signed_inputs, monkeypatch):
     config = root / "config"
     windows_credentials.create_private_directory(config)
     await _exercise(root, config / "agent.json", _write_private, monkeypatch)
+
+
+def test_native_windows_review_create_and_verify(signed_inputs, monkeypatch):
+    from remote_mcp_commander import native_install_review as review
+
+    state = signed_inputs["runtime_bundle"].parent / "review"
+    payload = b'{"activated":false}\n'
+    monkeypatch.setattr(review, "_review_payload", lambda **kwargs: payload)
+    result = review.prepare_installation_review(state_directory=state)
+    assert result["ok"] and not result["activation_ready"]
+    assert review.verify_installation_review(
+        state_directory=state, expected_review_sha256=result["review_sha256"],
+    )["ok"]
+    with pytest.raises(OSError):
+        review.prepare_installation_review(state_directory=state)
+    (state / "review.json").write_bytes(b"changed")
+    with pytest.raises(runtime_lock.RuntimeLockError):
+        review.verify_installation_review(
+            state_directory=state, expected_review_sha256=result["review_sha256"],
+        )
