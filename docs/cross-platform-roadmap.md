@@ -58,3 +58,14 @@ action and log dispatch paths reject non-Linux hosts, even if a similarly named
 executable happens to exist. No new command, service, or mutation permissions
 are granted. Windows ConPTY, SCM, filesystem conformance and native executable
 resolution remain separate implementation gates.
+
+## Phase 3: initial native command engine
+
+Windows generic execution initially supports only argument-free `hostname` and
+`whoami` through native system-directory APIs. The same restriction applies to
+one-shot commands and command sessions, including Personal mode. Windows PATH,
+current directory, PATHEXT, batch wrappers, arbitrary arguments, custom working
+directories and environment overrides are not used. The existing dual policy
+checks remain mandatory. Native shell/interpreter support and Job Object process
+tree lifecycle are intentionally deferred until their security and cancellation
+contracts are verified. No new privileges are introduced.

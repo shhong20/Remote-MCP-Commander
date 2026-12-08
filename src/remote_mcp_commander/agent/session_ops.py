@@ -10,6 +10,11 @@ from pathlib import Path
 
 from remote_mcp_commander.agent.env_policy import merge_command_env
 from remote_mcp_commander.agent.file_ops import resolve_allowed_directory
+from remote_mcp_commander.agent.native_commands import (
+    is_windows,
+    validate_native_options,
+    windows_launch_context,
+)
 from remote_mcp_commander.agent.output_lines import wait_for_line_page
 from remote_mcp_commander.agent.system_ops import process_create_time_ms, process_signal_value
 from remote_mcp_commander.policy import (
@@ -140,6 +145,9 @@ class CommandSessionManager:
         )
         if policy_error is not None:
             return self._error_snapshot(request_id, session_id, policy_error)
+        native_error = validate_native_options(argv, cwd=cwd, env=env_overrides)
+        if native_error is not None:
+            return self._error_snapshot(request_id, session_id, native_error)
         executable = Path(argv[0]).name
         if executable not in self.allowlist:
             return self._error_snapshot(
@@ -158,12 +166,17 @@ class CommandSessionManager:
             if timeout_s is not None and not 1.0 <= timeout_s <= 3600.0:
                 raise ValueError("session timeout must be between 1 and 3600 seconds")
             effective_timeout = timeout_s or self.timeout_s
-            resolved_cwd = resolve_allowed_directory(cwd, self.roots) if cwd is not None else None
-            process_env = merge_command_env(
-                self.child_env,
-                env_overrides or {},
-                personal_mode=self.policy_mode == "personal",
-            )
+            if is_windows():
+                resolved_cwd, process_env = windows_launch_context()
+            else:
+                resolved_cwd = (
+                    resolve_allowed_directory(cwd, self.roots) if cwd is not None else None
+                )
+                process_env = merge_command_env(
+                    self.child_env,
+                    env_overrides or {},
+                    personal_mode=self.policy_mode == "personal",
+                )
         except (OSError, PermissionError, ValueError) as exc:
             return self._error_snapshot(request_id, session_id, str(exc))
 

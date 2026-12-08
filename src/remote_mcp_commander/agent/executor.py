@@ -8,6 +8,11 @@ from pathlib import Path
 
 from remote_mcp_commander.agent.env_policy import merge_command_env
 from remote_mcp_commander.agent.file_ops import resolve_allowed_directory
+from remote_mcp_commander.agent.native_commands import (
+    is_windows,
+    validate_native_options,
+    windows_launch_context,
+)
 from remote_mcp_commander.policy import (
     TRUSTED_GENERIC_EXEC_PATH,
     resolve_generic_executable,
@@ -73,12 +78,15 @@ async def execute_argv(
     cwd: str | None = None,
     roots: list[Path] | None = None,
 ) -> CommandResult:
-    executable = Path(argv[0]).name
     policy_error = validate_generic_argv(
         argv, mode=policy_mode, personal_allowlist=allowlist
     )
     if policy_error is not None:
         return CommandResult(request_id=request_id, rejected=True, error=policy_error)
+    executable = Path(argv[0]).name
+    native_error = validate_native_options(argv, cwd=cwd, env=env_overrides)
+    if native_error is not None:
+        return CommandResult(request_id=request_id, rejected=True, error=native_error)
     if executable not in allowlist:
         return CommandResult(
             request_id=request_id,
@@ -93,12 +101,15 @@ async def execute_argv(
             error=f"executable not found in trusted path: {executable}",
         )
     try:
-        resolved_cwd = resolve_allowed_directory(cwd, roots or []) if cwd is not None else None
-        process_env = merge_command_env(
-            child_env or {"PATH": exec_search_path},
-            env_overrides or {},
-            personal_mode=policy_mode == "personal",
-        )
+        if is_windows():
+            resolved_cwd, process_env = windows_launch_context()
+        else:
+            resolved_cwd = resolve_allowed_directory(cwd, roots or []) if cwd is not None else None
+            process_env = merge_command_env(
+                child_env or {"PATH": exec_search_path},
+                env_overrides or {},
+                personal_mode=policy_mode == "personal",
+            )
     except (OSError, PermissionError, ValueError) as exc:
         return CommandResult(request_id=request_id, rejected=True, error=str(exc))
 

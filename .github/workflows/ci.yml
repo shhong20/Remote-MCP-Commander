@@ -33,4 +33,4 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m pip install -e ".[dev]"
-      - run: python -m pytest -q tests/test_native_platform_smoke.py tests/test_platform_adapter.py
+      - run: python -m pytest -q tests/test_native_platform_smoke.py tests/test_platform_adapter.py tests/test_native_commands.py

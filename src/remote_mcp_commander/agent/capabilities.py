@@ -83,9 +83,10 @@ def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
                 "file.write",
                 "file.append",
                 "file.edit",
-                "command.cwd",
             }
         )
+        if adapter.family != "windows":
+            capabilities.add("command.cwd")
         if _pdf_render_available():
             capabilities.add("pdf.render")
         if _pdf_rewrite_available():
@@ -100,7 +101,7 @@ def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
         if shutil.which("git", path=TRUSTED_GIT_PATH) is not None:
             capabilities.add("git.status")
 
-    if settings.personal_mode:
+    if settings.personal_mode and adapter.family != "windows":
         capabilities.add("command.env")
 
     configured = settings.executable_allowlist

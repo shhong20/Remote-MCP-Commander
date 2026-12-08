@@ -6,6 +6,8 @@ import re
 import shutil
 from pathlib import Path
 
+from remote_mcp_commander.agent.native_commands import is_windows, resolve_windows_command
+
 SAFE_GENERIC_EXECUTABLES = frozenset({"echo", "hostname", "uptime", "whoami"})
 NO_ARGUMENT_EXECUTABLES = frozenset({"hostname", "uptime", "whoami"})
 PERSONAL_GENERIC_EXECUTABLES = frozenset(
@@ -186,4 +188,6 @@ def resolve_generic_executable(
 ) -> str | None:
     if executable != Path(executable).name or "/" in executable or "\\" in executable:
         return None
+    if is_windows():
+        return resolve_windows_command(executable)
     return shutil.which(executable, path=search_path)
