@@ -6,7 +6,8 @@ from types import SimpleNamespace
 
 import pytest
 
-from remote_mcp_commander import runtime_lock, windows_runtime_inputs as inputs
+from remote_mcp_commander import runtime_lock
+from remote_mcp_commander import windows_runtime_inputs as inputs
 
 
 def test_standard_windows_runtime_stays_disabled(monkeypatch):
