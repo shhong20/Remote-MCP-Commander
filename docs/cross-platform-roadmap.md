@@ -131,3 +131,17 @@ This is not a full interactive session or remote streaming adapter: process
 creation is synchronous, input streaming is not yet implemented, and MCP
 command dispatch still uses the existing restricted engine. Validate actual
 Windows CI and concurrent handle inheritance before connecting this path.
+
+### One-shot command dispatch integration
+
+The existing `execute_argv` Windows branch now invokes the Job capture adapter
+only after generic policy, native profile and configured allowlist checks.
+There is no uncontained subprocess fallback. The existing dispatcher owns the
+coroutine and cancels it during disconnect cleanup. Tests verify the response
+contract, rejection paths, cancellation propagation and real concurrent native
+hostname/whoami requests. Linux/macOS execution and command sessions are not
+changed by this slice. The Windows session path still uses the older restricted
+launcher and does not yet provide Job lifecycle guarantees. Handle inheritance
+review across other process launchers and real gateway/device integration remain
+release gates; arbitrary commands, PowerShell and custom environments remain
+unsupported on Windows. This is a development branch, not a release.
