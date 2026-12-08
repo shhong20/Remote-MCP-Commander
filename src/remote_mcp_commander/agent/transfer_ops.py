@@ -22,6 +22,7 @@ from remote_mcp_commander.agent.windows_file_handles import (
     MAX_DOWNLOAD_SNAPSHOT_BYTES,
     read_verified_download_snapshot,
 )
+from remote_mcp_commander.agent.windows_new_upload import MAX_UPLOAD_BYTES, WindowsNewFileUpload
 from remote_mcp_commander.agent.windows_stream_download import (
     MAX_STREAM_BYTES,
     WindowsStreamDownload,
@@ -84,6 +85,39 @@ class _WindowsDownloadSession:
     deadline: float
     expires_at: datetime
     stream: WindowsStreamDownload | None = None
+
+
+@dataclass
+class _WindowsUploadSession:
+    session_id: str
+    path: Path
+    upload: WindowsNewFileUpload
+    size: int
+    sha256: str
+    received: int
+    deadline: float
+    expires_at: datetime
+
+
+async def _native_upload_call(function, *args, **kwargs):
+    task = asyncio.create_task(asyncio.to_thread(function, *args, **kwargs))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        # Do not race cleanup against a native worker that still owns a handle.
+        try:
+            result = await task
+            if isinstance(result, WindowsNewFileUpload):
+                result.close()
+        except (OSError, ValueError):
+            pass
+        raise
+
+
+def _prepare_windows_upload(raw: str, roots: list[Path], *, size: int, sha256: str):
+    return WindowsNewFileUpload(
+        raw, resolve_windows_read_root(raw, roots), size=size, sha256=sha256,
+    )
 
 
 def _prepare_windows_download(
@@ -379,21 +413,35 @@ class FileTransferManager:
         ttl_s: int,
         max_active: int,
         windows_read_enabled: bool = False,
+        windows_upload_enabled: bool = False,
     ) -> None:
         self.roots = roots
         self.max_bytes = max_bytes
         self.ttl_s = ttl_s
         self.max_active = max_active
         self.windows_read_enabled = windows_read_enabled
-        self._sessions: dict[str, _UploadSession | _DownloadSession | _WindowsDownloadSession] = {}
+        self.windows_upload_enabled = windows_upload_enabled
+        self._sessions: dict[
+            str, _UploadSession | _DownloadSession | _WindowsDownloadSession | _WindowsUploadSession
+        ] = {}
         self._lock = asyncio.Lock()
 
-    def _touch(self, session: _UploadSession | _DownloadSession | _WindowsDownloadSession) -> None:
+    def _touch(
+        self, session: _UploadSession | _DownloadSession | _WindowsDownloadSession
+        | _WindowsUploadSession,
+    ) -> None:
         session.deadline, session.expires_at = _expiry(self.ttl_s)
 
     def _close_session(
-        self, session: _UploadSession | _DownloadSession | _WindowsDownloadSession,
+        self, session: _UploadSession | _DownloadSession | _WindowsDownloadSession
+        | _WindowsUploadSession,
     ) -> None:
+        if isinstance(session, _WindowsUploadSession):
+            try:
+                session.upload.close()
+            except OSError:
+                pass
+            return
         if isinstance(session, _WindowsDownloadSession):
             session.data = b""
             if session.stream is not None:
@@ -446,11 +494,16 @@ class FileTransferManager:
         sha256: str,
         overwrite: bool,
         expected_sha256: str | None,
+        approved_create: bool = False,
     ) -> UploadStartResult:
-        if os.name == "nt":
+        if os.name == "nt" and not (
+            self.windows_read_enabled and self.windows_upload_enabled and approved_create
+            and not overwrite and expected_sha256 is None
+            and 0 <= size <= min(self.max_bytes, MAX_UPLOAD_BYTES)
+        ):
             return UploadStartResult(
                 request_id=request_id, session_id=session_id, rejected=True,
-                error="Windows uploads are not enabled",
+                error="Windows create-only upload requires explicit approval and opt-in",
             )
         async with self._lock:
             self._reap_locked()
@@ -465,6 +518,21 @@ class FileTransferManager:
                     error="too many active transfer sessions",
                 )
             try:
+                if os.name == "nt":
+                    native_upload = await _native_upload_call(
+                        _prepare_windows_upload, path, self.roots, size=size, sha256=sha256,
+                    )
+                    deadline, expires_at = _expiry(self.ttl_s)
+                    native_session = _WindowsUploadSession(
+                        session_id, native_upload.path, native_upload, size, sha256,
+                        0, deadline, expires_at,
+                    )
+                    self._sessions[session_id] = native_session
+                    return UploadStartResult(
+                        request_id=request_id, session_id=session_id,
+                        path=str(native_session.path), size=size, received=0,
+                        sha256=sha256, chunk_size=TRANSFER_CHUNK_BYTES, expires_at=expires_at,
+                    )
                 prepared = await asyncio.to_thread(
                     _prepare_upload,
                     path,
@@ -520,7 +588,7 @@ class FileTransferManager:
         async with self._lock:
             self._reap_locked()
             session = self._sessions.get(session_id)
-            if not isinstance(session, _UploadSession):
+            if not isinstance(session, (_UploadSession, _WindowsUploadSession)):
                 return UploadChunkResult(
                     request_id=request_id, session_id=session_id, rejected=True,
                     error="upload session not found",
@@ -532,6 +600,14 @@ class FileTransferManager:
                     raise ValueError("upload chunk is invalid base64") from exc
                 if len(data) > TRANSFER_CHUNK_BYTES:
                     raise ValueError("upload chunk exceeds 256 KiB limit")
+                if isinstance(session, _WindowsUploadSession):
+                    session.received = await _native_upload_call(session.upload.write, offset, data)
+                    self._touch(session)
+                    return UploadChunkResult(
+                        request_id=request_id, session_id=session_id, offset=offset,
+                        bytes_accepted=len(data), received=session.received,
+                        complete=session.received == session.size, expires_at=session.expires_at,
+                    )
                 if offset > session.received:
                     raise ValueError(f"upload offset mismatch; expected {session.received}")
                 if offset + len(data) > session.size:
@@ -568,7 +644,7 @@ class FileTransferManager:
         async with self._lock:
             self._reap_locked()
             session = self._sessions.get(session_id)
-            if not isinstance(session, _UploadSession):
+            if not isinstance(session, (_UploadSession, _WindowsUploadSession)):
                 return UploadFinishResult(
                     request_id=request_id, session_id=session_id, rejected=True,
                     error="upload session not found",
@@ -577,6 +653,13 @@ class FileTransferManager:
                 if session.received != session.size:
                     raise ValueError(
                         f"upload incomplete: received {session.received} of {session.size} bytes"
+                    )
+                if isinstance(session, _WindowsUploadSession):
+                    actual_sha256 = await _native_upload_call(session.upload.finish)
+                    self._sessions.pop(session_id, None)
+                    return UploadFinishResult(
+                        request_id=request_id, session_id=session_id, path=str(session.path),
+                        size=session.size, sha256=actual_sha256, committed=True,
                     )
                 actual_sha256 = session.hasher.hexdigest()
                 if not secrets_match(actual_sha256, session.sha256):
@@ -592,7 +675,10 @@ class FileTransferManager:
                     committed=True,
                 )
             except (OSError, PermissionError, ValueError) as exc:
-                self._touch(session)
+                if isinstance(session, _WindowsUploadSession) and session.upload.closed:
+                    self._sessions.pop(session_id, None)
+                else:
+                    self._touch(session)
                 return UploadFinishResult(
                     request_id=request_id,
                     session_id=session_id,
@@ -746,7 +832,7 @@ class FileTransferManager:
                     error="transfer session not found",
                 )
             self._touch(session)
-            if isinstance(session, _UploadSession):
+            if isinstance(session, (_UploadSession, _WindowsUploadSession)):
                 kind = "upload"
                 transferred = session.received
             else:
@@ -772,7 +858,10 @@ class FileTransferManager:
                     request_id=request_id, session_id=session_id, rejected=True,
                     error="transfer session not found",
                 )
-            kind = "upload" if isinstance(session, _UploadSession) else "download"
+            kind = (
+                "upload" if isinstance(session, (_UploadSession, _WindowsUploadSession))
+                else "download"
+            )
             self._close_session(session)
             return TransferCloseResult(
                 request_id=request_id, session_id=session_id, kind=kind, closed=True

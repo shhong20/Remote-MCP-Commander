@@ -388,3 +388,17 @@ ancestor replacement, and a process crash may leave unpublished staging files.
 Tests cover success, replay, invalid offsets, late target collision, hash
 mismatch, cleanup, scope and reparse parents.
 References: https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_rename_info and https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-setfileinformationbyhandle.
+
+### Experimental approved Windows remote create-only upload
+
+The isolated native uploader is integrated into the existing transfer manager,
+with a distinct approval-required capability and opt-in
+COMMANDER_WINDOWS_APPROVED_UPLOAD_ENABLED (default false). Verified-read and
+personal mode must also be enabled. Gateway binds a one-use operator grant to
+agent, exact requested path, size and SHA-256, consumes it before dispatch, and
+never sends the grant secret to Agent. The approved start marker is trusted
+only from the authenticated Gateway. The same staged content must pass final
+hash verification; overwrites are denied. Legacy upload capability is not
+advertised on Windows. Tests cover rejection, binding, replay, stage lifecycle
+and capability separation. Protected roots remain required and crash cleanup,
+stronger ancestor confinement and real-device validation remain pending.

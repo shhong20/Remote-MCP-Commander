@@ -26,7 +26,11 @@ from fastapi import (
 
 from remote_mcp_commander import __version__
 from remote_mcp_commander.config import Settings, apply_operator_overrides, get_settings
-from remote_mcp_commander.gateway.approvals import ApprovalError, ApprovalStore
+from remote_mcp_commander.gateway.approvals import (
+    ApprovalError,
+    ApprovalStore,
+    upload_create_approval_target,
+)
 from remote_mcp_commander.gateway.audit import (
     audit,
     audit_required,
@@ -431,6 +435,8 @@ def validate_command_session_id(session_id: str) -> None:
 def validate_approval_target(operation: str, target: str) -> None:
     if operation == "process.terminate" or operation.startswith("process.signal."):
         valid = PROCESS_APPROVAL_TARGET_RE.fullmatch(target) is not None
+    elif operation == "file.upload.create":
+        valid = re.fullmatch(r"upload-sha256:[a-f0-9]{64}", target) is not None
     elif operation == "pty.start":
         valid = PTY_APPROVAL_TARGET_RE.fullmatch(target) is not None
     else:
@@ -2444,7 +2450,26 @@ async def start_upload_transfer(
     connection = connections.get(agent_id)
     if connection is None:
         raise HTTPException(status_code=404, detail="agent not connected")
-    require_agent_capability(connection, "file.transfer_upload")
+    approved_create = "file.transfer_upload_approved_create" in connection.capabilities
+    if approved_create:
+        if body.overwrite or body.expected_sha256 is not None or body.size > 16 * 1048576:
+            raise HTTPException(status_code=403, detail="approved upload is create-only and bounded")
+        if body.approval_id is None or body.approval_secret is None:
+            raise HTTPException(status_code=403, detail="upload approval is required")
+        target = upload_create_approval_target(body.path, body.size, body.sha256)
+        try:
+            grant = await approval_store().consume(
+                approval_id=body.approval_id, secret=body.approval_secret,
+                agent_id=agent_id, operation="file.upload.create", target=target,
+            )
+        except ApprovalError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        audit_required(
+            "approval_consumed", approval_id=grant.approval_id, agent_id=agent_id,
+            operation=grant.operation, target=grant.target,
+        )
+    else:
+        require_agent_capability(connection, "file.transfer_upload")
     session_id = uuid.uuid4().hex
     request_id = uuid.uuid4().hex
     audit_required(
@@ -2458,7 +2483,9 @@ async def start_upload_transfer(
     future = pending_request(connection, request_id)
     try:
         request = UploadStartRequest(
-            request_id=request_id, session_id=session_id, **body.model_dump()
+            request_id=request_id, session_id=session_id,
+            approved_create=approved_create,
+            **body.model_dump(exclude={"approval_id", "approval_secret"}),
         )
         await connection.websocket.send_text(request.model_dump_json())
         reply = await asyncio.wait_for(
@@ -2497,7 +2524,8 @@ async def upload_transfer_chunk(
     connection = connections.get(agent_id)
     if connection is None:
         raise HTTPException(status_code=404, detail="agent not connected")
-    require_agent_capability(connection, "file.transfer_upload")
+    if "file.transfer_upload_approved_create" not in connection.capabilities:
+        require_agent_capability(connection, "file.transfer_upload")
     request_id = uuid.uuid4().hex
     future = pending_request(connection, request_id)
     try:
@@ -2539,7 +2567,8 @@ async def finish_upload_transfer(
     connection = connections.get(agent_id)
     if connection is None:
         raise HTTPException(status_code=404, detail="agent not connected")
-    require_agent_capability(connection, "file.transfer_upload")
+    if "file.transfer_upload_approved_create" not in connection.capabilities:
+        require_agent_capability(connection, "file.transfer_upload")
     audit_required(
         "file_upload_finish_requested",
         agent_id=agent_id,
@@ -2670,7 +2699,9 @@ async def transfer_status(
     connection = connections.get(agent_id)
     if connection is None:
         raise HTTPException(status_code=404, detail="agent not connected")
-    if not {"file.transfer_upload", "file.transfer_download"}.intersection(
+    if not {
+        "file.transfer_upload", "file.transfer_upload_approved_create", "file.transfer_download",
+    }.intersection(
         connection.capabilities
     ):
         raise HTTPException(status_code=409, detail="agent does not advertise file transfer")
@@ -2704,7 +2735,9 @@ async def close_transfer(
     connection = connections.get(agent_id)
     if connection is None:
         raise HTTPException(status_code=404, detail="agent not connected")
-    if not {"file.transfer_upload", "file.transfer_download"}.intersection(
+    if not {
+        "file.transfer_upload", "file.transfer_upload_approved_create", "file.transfer_download",
+    }.intersection(
         connection.capabilities
     ):
         raise HTTPException(status_code=409, detail="agent does not advertise file transfer")

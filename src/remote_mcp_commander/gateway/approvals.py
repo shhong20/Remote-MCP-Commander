@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
 import secrets
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -20,6 +21,11 @@ class ApprovalGrant:
 
 def _hash_secret(secret: str) -> str:
     return hashlib.sha256(secret.encode()).hexdigest()
+
+
+def upload_create_approval_target(path: str, size: int, sha256: str) -> str:
+    canonical = json.dumps([path, size, sha256], ensure_ascii=True, separators=(",", ":"))
+    return "upload-sha256:" + hashlib.sha256(canonical.encode()).hexdigest()
 
 
 class ApprovalError(ValueError):

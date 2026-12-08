@@ -226,3 +226,47 @@ async def test_gateway_rejects_transfer_without_capability() -> None:
         gateway.connections.pop("server-01", None)
     assert exc_info.value.status_code == 409
     assert websocket.payloads == []
+
+
+@pytest.mark.asyncio
+async def test_approved_windows_upload_binds_payload_and_consumes_once(monkeypatch) -> None:
+    from remote_mcp_commander.gateway.approvals import ApprovalStore, upload_create_approval_target
+
+    websocket = FakeTransferWebSocket()
+    install_connection(websocket)
+    gateway.connections["server-01"].capabilities = ["file.transfer_upload_approved_create"]
+    store = ApprovalStore()
+    monkeypatch.setattr(gateway, "approval_store", lambda: store)
+    monkeypatch.setattr(gateway, "audit", lambda *args, **kwargs: None)
+    monkeypatch.setattr(gateway, "audit_required", lambda *args, **kwargs: None)
+    path = r"C:\Workspace\new.bin"
+    digest = "a" * 64
+    grant, secret = await store.issue(
+        agent_id="server-01", operation="file.upload.create",
+        target=upload_create_approval_target(path, 3, digest), ttl_s=60,
+    )
+    body = UploadStartBody(
+        path=path, size=3, sha256=digest, approval_id=grant.approval_id, approval_secret=secret,
+    )
+    try:
+        for denied in (
+            body.model_copy(update={"approval_secret": None}),
+            body.model_copy(update={"path": path + ".other"}),
+            body.model_copy(update={"size": 4}),
+            body.model_copy(update={"sha256": "b" * 64}),
+            body.model_copy(update={"overwrite": True}),
+        ):
+            with pytest.raises(HTTPException) as exc:
+                await gateway.start_upload_transfer("server-01", denied, make_settings())
+            assert exc.value.status_code == 403
+        assert not websocket.payloads
+        started = await gateway.start_upload_transfer("server-01", body, make_settings())
+        assert not started.rejected
+        assert websocket.payloads[0]["approved_create"] is True
+        assert "approval_secret" not in websocket.payloads[0]
+        assert "approval_id" not in websocket.payloads[0]
+        with pytest.raises(HTTPException) as exc:
+            await gateway.start_upload_transfer("server-01", body, make_settings())
+        assert exc.value.status_code == 403 and len(websocket.payloads) == 1
+    finally:
+        gateway.connections.pop("server-01", None)

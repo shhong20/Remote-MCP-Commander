@@ -44,3 +44,17 @@ def test_nonfilesystem_requests_are_unaffected() -> None:
     assert native_file_request_allowed(
         "command_request", family="windows", verified_read_enabled=False,
     )
+
+
+def test_windows_upload_requires_separate_opt_in() -> None:
+    for message in ("upload_start_request", "upload_chunk_request", "upload_finish_request"):
+        assert not native_file_request_allowed(
+            message, family="windows", verified_read_enabled=True,
+        )
+        assert native_file_request_allowed(
+            message, family="windows", verified_read_enabled=True, approved_upload_enabled=True,
+        )
+    assert not native_file_request_allowed(
+        "binary_write_request", family="windows", verified_read_enabled=True,
+        approved_upload_enabled=True,
+    )

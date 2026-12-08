@@ -209,6 +209,9 @@ async def agent_loop() -> None:
                     ttl_s=settings.transfer_session_ttl_s,
                     max_active=settings.transfer_max_active,
                     windows_read_enabled=settings.windows_verified_read_enabled,
+                    windows_upload_enabled=(
+                        settings.windows_approved_upload_enabled and settings.personal_mode
+                    ),
                 )
                 hello = AgentHello(
                     agent_id=settings.agent_id,
@@ -230,6 +233,9 @@ async def agent_loop() -> None:
                             message_type,
                             family=platform.system().lower(),
                             verified_read_enabled=settings.windows_verified_read_enabled,
+                            approved_upload_enabled=(
+                                settings.windows_approved_upload_enabled and settings.personal_mode
+                            ),
                         ):
                             await websocket.close(code=1008, reason="unverified filesystem request")
                             break
@@ -584,6 +590,7 @@ async def agent_loop() -> None:
                                 sha256=request.sha256,
                                 overwrite=request.overwrite,
                                 expected_sha256=request.expected_sha256,
+                                approved_create=request.approved_create,
                             )
                             await websocket.send(result.model_dump_json())
                             continue

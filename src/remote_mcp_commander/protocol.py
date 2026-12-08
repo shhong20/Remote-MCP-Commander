@@ -265,6 +265,7 @@ class UploadStartRequest(BaseModel):
     size: int = Field(ge=0, le=1_073_741_824)
     sha256: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
     overwrite: bool = False
+    approved_create: bool = False
     expected_sha256: str | None = Field(
         default=None, min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$"
     )
@@ -407,6 +408,8 @@ class UploadStartBody(BaseModel):
     size: int = Field(ge=0, le=1_073_741_824)
     sha256: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
     overwrite: bool = False
+    approval_id: str | None = Field(default=None, min_length=8, max_length=256)
+    approval_secret: str | None = Field(default=None, min_length=16, max_length=512)
     expected_sha256: str | None = Field(
         default=None, min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$"
     )
@@ -1674,6 +1677,7 @@ class GitStatusBody(BaseModel):
 
 
 MutationOperation = Literal[
+    "file.upload.create",
     "process.terminate",
     "process.signal.term",
     "process.signal.kill",

@@ -798,6 +798,8 @@ class GatewayClient:
         *,
         overwrite: bool = False,
         expected_sha256: str | None = None,
+        approval_id: str | None = None,
+        approval_secret: str | None = None,
     ) -> UploadStartResult:
         payload = await self._request(
             "POST",
@@ -808,6 +810,8 @@ class GatewayClient:
                 "sha256": sha256,
                 "overwrite": overwrite,
                 "expected_sha256": expected_sha256,
+                **({"approval_id": approval_id} if approval_id is not None else {}),
+                **({"approval_secret": approval_secret} if approval_secret is not None else {}),
             },
             timeout_s=self.settings.transfer_request_timeout_s,
         )

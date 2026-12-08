@@ -1079,8 +1079,10 @@ def build_mcp(settings: Settings) -> MCPServer:
         expected_sha256: Annotated[
             str | None, Field(pattern=r"^[0-9a-f]{64}$")
         ] = None,
+        approval_id: str | None = None,
+        approval_secret: str | None = None,
     ) -> UploadStartResult:
-        """Start a resumable bounded upload session for a large file."""
+        """Start an upload. Approved Windows create-only uploads require operator approval."""
         return await GatewayClient(settings).start_upload_transfer(
             agent_id,
             path,
@@ -1088,6 +1090,8 @@ def build_mcp(settings: Settings) -> MCPServer:
             sha256,
             overwrite=overwrite,
             expected_sha256=expected_sha256,
+            **({"approval_id": approval_id} if approval_id is not None else {}),
+            **({"approval_secret": approval_secret} if approval_secret is not None else {}),
         )
 
     @server.tool()

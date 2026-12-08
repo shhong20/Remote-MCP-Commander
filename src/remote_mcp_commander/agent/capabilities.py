@@ -33,12 +33,21 @@ _WINDOWS_VERIFIED_READ_REQUESTS = frozenset({
 })
 
 
+_WINDOWS_UPLOAD_REQUESTS = frozenset({
+    "upload_start_request", "upload_chunk_request", "upload_finish_request",
+})
+
+
 def native_file_request_allowed(
     message_type: str, *, family: str, verified_read_enabled: bool,
+    approved_upload_enabled: bool = False,
 ) -> bool:
     if family != "windows" or not message_type.startswith(_WINDOWS_FILE_REQUEST_PREFIXES):
         return True
-    return verified_read_enabled and message_type in _WINDOWS_VERIFIED_READ_REQUESTS
+    return verified_read_enabled and (
+        message_type in _WINDOWS_VERIFIED_READ_REQUESTS
+        or (approved_upload_enabled and message_type in _WINDOWS_UPLOAD_REQUESTS)
+    )
 
 
 BASE_CAPABILITIES = {
@@ -100,6 +109,12 @@ def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
             "filesystem.search", "filesystem.search_session",
             "file.binary_read", "file.transfer_download",
         })
+
+    if (
+        roots and adapter.family == "windows" and settings.windows_verified_read_enabled
+        and settings.windows_approved_upload_enabled and settings.personal_mode
+    ):
+        capabilities.add("file.transfer_upload_approved_create")
 
     if roots and adapter.family != "windows":
         capabilities.update(
