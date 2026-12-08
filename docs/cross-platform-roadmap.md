@@ -907,3 +907,18 @@ the legacy response schema; line EOF is not asserted while cleanup
 is active. Waiting uses bounded caller-side polling of coherent snapshots
 and stops early on truncation, completion or available lines. These
 helpers do not register an Agent handler, remote capability or shell.
+
+### Policy-bound Windows PTY facade
+
+Windows ConPTY remains default-off and Personal-only. Windows requires
+explicit pty_allowed_executables entries from three fixed argument-free
+profiles: hostname, whoami and windows-terminal-echo. The last uses a
+fixed no-profile PowerShell script treating each line as data, never as
+a command. The echo resolver is separate from generic execution.
+Custom cwd/env, arbitrary shell invocation and arbitrary arguments are
+denied. The facade requires an internal approved_start marker, which
+must only come from a trusted Gateway after actual one-use approval in
+future integration. It uses existing PTY response models, input
+restrictions, bounded registry, paging and cancellation. No Agent
+dispatch or remote capability is advertised. Process identity signalling
+and finished timestamps are not yet exposed.

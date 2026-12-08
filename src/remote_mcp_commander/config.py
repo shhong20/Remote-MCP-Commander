@@ -54,6 +54,7 @@ class Settings(BaseSettings):
     allowed_executables: str = "echo,hostname,whoami,uptime"
     windows_tool_registry_json: str = "{}"
     windows_verified_read_enabled: bool = False
+    windows_conpty_enabled: bool = False
     windows_directory_plan_enabled: bool = False
     windows_directory_intent_enabled: bool = False
     windows_approved_upload_enabled: bool = False
@@ -150,6 +151,10 @@ class Settings(BaseSettings):
         if self.personal_mode:
             configured.update(PERSONAL_PTY_EXECUTABLES)
         return configured
+
+    @property
+    def explicit_pty_executable_allowlist(self) -> set[str]:
+        return {item.strip() for item in self.pty_allowed_executables.split(",") if item.strip()}
 
     @property
     def pty_agent_policies(self) -> dict[str, set[str]]:

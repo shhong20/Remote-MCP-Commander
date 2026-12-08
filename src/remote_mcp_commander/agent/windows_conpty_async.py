@@ -278,6 +278,12 @@ class LocalConPtySessionManager:
         with self._lock:
             return self._sessions[session_id]
 
+    def discard(self, session_id: str) -> None:
+        with self._lock:
+            if self._sessions[session_id].active:
+                raise RuntimeError("cannot discard an active ConPTY session")
+            del self._sessions[session_id]
+
     async def close_all(self, *, timeout_s: float = 10) -> None:
         with self._lock:
             self._closed = True
