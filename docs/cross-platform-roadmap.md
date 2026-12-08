@@ -456,3 +456,22 @@ Intermediate randomly named upload staging files may remain after a crash.
 The tests simulate interruption after backup and reopen the journal; actual
 power-loss behavior, atomic replacement, SACL preservation and remote restore
 remain unverified. No Gateway or MCP permissions are changed.
+
+### Experimental local Windows replacement commit
+
+The local-only commit prototype checks a prepared journal transaction, original
+identity and hashes, security metadata, both prepared artifacts and absence of
+the native backup. It pins directory handles, commits replace_started using
+compare-state transition, rechecks artifacts and calls ReplaceFileW with a
+separate native backup and flags zero. No ignored ACL failures, fallback or
+automatic retry/restore. Successful return requires verified new content and
+both original backups, followed by replaced journal state. Failure records
+review_required or leaves replace_started if the journal is unavailable;
+read-only inspection classifies partial failures. The caller must externally
+quiesce and protect the workspace, explicitly asserting exclusive maintenance.
+This is not an enforced lock or atomic compare-and-swap; the path-based API
+has a check/use gap. No remote dispatch, capability, approval or deployment
+change. Only ordinary file attributes are accepted; complete metadata,
+power-loss durability, SACL and automatic recovery remain unverified.
+Native tests cover real local replacement, stale original and simulated
+partial failure. Microsoft reference: https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilew.

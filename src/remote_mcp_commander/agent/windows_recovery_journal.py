@@ -23,11 +23,16 @@ from remote_mcp_commander.agent.windows_security_metadata import (
 
 _MAX_BYTES = 16 * 1048576
 _CHUNK = 262144
-_STATES = {"planned", "backup_ready", "prepared", "aborted", "review_required"}
+_STATES = {
+    "planned", "backup_ready", "prepared", "aborted", "review_required",
+    "replace_started", "replaced",
+}
 _NEXT = {
     "planned": {"backup_ready", "aborted", "review_required"},
     "backup_ready": {"prepared", "aborted", "review_required"},
-    "prepared": set(),
+    "prepared": {"replace_started"},
+    "replace_started": {"replaced", "review_required"},
+    "replaced": set(),
     "aborted": set(),
     "review_required": set(),
 }
