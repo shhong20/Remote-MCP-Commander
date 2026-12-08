@@ -111,3 +111,108 @@ def test_move_rejects_hardlinked_source(tmp_path: Path) -> None:
             expected_sha256=hashlib.sha256(b"original").hexdigest(), exclusive_maintenance=True,
         )
     assert not target.exists() and source.read_bytes() == b"original"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows cross-directory move")
+def test_cross_directory_move_preserves_identity(tmp_path: Path) -> None:
+    root = tmp_path / "workspace"
+    left = root / "left"
+    right = root / "right"
+    left.mkdir(parents=True)
+    right.mkdir()
+    source = left / "원본.txt"
+    target = right / "이동.txt"
+    source.write_bytes(b"original")
+    with open_verified_file(str(source), root) as (_, handle, _, before, _):
+        security = security_descriptor_sddl(handle)
+    options = dict(
+        expected_sha256=hashlib.sha256(b"original").hexdigest(), exclusive_maintenance=True,
+    )
+    with pytest.raises(PermissionError, match="same directory"):
+        move_verified_windows_file(str(source), str(target), root, **options)
+    move_verified_windows_file(
+        str(source), str(target), root, allow_cross_directory=True, **options,
+    )
+    assert not source.exists() and target.read_bytes() == b"original"
+    with open_verified_file(str(target), root) as (_, handle, _, after, _):
+        assert after == before
+        assert security_descriptor_sddl(handle) == security
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows cross-directory move")
+def test_cross_directory_security_mismatch_rejects_before_rename(
+    monkeypatch, tmp_path: Path,
+) -> None:
+    root = tmp_path / "workspace"
+    left = root / "left"
+    right = root / "right"
+    left.mkdir(parents=True)
+    right.mkdir()
+    source = left / "original.txt"
+    target = right / "moved.txt"
+    source.write_bytes(b"original")
+    kernel = windows_move._kernel32()
+    real = windows_move.security_descriptor_sddl
+
+    def different_security(handle):
+        value = real(handle)
+        if windows_move._final_path(kernel, handle).parts == right.resolve().parts:
+            return value + "-different-test-descriptor"
+        return value
+
+    monkeypatch.setattr(windows_move, "security_descriptor_sddl", different_security)
+    with pytest.raises(PermissionError, match="descriptors differ"):
+        move_verified_windows_file(
+            str(source), str(target), root,
+            expected_sha256=hashlib.sha256(b"original").hexdigest(),
+            exclusive_maintenance=True, allow_cross_directory=True,
+        )
+    assert source.read_bytes() == b"original" and not target.exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows cross-directory move")
+def test_cross_directory_move_denies_different_depth_and_outside_root(tmp_path: Path) -> None:
+    root = tmp_path / "workspace"
+    left = root / "left"
+    nested = left / "nested"
+    nested.mkdir(parents=True)
+    source = left / "original.txt"
+    source.write_bytes(b"original")
+    options = dict(
+        expected_sha256=hashlib.sha256(b"original").hexdigest(),
+        exclusive_maintenance=True, allow_cross_directory=True,
+    )
+    with pytest.raises(PermissionError, match="depth"):
+        move_verified_windows_file(str(source), str(nested / "moved.txt"), root, **options)
+    with pytest.raises(PermissionError, match="outside"):
+        move_verified_windows_file(str(source), str(tmp_path / "moved.txt"), root, **options)
+    assert source.read_bytes() == b"original"
+    assert not (nested / "moved.txt").exists()
+    assert not (tmp_path / "moved.txt").exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows cross-directory move")
+def test_cross_directory_move_refuses_late_target(monkeypatch, tmp_path: Path) -> None:
+    root = tmp_path / "workspace"
+    left = root / "left"
+    right = root / "right"
+    left.mkdir(parents=True)
+    right.mkdir()
+    source = left / "original.txt"
+    target = right / "moved.txt"
+    source.write_bytes(b"original")
+    real = windows_move._rename_no_replace
+
+    def late_target(kernel, handle, path):
+        target.write_bytes(b"late")
+        real(kernel, handle, path)
+
+    monkeypatch.setattr(windows_move, "_rename_no_replace", late_target)
+    with pytest.raises(OSError):
+        move_verified_windows_file(
+            str(source), str(target), root,
+            expected_sha256=hashlib.sha256(b"original").hexdigest(),
+            exclusive_maintenance=True, allow_cross_directory=True,
+        )
+    assert source.read_bytes() == b"original"
+    assert target.read_bytes() == b"late"

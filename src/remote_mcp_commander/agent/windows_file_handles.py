@@ -90,8 +90,13 @@ def _kernel32():
 
 
 @contextmanager
-def _open_handle(kernel, path: Path, *, directory: bool, list_entries: bool = False):
+def _open_handle(
+    kernel, path: Path, *, directory: bool, list_entries: bool = False,
+    read_security: bool = False,
+):
     access = _FILE_READ_ATTRIBUTES if directory else _GENERIC_READ
+    if read_security:
+        access |= 0x00020000  # READ_CONTROL
     if list_entries:
         access |= 1  # FILE_LIST_DIRECTORY
     share = _FILE_SHARE_READ | _FILE_SHARE_WRITE if directory else _FILE_SHARE_READ

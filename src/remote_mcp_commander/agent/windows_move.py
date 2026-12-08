@@ -46,55 +46,81 @@ class WindowsMoveResult:
 def move_verified_windows_file(
     source: str, destination: str, root: Path, *, expected_sha256: str,
     exclusive_maintenance: bool = False,
+    allow_cross_directory: bool = False,
 ) -> WindowsMoveResult:
-    """Rename a verified ordinary file within its current directory.
+    """Rename a verified ordinary file without replacing the destination.
 
-    This initial primitive deliberately excludes cross-directory moves to
-    avoid changing inherited access semantics. The caller must ensure a
-    protected, externally quiesced workspace. No remote handler, overwrite,
-    copy/delete fallback or automatic rollback is provided.
+    Cross-directory moves require explicit opt-in, equal root-relative parent
+    depth and matching owner/group/DACL for each corresponding directory.
+    The caller must ensure a protected, externally quiesced workspace.
+    No remote handler, overwrite, copy/delete fallback or rollback is provided.
     """
     if not exclusive_maintenance:
         raise PermissionError("exclusive local maintenance is required")
     _validate_copy_paths(source, destination, expected_sha256)
     src = parse_local_windows_path(source)
     dst = parse_local_windows_path(destination)
-    if src.parent.parts != dst.parent.parts:
-        raise PermissionError("move must remain in the same directory")
+    cross_directory = src.parent.parts != dst.parent.parts
+    if cross_directory and not allow_cross_directory:
+        raise PermissionError("move must remain in the same directory unless explicitly enabled")
     base = resolve_existing_windows_path(str(root))
     path = resolve_existing_windows_path(source)
     parent = resolve_existing_windows_path(str(path.parent))
+    target_parent = resolve_existing_windows_path(str(dst.parent))
     if (
         base == base.parent or not base.is_dir()
         or parent.parts[:len(base.parts)] != base.parts
-        or parent.parts != dst.parent.parts
+        or target_parent.parts[:len(base.parts)] != base.parts
+        or target_parent.parts != dst.parent.parts
+        or parent.parts != src.parent.parts
         or path.parts != src.parts
+        or not parent.is_dir() or not target_parent.is_dir()
     ):
         raise PermissionError("move is outside verified root or path")
-    target = parent / dst.name
+    if cross_directory and len(parent.parts) != len(target_parent.parts):
+        raise PermissionError("cross-directory move requires matching parent depth")
+    target = target_parent / dst.name
     kernel = _kernel32()
     with ExitStack() as stack:
-        directories = []
-        for depth in range(len(base.parts), len(parent.parts) + 1):
-            directory = Path(*parent.parts[:depth])
-            handle = stack.enter_context(_open_handle(kernel, directory, directory=True))
-            identity = _identity(kernel, handle)
-            if (
-                not identity.attributes & stat.FILE_ATTRIBUTE_DIRECTORY
-                or _final_path(kernel, handle).parts != directory.parts
-                or directories and identity.volume != directories[0][2][0]
-            ):
-                raise PermissionError("move directory handle mismatch")
-            directories.append((
-                directory, handle, (identity.volume, identity.index, identity.attributes),
-            ))
+        directories = {}
+        root_volume = None
+        for branch in (parent, target_parent):
+            for depth in range(len(base.parts), len(branch.parts) + 1):
+                key = branch.parts[:depth]
+                if key in directories:
+                    continue
+                directory = Path(*key)
+                handle = stack.enter_context(_open_handle(
+                    kernel, directory, directory=True, read_security=cross_directory,
+                ))
+                identity = _identity(kernel, handle)
+                if root_volume is None:
+                    root_volume = identity.volume
+                if (
+                    not identity.attributes & stat.FILE_ATTRIBUTE_DIRECTORY
+                    or _final_path(kernel, handle).parts != directory.parts
+                    or identity.volume != root_volume
+                ):
+                    raise PermissionError("move directory handle mismatch")
+                security = security_descriptor_sddl(handle) if cross_directory else None
+                directories[key] = (
+                    directory, handle, (identity.volume, identity.index, identity.attributes),
+                    security,
+                )
+        if cross_directory:
+            for depth in range(len(base.parts), len(parent.parts) + 1):
+                source_security = directories[parent.parts[:depth]][3]
+                target_security = directories[target_parent.parts[:depth]][3]
+                if source_security != target_security:
+                    raise PermissionError("cross-directory security descriptors differ")
 
         def verify_directories() -> None:
-            for directory, handle, expected in directories:
+            for directory, handle, expected, security in directories.values():
                 current = _identity(kernel, handle)
                 if (
                     (current.volume, current.index, current.attributes) != expected
                     or _final_path(kernel, handle).parts != directory.parts
+                    or (security is not None and security_descriptor_sddl(handle) != security)
                 ):
                     raise PermissionError("move directory changed")
 
@@ -109,7 +135,7 @@ def move_verified_windows_file(
             before = _identity(kernel, handle)
             if (
                 _final_path(kernel, handle).parts != path.parts
-                or before.volume != directories[0][2][0]
+                or before.volume != root_volume
                 or before.links != 1 or before.attributes & ~_ORDINARY_ATTRIBUTES
                 or before.size > MAX_UPLOAD_BYTES
             ):

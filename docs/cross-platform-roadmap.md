@@ -671,3 +671,22 @@ files, identity and ACL preservation, stale hashes, outside roots, hardlinks
 and late destination collisions. The preceding binary copy fixture now uses
 short explicit pytest IDs to avoid the Windows environment-variable limit
 without reducing the tested data size.
+
+### Restricted cross-directory Windows move
+
+The existing local move primitive now accepts allow_cross_directory=True.
+The default still permits only same-directory rename. Both parent paths
+must lie inside the same protected root, on the same volume, at equal
+root-relative depth. All directory handles on both branches are pinned;
+corresponding owner/group/DACL descriptors must match exactly before the
+rename and each descriptor is checked again before and after it. Directory
+handles request READ_CONTROL only for cross-directory operation. Source
+identity, stream, digest, attributes and security checks remain unchanged.
+The destination must not exist, including at the native rename instant.
+This intentionally narrow policy is not an effective-access equivalence
+proof (SACL, privileges and external changes are not covered); a protected,
+externally quiesced workspace remains required. If postconditions fail
+after rename, the result is uncertain and there is no automatic rollback.
+No remote dispatch, cross-root or cross-volume operation is introduced.
+Native tests cover real same-depth sibling rename, simulated descriptor
+mismatch, outside roots, depth mismatch and late target collision.
