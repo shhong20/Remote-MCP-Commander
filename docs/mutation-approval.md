@@ -56,3 +56,9 @@ Timeout or connection loss may leave an uncertain result; reconcile by reading
 state before requesting any new approval. This does not prevent external SCM
 actors from racing a local observation. Mocked tests do not mutate live services;
 native disposable-service E2E remains required before production activation.
+
+The disposable SCM E2E is separately opted in on GitHub-hosted Windows runners.
+It builds a minimal service fixture, registers two random test-only names,
+checks the real MCP/HTTP/WebSocket route, rejection and single-use approval,
+then removes both fixtures in reverse dependency order even on test failure.
+It is skipped by default on developer machines and self-hosted runners.
