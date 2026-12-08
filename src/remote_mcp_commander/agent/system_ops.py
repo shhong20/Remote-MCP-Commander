@@ -15,6 +15,9 @@ from remote_mcp_commander.agent.macos_launchd import (
     enumerate_services as enumerate_launchd_services,
 )
 from remote_mcp_commander.agent.macos_launchd import query_service as query_launchd_service
+from remote_mcp_commander.agent.macos_launchd import (
+    query_service_configuration as query_launchd_configuration,
+)
 from remote_mcp_commander.agent.platform_adapter import native_adapter
 from remote_mcp_commander.agent.windows_scm import (
     enumerate_services,
@@ -24,6 +27,8 @@ from remote_mcp_commander.agent.windows_scm import (
 from remote_mcp_commander.agent.windows_scm_control import ControlRejected, control_service
 from remote_mcp_commander.config import Settings
 from remote_mcp_commander.protocol import (
+    LaunchdConfigRequest,
+    LaunchdConfigResult,
     LaunchdListRequest,
     LaunchdListResult,
     LaunchdServiceInfo,
@@ -217,6 +222,41 @@ async def list_launchd_services(
     except RuntimeError:
         error = "busy"
     return LaunchdListResult(**identity, rejected=True, error=error)
+
+
+async def launchd_service_config(
+    request: LaunchdConfigRequest, settings: Settings,
+) -> LaunchdConfigResult:
+    identity = dict(
+        request_id=request.request_id, label=request.label, domain=request.domain,
+    )
+    if not (
+        native_adapter().family == "macos" and settings.personal_mode
+        and settings.macos_launchd_read_enabled and settings.macos_launchd_config_enabled
+    ):
+        return LaunchdConfigResult(**identity, rejected=True, error="disabled")
+    timeout = min(settings.exec_timeout_s, 15.0)
+    try:
+        item = await asyncio.wait_for(
+            asyncio.to_thread(
+                _launchd_once, query_launchd_configuration, request.label, request.domain,
+                deadline=time.monotonic() + timeout,
+            ), timeout=timeout,
+        )
+        if item.label != request.label or item.domain != request.domain:
+            raise ValueError("launchd configuration identity mismatch")
+        return LaunchdConfigResult(
+            **identity, service_type=item.service_type, run_at_load=item.run_at_load,
+            keep_alive=item.keep_alive, binary_configured=item.binary_configured,
+            arguments_configured=item.arguments_configured,
+        )
+    except TimeoutError:
+        error = "timed_out"
+    except (LaunchdQueryError, OSError, ValueError):
+        error = "unavailable"
+    except RuntimeError:
+        error = "busy"
+    return LaunchdConfigResult(**identity, rejected=True, error=error)
 
 
 _SCM_QUERY_LOCK = Lock()

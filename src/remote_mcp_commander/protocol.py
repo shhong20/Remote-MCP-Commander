@@ -1775,6 +1775,42 @@ class LaunchdListResult(BaseModel):
         return self
 
 
+class LaunchdConfigBody(LaunchdStatusBody):
+    pass
+
+
+class LaunchdConfigRequest(LaunchdConfigBody):
+    type: Literal["launchd_config_request"] = "launchd_config_request"
+    request_id: str
+
+
+class LaunchdConfigResult(LaunchdConfigBody):
+    type: Literal["launchd_config_result"] = "launchd_config_result"
+    request_id: str
+    service_type: Literal["launch_daemon", "launch_agent", "submitted", "unknown"] = "unknown"
+    run_at_load: Literal[True] | None = None
+    keep_alive: Literal[True] | None = None
+    binary_configured: Literal[True] | None = None
+    arguments_configured: Literal[True] | None = None
+    rejected: bool = False
+    error: Literal["disabled", "busy", "unavailable", "timed_out"] | None = None
+
+    @model_validator(mode="after")
+    def validate_configuration(self):
+        if self.rejected:
+            if (
+                self.service_type != "unknown" or self.error is None
+                or any(value is not None for value in (
+                    self.run_at_load, self.keep_alive,
+                    self.binary_configured, self.arguments_configured,
+                ))
+            ):
+                raise ValueError("invalid rejected launchd configuration")
+        elif self.error is not None:
+            raise ValueError("invalid launchd configuration")
+        return self
+
+
 class WindowsServiceConfigBody(BaseModel):
     name: str = Field(min_length=1, max_length=256)
 

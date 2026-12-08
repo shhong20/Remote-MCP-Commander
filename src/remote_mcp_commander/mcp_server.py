@@ -67,6 +67,7 @@ from remote_mcp_commander.protocol import (
     FileWriteResult,
     GitStatusResult,
     ImagePreviewResult,
+    LaunchdConfigResult,
     LaunchdDomain,
     LaunchdListResult,
     LaunchdStatusResult,
@@ -1443,6 +1444,13 @@ def build_mcp(settings: Settings) -> MCPServer:
     async def process_info(agent_id: str, pid: int) -> ProcessInfoResult:
         """Read metadata for one PID without exposing command-line arguments or environments."""
         return await GatewayClient(settings).process_info(agent_id, pid)
+
+    @server.tool()
+    async def launchd_service_config(
+        agent_id: str, label: str, domain: LaunchdDomain = "system",
+    ) -> LaunchdConfigResult:
+        """Read observed launchd configuration flags; unknown values are not false."""
+        return await GatewayClient(settings).launchd_service_config(agent_id, label, domain)
 
     @server.tool()
     async def list_launchd_services(

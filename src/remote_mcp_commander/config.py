@@ -57,6 +57,7 @@ class Settings(BaseSettings):
     windows_conpty_enabled: bool = False
     macos_launchd_read_enabled: bool = False
     macos_launchd_list_enabled: bool = False
+    macos_launchd_config_enabled: bool = False
     windows_scm_read_enabled: bool = False
     windows_scm_config_enabled: bool = False
     windows_scm_control_enabled: bool = False

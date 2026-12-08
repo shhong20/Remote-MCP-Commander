@@ -1059,3 +1059,13 @@ metadata rather than a complete original plist or conditional KeepAlive policy.
 No plist path is followed, no argument, environment, executable path or username
 is returned. Existing local UID, timeout and bounded output policies apply.
 Remote configuration API and service mutation remain separate delivery gates.
+
+### macOS launchd configuration API integration
+
+The launchd_service_config MCP tool and /services/macos/config endpoint require
+Personal mode, macos_launchd_read_enabled and macos_launchd_config_enabled on
+both Gateway and Agent, plus service.config_macos_launchd capability. The result
+schema permits only recognized service kinds and true-or-unknown observations.
+Status, listing and configuration share the native query lock and deadline.
+The Gateway validates request identity, label and domain; audit records omit
+configuration contents. This is read-only and never opens a reported plist path.
