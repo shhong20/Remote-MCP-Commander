@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 
 from remote_mcp_commander.agent import windows_replace_commit
+from remote_mcp_commander.agent.windows_file_handles import open_verified_file
 from remote_mcp_commander.agent.windows_recovery_journal import (
     RecoveryJournal,
     prepare_journaled_replacement,
@@ -14,6 +15,7 @@ from remote_mcp_commander.agent.windows_replace_commit import (
     inspect_replacement,
     native_backup_path,
 )
+from remote_mcp_commander.agent.windows_security_metadata import security_descriptor_sddl
 
 
 def test_replacement_requires_explicit_maintenance(tmp_path: Path) -> None:
@@ -38,9 +40,21 @@ def _prepared(tmp_path: Path):
 @pytest.mark.skipif(os.name != "nt", reason="Windows native replacement")
 def test_local_replace_preserves_two_original_backups(tmp_path: Path) -> None:
     root, original, journal, record = _prepared(tmp_path)
-    observed = commit_local_replacement(
-        journal, record.transaction_id, root, exclusive_maintenance=True,
-    )
+    # Capture exact SDDL only for this synthetic CI fixture, never for user files.
+    with open_verified_file(str(original), root) as (_, handle, _, before, _):
+        before_sddl = security_descriptor_sddl(handle)
+    try:
+        observed = commit_local_replacement(
+            journal, record.transaction_id, root, exclusive_maintenance=True,
+        )
+    except PermissionError:
+        with open_verified_file(str(original), root) as (_, handle, _, after, _):
+            after_sddl = security_descriptor_sddl(handle)
+        print(f"FIXTURE_SECURITY_BEFORE={before_sddl}")
+        print(f"FIXTURE_SECURITY_AFTER={after_sddl}")
+        print(f"FIXTURE_ATTRIBUTES={before.attributes:#x}->{after.attributes:#x}")
+        print(f"FIXTURE_CONTENT_MATCH={original.read_bytes() == b'replacement'}")
+        raise
     assert observed.original == "replacement"
     assert observed.recovery == observed.native_backup == "original"
     assert observed.candidate == "missing"
@@ -85,3 +99,25 @@ def test_partial_native_failure_keeps_recovery_artifacts(monkeypatch, tmp_path: 
     assert observed.recovery == observed.native_backup == "original"
     assert observed.candidate == "replacement"
     assert not original.exists()
+
+
+def test_replacement_verification_reports_security_mismatch(monkeypatch, tmp_path: Path) -> None:
+    from types import SimpleNamespace
+
+    from remote_mcp_commander.agent.windows_recovery_journal import RecoveryRecord
+
+    record = RecoveryRecord(
+        "a" * 32, str(tmp_path), str(tmp_path / "original"), "a" * 64,
+        "b" * 64, 3, "c" * 64, 1, "123", "prepared",
+    )
+    path = Path(record.original)
+    monkeypatch.setattr(
+        windows_replace_commit, "_snapshot_metadata",
+        lambda *args: (
+            path, SimpleNamespace(attributes=0x20, size=3), "b" * 64, "d" * 64,
+        ),
+    )
+    assert windows_replace_commit._classify(path, record, tmp_path) == "changed"
+    assert windows_replace_commit._verification_reason(
+        path, record, tmp_path,
+    ) == "security_descriptor"

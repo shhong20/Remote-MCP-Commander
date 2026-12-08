@@ -68,6 +68,24 @@ def _classify(path: Path, record: RecoveryRecord, root: Path, *, check_original=
         return "unavailable"
 
 
+def _verification_reason(path: Path, record: RecoveryRecord, root: Path) -> str:
+    """Distinguish verification failures without logging security descriptors or data."""
+    try:
+        _, identity, digest, security = _snapshot_metadata(str(path), root)
+        reasons = []
+        if security != record.security_sha256:
+            reasons.append("security_descriptor")
+        if identity.attributes & ~_ALLOWED_ATTRIBUTES:
+            reasons.append(f"attributes_0x{identity.attributes:08x}")
+        if digest != record.candidate_sha256:
+            reasons.append("content_digest")
+        if identity.size != record.candidate_size:
+            reasons.append("content_size")
+        return ",".join(reasons) or "no_mismatch_on_reinspection"
+    except (OSError, ValueError, RuntimeError) as exc:
+        return type(exc).__name__
+
+
 def inspect_replacement(record: RecoveryRecord, configured_root: Path) -> ReplacementInspection:
     """Inspect actual files, without deleting, renaming, or restoring any file."""
     root = _require_root(record, configured_root)
@@ -169,7 +187,8 @@ def commit_local_replacement(
                 raise PermissionError(
                     "replacement result requires manual review: "
                     f"original={observed.original}, recovery={observed.recovery}, "
-                    f"candidate={observed.candidate}, native_backup={observed.native_backup}"
+                    f"candidate={observed.candidate}, native_backup={observed.native_backup}; "
+                    f"original_reason={_verification_reason(original, record, root)}"
                 )
             journal.advance(transaction_id, "replace_started", "replaced")
             return observed

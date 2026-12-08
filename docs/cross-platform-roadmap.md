@@ -491,3 +491,15 @@ exclusive maintenance precondition and protected directory requirement remain;
 restored data has a new file identity and not all metadata is preserved.
 Tests cover successful restoration, existing/late targets, corrupt backup and
 explicit maintenance requirement.
+
+### Replacement postcondition regression investigation
+
+Windows CI observed original=changed, recovery=original, candidate=missing,
+native_backup=original after the native replacement returned successfully.
+The exact reason has not yet been established. Diagnostic reinspection now
+distinguishes security descriptor, unexpected attributes, data hash and size
+mismatches without exposing file contents or security descriptors in runtime
+errors. The synthetic CI fixture additionally captures before/after SDDL and
+attributes for diagnosis. The success postcondition remains unchanged; a
+security descriptor mismatch continues to fail closed. Remote replacement
+remains disabled.
