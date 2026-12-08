@@ -190,6 +190,7 @@ def commit_local_replacement(
     configured_root: Path,
     *,
     exclusive_maintenance: bool = False,
+    expected_record: RecoveryRecord | None = None,
 ) -> ReplacementInspection:
     """Experimental replacement in an externally quiesced, protected workspace.
 
@@ -204,6 +205,8 @@ def commit_local_replacement(
     if os.name != "nt":
         raise OSError("native Windows replacement unavailable")
     record = journal.get(transaction_id)
+    if expected_record is not None and record != expected_record:
+        raise PermissionError("replacement record changed since local authorization")
     if record.state != "prepared":
         raise ValueError("replacement transaction is not prepared")
     if record.original_sha256 == record.candidate_sha256:

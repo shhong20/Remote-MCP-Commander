@@ -10,6 +10,7 @@ import sqlite3
 from pathlib import Path
 
 from remote_mcp_commander.agent.file_ops import resolve_windows_read_root
+from remote_mcp_commander.agent.windows_commit_intent import commit_binding_sha256
 from remote_mcp_commander.agent.windows_paths import (
     parse_local_windows_path,
     resolve_existing_windows_path,
@@ -148,6 +149,7 @@ def inspect_approved_replacement(
             original_identity_matches=identity_matches, expected_sha256=record.original_sha256,
             sha256=record.candidate_sha256, candidate_size=record.candidate_size,
             ready_for_review=ready,
+            commit_binding_sha256=commit_binding_sha256(record) if ready else None,
         )
     except (KeyError, OSError, ValueError, RuntimeError, sqlite3.Error):
         return reject()

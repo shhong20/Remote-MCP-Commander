@@ -586,3 +586,22 @@ or approval; ready_for_review does not authorize replacement. Unknown or
 out-of-scope records fail closed. Commit and restore remain unavailable
 remotely. Tests exercise capability separation, transaction matching, strict
 request shape, changed candidates and revoked roots.
+
+### Isolated commit intent and local review boundary
+
+A domain-separated commit binding hashes transaction ID, root, original path,
+old and new digests, candidate size, security digest and original volume/file
+index. Ready status includes the binding, not permission to execute. The
+separate file.replacement.commit approval target is recognized by approval
+issuance validation. An isolated intent store persists a single approved
+binding for up to 300 seconds; SQLite compare-state claim prevents reuse.
+The local-only reviewed entry point requires explicit binding confirmation and
+external exclusive maintenance, rechecks artifacts, consumes the intent and
+passes the expected record to the existing local commit engine. No intent
+can be overwritten or automatically rearmed. No remote intent consumer,
+dispatch, capability, Gateway endpoint or MCP commit tool is registered.
+This is not an enforced OS-wide lock or remote execution authorization;
+the existing trusted local maintenance API remains available independently.
+Time expiration uses the local wall clock, and the journal requires operator
+protection. Tests cover immutable bindings, durable single use, expiration,
+separate grants, remote dispatch denial and native local commit.

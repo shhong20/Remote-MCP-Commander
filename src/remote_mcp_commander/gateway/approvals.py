@@ -37,6 +37,10 @@ def replacement_prepare_approval_target(
     return "replacement-prepare-sha256:" + hashlib.sha256(canonical.encode()).hexdigest()
 
 
+def replacement_commit_approval_target(binding_sha256: str) -> str:
+    return "replacement-commit-sha256:" + binding_sha256
+
+
 class ApprovalError(ValueError):
     pass
 

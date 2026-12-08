@@ -437,6 +437,19 @@ class ReplacementPrepareResult(BaseModel):
 ReplacementArtifactState = Literal["original", "replacement", "changed", "missing", "unavailable"]
 
 
+class ReplacementCommitIntentRequest(BaseModel):
+    """An approved intent for local review, not a remote execution command."""
+
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["file_replacement_commit_intent_request"] = (
+        "file_replacement_commit_intent_request"
+    )
+    request_id: str
+    transaction_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    binding_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    approved_intent: bool = False
+
+
 class ReplacementStatusRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     type: Literal["file_replacement_status_request"] = "file_replacement_status_request"
@@ -461,6 +474,7 @@ class ReplacementStatusResult(BaseModel):
     sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     candidate_size: int | None = Field(default=None, ge=0, le=16 * 1048576)
     ready_for_review: bool = False
+    commit_binding_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     rejected: bool = False
     error: str = ""
 
@@ -1741,6 +1755,7 @@ class GitStatusBody(BaseModel):
 MutationOperation = Literal[
     "file.upload.create",
     "file.replacement.prepare",
+    "file.replacement.commit",
     "process.terminate",
     "process.signal.term",
     "process.signal.kill",

@@ -446,6 +446,8 @@ def validate_command_session_id(session_id: str) -> None:
 def validate_approval_target(operation: str, target: str) -> None:
     if operation == "process.terminate" or operation.startswith("process.signal."):
         valid = PROCESS_APPROVAL_TARGET_RE.fullmatch(target) is not None
+    elif operation == "file.replacement.commit":
+        valid = re.fullmatch(r"replacement-commit-sha256:[a-f0-9]{64}", target) is not None
     elif operation == "file.replacement.prepare":
         valid = re.fullmatch(r"replacement-prepare-sha256:[a-f0-9]{64}", target) is not None
     elif operation == "file.upload.create":
