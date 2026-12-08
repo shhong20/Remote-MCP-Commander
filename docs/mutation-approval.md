@@ -34,16 +34,25 @@ for replacement are denied. Subsequent chunks and finish are tied to the
 session and the approved content SHA-256. No second approval is issued by MCP.
 Existing POSIX upload behavior is unchanged. No operating configuration is changed.
 
-## Windows SCM local control primitive (experimental, not remotely exposed)
+## Windows SCM approved control (experimental, disabled by default)
 
-The standalone native engine is not registered with Gateway, Agent dispatch, or MCP.
-Its local caller must supply an explicitly authorized operation, a locally configured
-service allowlist and expected stable state. This is not a grant verification mechanism.
+The Windows control route is distinct from the existing systemd route.
+Both Gateway and Agent must be in personal mode, explicitly enable
+windows_scm_read_enabled and windows_scm_control_enabled, and have the exact
+service name in windows_scm_control_services_json (a JSON array; empty by default).
+The Windows Agent must advertise service.control_windows_scm. The operator
+issues a one-use grant externally, not through MCP, with operation
+service.windows_scm.start, service.windows_scm.stop or service.windows_scm.restart
+and target from windows_service_control_target(name, action, expected_state).
+The target hashes compact ASCII JSON [lowercase name, action, expected_state]
+with the prefix windows-scm-sha256:. The grant is bound to the Agent ID, consumed
+and audited before dispatch; the secret is never forwarded. The trusted Agent
+also enforces its local policy and the expected stable state.
 Only standalone Win32 services are eligible; starts and restarts with configured
 dependencies and stops with active dependents are refused. Restart waits for a
-confirmed stopped state before starting; it never retries or performs automatic
-compensation. A polling deadline does not cancel a blocking SCM call. An uncertain
-result requires read-only reconciliation before any further approved operation.
-Remote integration must share the SCM query lock and bind the one-use grant to the
-agent, canonical service name, action and expected state. No live service is changed
-by the mocked unit tests. Native disposable-service E2E remains required.
+confirmed stopped state before starting; no automatic retry or compensation.
+The control worker shares the native SCM query lock with read operations.
+Timeout or connection loss may leave an uncertain result; reconcile by reading
+state before requesting any new approval. This does not prevent external SCM
+actors from racing a local observation. Mocked tests do not mutate live services;
+native disposable-service E2E remains required before production activation.

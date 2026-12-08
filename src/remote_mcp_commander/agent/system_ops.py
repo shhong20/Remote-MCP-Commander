@@ -15,6 +15,8 @@ from remote_mcp_commander.agent.windows_scm import (
     query_service,
     query_service_configuration,
 )
+from remote_mcp_commander.agent.windows_scm_control import ControlRejected, control_service
+from remote_mcp_commander.config import Settings
 from remote_mcp_commander.protocol import (
     ProcessInfo,
     ProcessInfoResult,
@@ -26,6 +28,8 @@ from remote_mcp_commander.protocol import (
     ServiceActionResult,
     ServiceStatusResult,
     WindowsServiceConfigResult,
+    WindowsServiceControlRequest,
+    WindowsServiceControlResult,
     WindowsServiceConfiguration,
     WindowsServiceInfo,
     WindowsServiceListResult,
@@ -138,6 +142,51 @@ def _scm_once(operation, *args, **kwargs):
         return operation(*args, **kwargs)
     finally:
         _SCM_QUERY_LOCK.release()
+
+
+async def windows_service_control(
+    request: WindowsServiceControlRequest, settings: Settings,
+) -> WindowsServiceControlResult:
+    identity = dict(request_id=request.request_id, name=request.name, action=request.action)
+    if not (
+        native_adapter().family == "windows" and settings.personal_mode
+        and settings.windows_scm_read_enabled and settings.windows_scm_control_enabled
+        and request.approved
+    ):
+        return WindowsServiceControlResult(
+            **identity, outcome="rejected", dispatched=False, error="SCM control disabled",
+        )
+    try:
+        allowed = settings.windows_scm_control_services
+    except ValueError:
+        allowed = frozenset()
+    if request.name.lower() not in allowed:
+        return WindowsServiceControlResult(
+            **identity, outcome="rejected", dispatched=False, error="service not allowlisted",
+        )
+    # Keep the same SCM lock as list/status/config even when a worker outlives
+    # its caller. No retries, compensation, or new mutation on timeout.
+    timeout = min(settings.exec_timeout_s, 30.0)
+    try:
+        result = await asyncio.wait_for(
+            asyncio.to_thread(
+                _scm_once, control_service, request.name, request.action,
+                expected_state=request.expected_state, approved=True,
+                allowed_services=allowed, timeout=timeout,
+            ), timeout=timeout,
+        )
+        return WindowsServiceControlResult(
+            **identity, initial_state=result.initial_state, final_state=result.final_state,
+            outcome=result.outcome, dispatched=result.dispatched,
+        )
+    except (ControlRejected, RuntimeError):
+        return WindowsServiceControlResult(
+            **identity, outcome="rejected", dispatched=False, error="SCM precondition failed",
+        )
+    except (TimeoutError, OSError, ValueError):
+        return WindowsServiceControlResult(
+            **identity, outcome="uncertain", error="SCM outcome unknown; reconcile state before retry",
+        )
 
 
 async def windows_service_config(

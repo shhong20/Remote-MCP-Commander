@@ -45,6 +45,19 @@ def directory_intent_approval_target(plan_sha256: str) -> str:
     return "directory-intent-sha256:" + plan_sha256
 
 
+def windows_service_control_target(name: str, action: str, expected_state: str) -> str:
+    import re
+
+    if not re.fullmatch(r"[A-Za-z0-9_.@:-]{1,256}", name):
+        raise ValueError("invalid Windows service name")
+    if action not in {"start", "stop", "restart"} or expected_state not in {"running", "stopped"}:
+        raise ValueError("invalid Windows SCM approval binding")
+    canonical = json.dumps(
+        [name.lower(), action, expected_state], ensure_ascii=True, separators=(",", ":"),
+    )
+    return "windows-scm-sha256:" + hashlib.sha256(canonical.encode()).hexdigest()
+
+
 class ApprovalError(ValueError):
     pass
 

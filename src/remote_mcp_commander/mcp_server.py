@@ -119,6 +119,8 @@ from remote_mcp_commander.protocol import (
     WindowsDirectoryPlanBody,
     WindowsDirectoryPlanResult,
     WindowsServiceConfigResult,
+    WindowsServiceControlResult,
+    WindowsServiceState,
     WindowsServiceListResult,
 )
 
@@ -1488,6 +1490,19 @@ def build_mcp(settings: Settings) -> MCPServer:
             signal,
             approval_id,
             approval_secret,
+        )
+
+    @server.tool()
+    async def windows_service_control(
+        agent_id: str, name: str, action: ServiceAction,
+        expected_state: WindowsServiceState, approval_id: str, approval_secret: str,
+    ) -> WindowsServiceControlResult:
+        """Control one allowlisted Windows service with an external one-use approval.
+
+        Uncertain outcomes require read-only reconciliation, never automatic retry.
+        """
+        return await GatewayClient(settings).windows_service_control(
+            agent_id, name, action, expected_state, approval_id, approval_secret,
         )
 
     @server.tool()

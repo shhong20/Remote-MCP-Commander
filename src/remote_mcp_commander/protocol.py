@@ -1906,6 +1906,9 @@ MutationOperation = Literal[
     "service.start",
     "service.stop",
     "service.restart",
+    "service.windows_scm.start",
+    "service.windows_scm.stop",
+    "service.windows_scm.restart",
 ]
 ServiceAction = Literal["start", "stop", "restart"]
 
@@ -2002,6 +2005,36 @@ class ServiceActionResult(BaseModel):
 class ServiceActionBody(ApprovalUse):
     unit: str = Field(min_length=1, max_length=256)
     action: ServiceAction
+
+
+WindowsServiceState = Literal["running", "stopped"]
+
+
+class WindowsServiceControlBody(ApprovalUse):
+    name: str = Field(pattern=r"^[A-Za-z0-9_.@:-]{1,256}$")
+    action: ServiceAction
+    expected_state: WindowsServiceState
+
+
+class WindowsServiceControlRequest(BaseModel):
+    type: Literal["windows_service_control_request"] = "windows_service_control_request"
+    request_id: str
+    name: str = Field(pattern=r"^[A-Za-z0-9_.@:-]{1,256}$")
+    action: ServiceAction
+    expected_state: WindowsServiceState
+    approved: bool = False
+
+
+class WindowsServiceControlResult(BaseModel):
+    type: Literal["windows_service_control_result"] = "windows_service_control_result"
+    request_id: str
+    name: str
+    action: ServiceAction
+    initial_state: str | None = None
+    final_state: str | None = None
+    outcome: Literal["completed", "no_change", "incomplete", "uncertain", "rejected"]
+    dispatched: bool | None = None
+    error: str | None = None
 
 
 class AuditQueryResult(BaseModel):

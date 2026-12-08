@@ -1,4 +1,4 @@
-"""Local-only Windows SCM mutation primitive; not exposed by Agent or MCP.
+"""Windows SCM mutation primitive behind the trusted Agent policy boundary.
 
 The caller must be a trusted local policy boundary. The approved flag is
 not an approval token or a substitute for gateway ticket consumption.
@@ -202,7 +202,7 @@ def control_service(
     name: str, action: str, *, expected_state: str, approved: bool = False,
     allowed_services: Collection[str] = (), timeout: float = 15,
 ) -> ControlResult:
-    """Trusted local entry only; no production remote wiring in this phase."""
+    """Trusted local entry; the caller enforces the shared SCM lock and approval."""
     scm.validate_service_name(name)
     if approved is not True or name.casefold() not in {
         item.casefold() for item in allowed_services

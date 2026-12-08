@@ -57,6 +57,8 @@ class Settings(BaseSettings):
     windows_conpty_enabled: bool = False
     windows_scm_read_enabled: bool = False
     windows_scm_config_enabled: bool = False
+    windows_scm_control_enabled: bool = False
+    windows_scm_control_services_json: str = "[]"
     windows_directory_plan_enabled: bool = False
     windows_directory_intent_enabled: bool = False
     windows_approved_upload_enabled: bool = False
@@ -188,6 +190,18 @@ class Settings(BaseSettings):
                 raise ValueError(f"policy for {agent_id} must be a JSON array")
             policies[str(agent_id)] = {str(item) for item in executables}
         return policies
+
+    @property
+    def windows_scm_control_services(self) -> frozenset[str]:
+        import re
+
+        data = json.loads(self.windows_scm_control_services_json)
+        if not isinstance(data, list) or len(data) > 128 or not all(
+            isinstance(item, str) and re.fullmatch(r"[A-Za-z0-9_.@:-]{1,256}", item)
+            for item in data
+        ):
+            raise ValueError("invalid Windows SCM control allowlist")
+        return frozenset(item.lower() for item in data)
 
     @property
     def allowed_roots(self) -> list[str]:

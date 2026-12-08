@@ -37,6 +37,7 @@ from remote_mcp_commander.gateway.approvals import (
     replacement_commit_approval_target,
     replacement_prepare_approval_target,
     upload_create_approval_target,
+    windows_service_control_target,
 )
 from remote_mcp_commander.gateway.audit import (
     audit,
@@ -280,6 +281,9 @@ from remote_mcp_commander.protocol import (
     WindowsServiceConfigBody,
     WindowsServiceConfigRequest,
     WindowsServiceConfigResult,
+    WindowsServiceControlBody,
+    WindowsServiceControlRequest,
+    WindowsServiceControlResult,
     WindowsServiceListBody,
     WindowsServiceListRequest,
     WindowsServiceListResult,
@@ -335,6 +339,7 @@ AgentReply = (
     | ServiceStatusResult
     | WindowsServiceListResult
     | WindowsServiceConfigResult
+    | WindowsServiceControlResult
     | ProcessTerminateResult
     | ProcessSignalResult
     | ServiceActionResult
@@ -477,6 +482,8 @@ def validate_approval_target(operation: str, target: str) -> None:
         valid = re.fullmatch(r"replacement-prepare-sha256:[a-f0-9]{64}", target) is not None
     elif operation == "file.upload.create":
         valid = re.fullmatch(r"upload-sha256:[a-f0-9]{64}", target) is not None
+    elif operation.startswith("service.windows_scm."):
+        valid = re.fullmatch(r"windows-scm-sha256:[a-f0-9]{64}", target) is not None
     elif operation == "pty.start":
         valid = PTY_APPROVAL_TARGET_RE.fullmatch(target) is not None
     else:
@@ -3991,6 +3998,76 @@ async def signal_agent_process(
 
 
 @app.post(
+    "/api/v1/agents/{agent_id}/services/windows/control",
+    dependencies=[Depends(require_control_token)],
+)
+async def control_windows_service(
+    agent_id: str, body: WindowsServiceControlBody, settings: SettingsDep,
+) -> WindowsServiceControlResult:
+    connection = connections.get(agent_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="agent not connected")
+    if not (
+        settings.personal_mode and settings.windows_scm_read_enabled
+        and settings.windows_scm_control_enabled
+    ):
+        raise HTTPException(status_code=403, detail="Windows SCM control disabled")
+    try:
+        allowed = settings.windows_scm_control_services
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail="invalid SCM control policy") from exc
+    if body.name.lower() not in allowed:
+        raise HTTPException(status_code=403, detail="service is not allowlisted")
+    if not (connection.platform or "").lower().startswith("windows"):
+        raise HTTPException(status_code=409, detail="Windows SCM requires a Windows Agent")
+    require_agent_capability(connection, "service.control_windows_scm")
+    operation = f"service.windows_scm.{body.action}"
+    target = windows_service_control_target(body.name, body.action, body.expected_state)
+    try:
+        grant = await approval_store().consume(
+            approval_id=body.approval_id, secret=body.approval_secret,
+            agent_id=agent_id, operation=operation, target=target,
+        )
+    except ApprovalError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    audit_required(
+        "approval_consumed", approval_id=grant.approval_id,
+        agent_id=agent_id, operation=operation, target=target,
+    )
+    request_id = uuid.uuid4().hex
+    future = pending_request(connection, request_id)
+    try:
+        request = WindowsServiceControlRequest(
+            request_id=request_id, name=body.name, action=body.action,
+            expected_state=body.expected_state, approved=True,
+        )
+        await connection.websocket.send_text(request.model_dump_json())
+        reply = await asyncio.wait_for(future, timeout=settings.request_timeout_s)
+        if (
+            not isinstance(reply, WindowsServiceControlResult)
+            or reply.request_id != request_id or reply.name != body.name
+            or reply.action != body.action
+        ):
+            raise HTTPException(status_code=502, detail="unexpected SCM response; reconcile state")
+        audit_required(
+            "windows_service_control", agent_id=agent_id, operation=operation,
+            target=target, outcome=reply.outcome, dispatched=reply.dispatched,
+        )
+        return reply
+    except (TimeoutError, ConnectionError):
+        audit_required(
+            "windows_service_control", agent_id=agent_id, operation=operation,
+            target=target, outcome="uncertain", dispatched=None,
+        )
+        return WindowsServiceControlResult(
+            request_id=request_id, name=body.name, action=body.action,
+            outcome="uncertain", error="SCM response unavailable; reconcile state before retry",
+        )
+    finally:
+        connection.pending.pop(request_id, None)
+
+
+@app.post(
     "/api/v1/agents/{agent_id}/services/action",
     dependencies=[Depends(require_control_token)],
 )
@@ -4275,6 +4352,8 @@ async def agent_socket(websocket: WebSocket, agent_id: str) -> None:
                 reply = ProcessListResult.model_validate(payload)
             elif message_type == "process_info_result":
                 reply = ProcessInfoResult.model_validate(payload)
+            elif message_type == "windows_service_control_result":
+                reply = WindowsServiceControlResult.model_validate(payload)
             elif message_type == "windows_service_config_result":
                 reply = WindowsServiceConfigResult.model_validate(payload)
             elif message_type == "windows_service_list_result":

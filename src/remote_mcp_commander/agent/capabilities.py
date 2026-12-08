@@ -136,6 +136,12 @@ def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
         })
         if settings.windows_scm_config_enabled:
             capabilities.add("service.config_windows_scm")
+        if settings.windows_scm_control_enabled:
+            try:
+                if settings.windows_scm_control_services:
+                    capabilities.add("service.control_windows_scm")
+            except ValueError:
+                pass  # Fail closed on malformed local configuration.
 
     journalctl = (
         shutil.which("journalctl", path=TRUSTED_SYSTEM_PATH) if adapter.supports_systemd else None
