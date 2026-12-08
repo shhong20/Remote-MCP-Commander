@@ -571,3 +571,18 @@ authorized. Commit and restore requests remain denied, including on POSIX.
 A timed-out or disconnected request may still finish preparation; inspect
 the local journal. Protected roots, quotas and artifact retention remain
 operator responsibilities. No production settings have been changed.
+
+### Remote replacement transaction status
+
+The read-only get_file_replacement_status MCP tool and Gateway GET endpoint
+require a connected device with file.replacement.status capability and a
+specific 32-character transaction ID. The Agent checks the record against
+currently exported roots, then inspects original, backup, candidate and
+native backup through verified reads. It reports recorded state, artifact
+classifications, original identity match, expected digests and candidate size.
+No raw paths, ACLs, content, journal transitions, or file writes are returned
+or executed. The status is a snapshot, not an atomic multi-file inspection
+or approval; ready_for_review does not authorize replacement. Unknown or
+out-of-scope records fail closed. Commit and restore remain unavailable
+remotely. Tests exercise capability separation, transaction matching, strict
+request shape, changed candidates and revoked roots.

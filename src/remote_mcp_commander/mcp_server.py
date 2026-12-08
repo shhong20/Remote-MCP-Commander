@@ -92,6 +92,7 @@ from remote_mcp_commander.protocol import (
     PtySessionSnapshot,
     ReplacementPrepareBody,
     ReplacementPrepareResult,
+    ReplacementStatusResult,
     RuntimeConfigResult,
     RuntimeSessionFilter,
     RuntimeSessionKind,
@@ -1069,6 +1070,16 @@ def build_mcp(settings: Settings) -> MCPServer:
             data_base64,
             overwrite=overwrite,
             expected_sha256=expected_sha256,
+        )
+
+    @server.tool()
+    async def get_file_replacement_status(
+        agent_id: str,
+        transaction_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")],
+    ) -> ReplacementStatusResult:
+        """Inspect a Windows replacement transaction without committing or restoring."""
+        return await GatewayClient(settings).get_file_replacement_status(
+            agent_id, transaction_id,
         )
 
     @server.tool()

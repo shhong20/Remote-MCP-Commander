@@ -47,7 +47,9 @@ def native_file_request_allowed(
     if message_type.startswith("file_replacement_"):
         return (
             family == "windows" and verified_read_enabled and replacement_prepare_enabled
-            and message_type == "file_replacement_prepare_request"
+            and message_type in {
+                "file_replacement_prepare_request", "file_replacement_status_request",
+            }
         )
     if family != "windows" or not message_type.startswith(_WINDOWS_FILE_REQUEST_PREFIXES):
         return True
@@ -129,7 +131,7 @@ def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
         and configured_recovery_journal_path(settings.windows_recovery_journal_path, roots)
         is not None
     ):
-        capabilities.add("file.replacement.prepare")
+        capabilities.update({"file.replacement.prepare", "file.replacement.status"})
 
     if roots and adapter.family != "windows":
         capabilities.update(

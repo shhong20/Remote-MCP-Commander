@@ -72,6 +72,7 @@ from remote_mcp_commander.protocol import (
     PtySessionSnapshot,
     ReplacementPrepareBody,
     ReplacementPrepareResult,
+    ReplacementStatusResult,
     RuntimeSessionFilter,
     ServiceActionResult,
     ServiceLogsResult,
@@ -790,6 +791,15 @@ class GatewayClient:
             },
         )
         return BinaryWriteResult.model_validate(payload)
+
+    async def get_file_replacement_status(
+        self, agent_id: str, transaction_id: str,
+    ) -> ReplacementStatusResult:
+        payload = await self._request(
+            "GET", f"/api/v1/agents/{agent_id}/files/replacement/{transaction_id}",
+            timeout_s=self.settings.transfer_request_timeout_s,
+        )
+        return ReplacementStatusResult.model_validate(payload)
 
     async def prepare_file_replacement(
         self, agent_id: str, body: ReplacementPrepareBody,

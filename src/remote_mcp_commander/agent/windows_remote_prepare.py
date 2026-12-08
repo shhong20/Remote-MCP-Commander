@@ -18,7 +18,17 @@ from remote_mcp_commander.agent.windows_recovery_journal import (
     RecoveryJournal,
     prepare_journaled_replacement,
 )
-from remote_mcp_commander.protocol import ReplacementPrepareRequest, ReplacementPrepareResult
+from remote_mcp_commander.agent.windows_replace_commit import (
+    ReplacementInspection,
+    _classify,
+    inspect_replacement,
+)
+from remote_mcp_commander.protocol import (
+    ReplacementPrepareRequest,
+    ReplacementPrepareResult,
+    ReplacementStatusRequest,
+    ReplacementStatusResult,
+)
 
 
 def configured_recovery_journal_path(raw: str, roots: list[Path]) -> Path | None:
@@ -84,3 +94,60 @@ def prepare_approved_replacement(
     except (OSError, ValueError, RuntimeError, sqlite3.Error):
         # Do not expose content, ACLs, or arbitrary local paths in errors.
         return reject("replacement preparation rejected; inspect local recovery journal")
+
+
+def inspect_approved_replacement(
+    request: ReplacementStatusRequest,
+    *,
+    roots: list[Path],
+    journal: RecoveryJournal | None,
+    enabled: bool = False,
+) -> ReplacementStatusResult:
+    """Read-only inspection scoped to the currently configured roots.
+
+    A status snapshot never authorizes commit and is not a consistent
+    multi-file transaction. Do not return arbitrary paths or ACL contents.
+    """
+    def reject() -> ReplacementStatusResult:
+        return ReplacementStatusResult(
+            request_id=request.request_id, transaction_id=request.transaction_id,
+            rejected=True, error="replacement status unavailable",
+        )
+
+    if not enabled or journal is None or os.name != "nt":
+        return reject()
+    try:
+        record = journal.get(request.transaction_id)
+        # Match the originally selected root against CURRENT exported roots,
+        # even if a prepared record survives a policy or configuration change.
+        root = next(
+            (
+                base for item in roots
+                if str(base := resolve_existing_windows_path(str(item))) == record.root
+            ),
+            None,
+        )
+        if root is None:
+            return reject()
+        observed = inspect_replacement(record, root)
+        identity_matches = (
+            _classify(Path(record.original), record, root, check_original=True) == "original"
+            if observed.original == "original" else None
+        )
+        # A local concurrent state transition makes the snapshot stale.
+        if journal.get(request.transaction_id) != record:
+            return reject()
+        ready = (
+            record.state == "prepared" and identity_matches is True
+            and observed == ReplacementInspection("original", "original", "replacement", "missing")
+        )
+        return ReplacementStatusResult(
+            request_id=request.request_id, transaction_id=record.transaction_id,
+            state=record.state, original=observed.original, recovery=observed.recovery,
+            candidate=observed.candidate, native_backup=observed.native_backup,
+            original_identity_matches=identity_matches, expected_sha256=record.original_sha256,
+            sha256=record.candidate_sha256, candidate_size=record.candidate_size,
+            ready_for_review=ready,
+        )
+    except (KeyError, OSError, ValueError, RuntimeError, sqlite3.Error):
+        return reject()

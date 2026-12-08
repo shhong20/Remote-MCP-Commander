@@ -339,3 +339,43 @@ async def test_gateway_replacement_prepare_checks_approval_before_dispatch(monke
         assert len(websocket.payloads) == 1
     finally:
         gateway.connections.pop("server-01", None)
+
+
+@pytest.mark.asyncio
+async def test_gateway_replacement_status_is_capability_and_transaction_bound(monkeypatch) -> None:
+    from remote_mcp_commander.protocol import ReplacementStatusResult
+
+    monkeypatch.setattr(gateway, "audit", lambda *args, **kwargs: None)
+
+    class StatusSocket(FakeTransferWebSocket):
+        wrong = False
+
+        async def send_text(self, raw):
+            payload = json.loads(raw)
+            self.payloads.append(payload)
+            connection = gateway.connections["server-01"]
+            request_id = str(payload["request_id"])
+            connection.pending[request_id].set_result(ReplacementStatusResult(
+                request_id=request_id,
+                transaction_id="b" * 32 if self.wrong else str(payload["transaction_id"]),
+                state="prepared",
+            ))
+
+    websocket = StatusSocket()
+    install_connection(websocket)
+    try:
+        with pytest.raises(HTTPException) as exc:
+            await gateway.get_file_replacement_status("server-01", "a" * 32, make_settings())
+        assert exc.value.status_code == 409
+        gateway.connections["server-01"].capabilities = ["file.replacement.status"]
+        status = await gateway.get_file_replacement_status(
+            "server-01", "a" * 32, make_settings(),
+        )
+        assert status.state == "prepared"
+        assert websocket.payloads[0]["type"] == "file_replacement_status_request"
+        websocket.wrong = True
+        with pytest.raises(HTTPException) as exc:
+            await gateway.get_file_replacement_status("server-01", "a" * 32, make_settings())
+        assert exc.value.status_code == 502
+    finally:
+        gateway.connections.pop("server-01", None)

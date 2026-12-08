@@ -434,6 +434,37 @@ class ReplacementPrepareResult(BaseModel):
     error: str = ""
 
 
+ReplacementArtifactState = Literal["original", "replacement", "changed", "missing", "unavailable"]
+
+
+class ReplacementStatusRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["file_replacement_status_request"] = "file_replacement_status_request"
+    request_id: str
+    transaction_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+class ReplacementStatusResult(BaseModel):
+    type: Literal["file_replacement_status_result"] = "file_replacement_status_result"
+    request_id: str
+    transaction_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    state: Literal[
+        "planned", "backup_ready", "prepared", "aborted", "review_required",
+        "replace_started", "replaced", "restore_started", "restored", "restore_review_required",
+    ] | None = None
+    original: ReplacementArtifactState | None = None
+    recovery: ReplacementArtifactState | None = None
+    candidate: ReplacementArtifactState | None = None
+    native_backup: ReplacementArtifactState | None = None
+    original_identity_matches: bool | None = None
+    expected_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    candidate_size: int | None = Field(default=None, ge=0, le=16 * 1048576)
+    ready_for_review: bool = False
+    rejected: bool = False
+    error: str = ""
+
+
 class UploadStartBody(BaseModel):
     path: str = Field(min_length=1, max_length=4096)
     size: int = Field(ge=0, le=1_073_741_824)

@@ -10,6 +10,7 @@ from remote_mcp_commander.agent.capabilities import native_file_request_allowed
 from remote_mcp_commander.agent.windows_recovery_journal import RecoveryJournal
 from remote_mcp_commander.agent.windows_remote_prepare import (
     configured_recovery_journal_path,
+    inspect_approved_replacement,
     prepare_approved_replacement,
 )
 from remote_mcp_commander.gateway.approvals import (
@@ -17,7 +18,11 @@ from remote_mcp_commander.gateway.approvals import (
     ApprovalStore,
     replacement_prepare_approval_target,
 )
-from remote_mcp_commander.protocol import ReplacementPrepareBody, ReplacementPrepareRequest
+from remote_mcp_commander.protocol import (
+    ReplacementPrepareBody,
+    ReplacementPrepareRequest,
+    ReplacementStatusRequest,
+)
 
 
 def _sha(data: bytes) -> str:
@@ -138,3 +143,62 @@ def test_journal_must_exist_outside_exported_roots(tmp_path: Path) -> None:
     outside.touch()
     assert configured_recovery_journal_path(str(inside), [root]) is None
     assert configured_recovery_journal_path(str(outside), [root]) == outside.resolve()
+
+
+def test_status_request_is_read_only_contract(tmp_path: Path) -> None:
+    journal = RecoveryJournal(tmp_path / "journal.sqlite")
+    request = ReplacementStatusRequest(request_id="status", transaction_id="a" * 32)
+    for extra in ({"commit": True}, {"path": "anything"}, {"restore": True}):
+        with pytest.raises(ValidationError):
+            ReplacementStatusRequest.model_validate(request.model_dump() | extra)
+    assert inspect_approved_replacement(request, roots=[tmp_path], journal=journal).rejected
+    assert not native_file_request_allowed(
+        "file_replacement_status_request", family="windows", verified_read_enabled=True,
+    )
+    assert native_file_request_allowed(
+        "file_replacement_status_request", family="windows",
+        verified_read_enabled=True, replacement_prepare_enabled=True,
+    )
+    assert not native_file_request_allowed(
+        "file_replacement_status_request", family="linux",
+        verified_read_enabled=True, replacement_prepare_enabled=True,
+    )
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows transaction inspection")
+def test_status_detects_tamper_and_revoked_root_without_writing(tmp_path: Path) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    original = root / "original.txt"
+    original.write_bytes(b"original")
+    journal = RecoveryJournal(tmp_path / "journal.sqlite")
+    prepared = prepare_approved_replacement(
+        _request(original), roots=[root], journal=journal, enabled=True,
+    )
+    assert not prepared.rejected, prepared.error
+    assert prepared.transaction_id is not None
+    request = ReplacementStatusRequest(
+        request_id="status", transaction_id=prepared.transaction_id,
+    )
+    record = journal.get(prepared.transaction_id)
+    status = inspect_approved_replacement(
+        request, roots=[root], journal=journal, enabled=True,
+    )
+    assert status.ready_for_review and status.original_identity_matches
+    assert status.state == "prepared" and status.candidate == "replacement"
+    assert status.recovery == "original" and status.native_backup == "missing"
+    assert inspect_approved_replacement(
+        request, roots=[], journal=journal, enabled=True,
+    ).rejected
+    assert inspect_approved_replacement(
+        request.model_copy(update={"transaction_id": "f" * 32}),
+        roots=[root], journal=journal, enabled=True,
+    ).rejected
+    record.candidate.write_bytes(b"tampered")
+    changed = inspect_approved_replacement(
+        request, roots=[root], journal=journal, enabled=True,
+    )
+    assert not changed.ready_for_review and changed.candidate == "changed"
+    assert journal.get(record.transaction_id) == record
+    assert original.read_bytes() == record.backup.read_bytes() == b"original"
+    assert record.candidate.read_bytes() == b"tampered"
