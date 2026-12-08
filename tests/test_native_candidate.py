@@ -1,3 +1,6 @@
+import os
+import tempfile
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -45,3 +48,26 @@ def test_candidate_failure_reports_no_activation(monkeypatch):
     result = native_candidate.install_candidate_cli()
     assert not result["ok"] and not result["activated"]
     assert "private detail" not in repr(result)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX native candidate protection")
+def test_new_candidate_protection_is_handle_scoped():
+    if os.getuid() == 0:
+        pytest.skip("ordinary user required")
+    with tempfile.TemporaryDirectory(dir=Path.home()) as raw:
+        root = Path(raw)
+        candidate = root / "candidate"
+        candidate.mkdir(mode=0o700)
+        file = candidate / "fixture"
+        file.write_bytes(b"fixture")
+        file.chmod(0o775)
+        native_candidate._protect_posix_candidate(candidate)
+        assert file.stat().st_mode & 0o777 == 0o700
+        external = root / "external"
+        external.write_bytes(b"external")
+        external.chmod(0o644)
+        os.link(external, candidate / "hard")
+        with pytest.raises(PermissionError):
+            native_candidate._protect_posix_candidate(candidate)
+        assert external.stat().st_mode & 0o777 == 0o644
+        assert external.read_bytes() == b"external"

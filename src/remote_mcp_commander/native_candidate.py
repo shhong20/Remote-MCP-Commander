@@ -11,7 +11,7 @@ from pathlib import Path
 
 from packaging.utils import canonicalize_name
 
-from remote_mcp_commander.agent import windows_credentials
+from remote_mcp_commander.agent import native_credentials, windows_credentials
 from remote_mcp_commander.agent.credential_store import create_private_directory
 from remote_mcp_commander.native_stage import _check_separation, _guard
 from remote_mcp_commander.offline_runtime import (
@@ -43,6 +43,67 @@ def _run_local(command: list[str], scratch: Path) -> None:
         )
     except (OSError, subprocess.SubprocessError):
         raise RuntimeLockError("candidate installation command failed") from None
+
+
+def _protect_posix_candidate(root: Path) -> None:
+    """Tighten only newly generated files under the private candidate.
+
+    Never traverse a symlink, cross devices or modify a hardlinked file.
+    The caller owns the newly created candidate; same-UID concurrency is
+    excluded by the installation contract.
+    """
+    with native_credentials._private_parent(root / "venv") as (parent, uid):
+        device = os.fstat(parent).st_dev
+        count = 0
+
+        def visit(fd: int, relative: str, depth: int) -> None:
+            nonlocal count
+            if depth > 32:
+                raise RuntimeLockError("candidate protection depth exceeded")
+            for name in os.listdir(fd):
+                count += 1
+                if count > 50_000:
+                    raise RuntimeLockError("candidate protection entry limit exceeded")
+                child = f"{relative}/{name}" if relative else name
+                named = os.stat(name, dir_fd=fd, follow_symlinks=False)
+                if stat.S_ISLNK(named.st_mode):
+                    if (
+                        sys.platform == "linux" and child == "venv/lib64"
+                        and named.st_uid == uid and os.readlink(name, dir_fd=fd) == "lib"
+                    ):
+                        continue
+                    raise PermissionError("unexpected candidate symlink")
+                directory = stat.S_ISDIR(named.st_mode)
+                if not directory and not stat.S_ISREG(named.st_mode):
+                    raise PermissionError("unsupported candidate object")
+                flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+                if directory:
+                    flags |= os.O_DIRECTORY
+                handle = os.open(name, flags, dir_fd=fd)
+                try:
+                    info = os.fstat(handle)
+                    if (
+                        (info.st_dev, info.st_ino) != (named.st_dev, named.st_ino)
+                        or info.st_dev != device or info.st_uid != uid
+                        or stat.S_IMODE(info.st_mode) & 0o7000
+                        or (not directory and (not stat.S_ISREG(info.st_mode)
+                                              or info.st_nlink != 1))
+                    ):
+                        raise PermissionError("candidate protection identity rejected")
+                    mode = stat.S_IMODE(info.st_mode) & 0o700
+                    os.fchmod(handle, mode)
+                    final = os.fstat(handle)
+                    if (
+                        stat.S_IMODE(final.st_mode) != mode
+                        or final.st_uid != uid or final.st_nlink != info.st_nlink
+                    ):
+                        raise PermissionError("candidate protection mode rejected")
+                    if directory:
+                        visit(handle, child, depth + 1)
+                finally:
+                    os.close(handle)
+
+        visit(parent, "", 0)
 
 
 def _venv_layout(root: Path) -> tuple[Path, Path]:
@@ -125,6 +186,8 @@ def install_runtime_candidate(
             [sys.executable, "-I", "-m", "venv", "--copies", "--without-pip", str(venv)],
             scratch,
         )
+        if os.name == "posix":
+            _protect_posix_candidate(destination)
         python, site = _venv_layout(venv)
         _check_regular(python)
         _check_regular(site, directory=True)
@@ -155,6 +218,8 @@ def install_runtime_candidate(
             raise RuntimeLockError("candidate report size rejected")
         _verify_report(json.loads(report.read_bytes()), wheelhouse, lock)
         _installed_metadata(site, lock)
+        if os.name == "posix":
+            _protect_posix_candidate(destination)
         _assert_lock_signature_unchanged(resolved, signature, digest)
     return {
         "ok": True, "status": "installed_candidate", "activated": False,

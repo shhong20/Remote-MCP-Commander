@@ -154,3 +154,10 @@ and Administrators. Existing directories are not modified. The creation-time
 ACL is verified before any generated file is written. POSIX subprocesses use
 umask 077. The candidate auditor still rejects unexpected generated ACLs;
 real Windows candidate audit qualification remains a separate gate.
+
+POSIX venv generation can copy source script modes despite umask. New
+candidates therefore tighten generated file and directory modes through
+no-follow handles before and after wheel installation. Only owner bits are
+retained; special bits, hardlinks, unexpected links and cross-device objects
+are rejected. This is limited to the newly created private candidate and is
+not a migration or a repair command for existing deployments.
