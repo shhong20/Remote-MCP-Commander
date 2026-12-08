@@ -3,7 +3,7 @@ import pytest
 from remote_mcp_commander.agent.capabilities import native_file_request_allowed
 
 
-@pytest.mark.parametrize("request", [
+@pytest.mark.parametrize("message_type", [
     "file_write_request", "binary_read_request", "file_root_list_request",
     "directory_list_request", "file_search_request", "upload_start_request",
     "download_start_request", "transfer_close_request", "document_preview_request",
@@ -11,25 +11,25 @@ from remote_mcp_commander.agent.capabilities import native_file_request_allowed
     "image_preview_request", "path_mutation_request", "archive_extract_request",
     "tree_mutation_request", "git_status_request",
 ])
-def test_unverified_windows_filesystem_dispatch_is_denied(request: str) -> None:
+def test_unverified_windows_filesystem_dispatch_is_denied(message_type: str) -> None:
     assert not native_file_request_allowed(
-        request, family="windows", verified_read_enabled=True,
+        message_type, family="windows", verified_read_enabled=True,
     )
     assert native_file_request_allowed(
-        request, family="linux", verified_read_enabled=False,
+        message_type, family="linux", verified_read_enabled=False,
     )
     assert native_file_request_allowed(
-        request, family="darwin", verified_read_enabled=False,
+        message_type, family="darwin", verified_read_enabled=False,
     )
 
 
-@pytest.mark.parametrize("request", ["file_read_request", "file_read_many_request"])
-def test_verified_read_requires_opt_in(request: str) -> None:
+@pytest.mark.parametrize("message_type", ["file_read_request", "file_read_many_request"])
+def test_verified_read_requires_opt_in(message_type: str) -> None:
     assert native_file_request_allowed(
-        request, family="windows", verified_read_enabled=True,
+        message_type, family="windows", verified_read_enabled=True,
     )
     assert not native_file_request_allowed(
-        request, family="windows", verified_read_enabled=False,
+        message_type, family="windows", verified_read_enabled=False,
     )
 
 

@@ -16,7 +16,7 @@ async def test_verified_remote_read_contract(tmp_path: Path) -> None:
     root = tmp_path / "workspace"
     root.mkdir()
     target = root / "한글.txt"
-    data = "abc한글xyz".encode("utf-8")
+    data = "abc한글xyz".encode()
     target.write_bytes(data)
     kwargs = dict(roots=[root], max_file_bytes=1024, windows_read_enabled=True)
     first = await read_text_file("first", str(target), offset=0, max_bytes=4, **kwargs)
