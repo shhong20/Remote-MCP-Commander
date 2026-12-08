@@ -25,7 +25,7 @@ _MAX_BYTES = 16 * 1048576
 _CHUNK = 262144
 _STATES = {
     "planned", "backup_ready", "prepared", "aborted", "review_required",
-    "replace_started", "replaced",
+    "replace_started", "replaced", "restore_started", "restored", "restore_review_required",
 }
 _NEXT = {
     "planned": {"backup_ready", "aborted", "review_required"},
@@ -34,7 +34,10 @@ _NEXT = {
     "replace_started": {"replaced", "review_required"},
     "replaced": set(),
     "aborted": set(),
-    "review_required": set(),
+    "review_required": {"restore_started"},
+    "restore_started": {"restored", "restore_review_required"},
+    "restored": set(),
+    "restore_review_required": set(),
 }
 
 

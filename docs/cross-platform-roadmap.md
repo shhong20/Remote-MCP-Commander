@@ -475,3 +475,19 @@ change. Only ordinary file attributes are accepted; complete metadata,
 power-loss durability, SACL and automatic recovery remain unverified.
 Native tests cover real local replacement, stale original and simulated
 partial failure. Microsoft reference: https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilew.
+
+### Local create-only Windows restoration
+
+A reviewed replacement failure may be restored locally only when the original
+name is missing. The restore engine reads the pre-replacement backup through a
+verified pinned handle, checks its data hash, owner/group/DACL and default
+stream, records restore_started before staging, and publishes using the
+existing create-only native uploader. A late target collision cannot be
+overwritten. The backup and replacement artifacts are retained. Success
+records restored; failure records restore_review_required (or leaves the
+in-progress state if journaling fails). No automatic retry, fallback to native
+backup, existing-file rollback, or remote capability is added. The external
+exclusive maintenance precondition and protected directory requirement remain;
+restored data has a new file identity and not all metadata is preserved.
+Tests cover successful restoration, existing/late targets, corrupt backup and
+explicit maintenance requirement.
