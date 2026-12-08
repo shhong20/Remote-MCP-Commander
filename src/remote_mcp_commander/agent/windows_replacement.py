@@ -19,6 +19,11 @@ from remote_mcp_commander.agent.windows_new_upload import (
     WindowsNewFileUpload,
 )
 from remote_mcp_commander.agent.windows_paths import parse_local_windows_path
+from remote_mcp_commander.agent.windows_security_metadata import (
+    require_default_stream_only,
+    require_matching_security,
+    security_descriptor_sddl,
+)
 
 MAX_REPLACEMENT_BYTES = MAX_UPLOAD_BYTES
 
@@ -62,6 +67,8 @@ class WindowsReplacementPreparation:
             )
             if identity.size > MAX_REPLACEMENT_BYTES:
                 raise ValueError("original exceeds replacement size limit")
+            require_default_stream_only(kernel, handle)
+            self._original_security = security_descriptor_sddl(handle)
             self._original = original
             self._original_identity = identity
             self._revalidate = revalidate
@@ -84,6 +91,7 @@ class WindowsReplacementPreparation:
                     str(self._candidate_path), root, size=size, sha256=sha256,
                 )
             )
+            require_matching_security(self._original_security, self._upload._handle)
             revalidate()
         except BaseException:
             self.close()
@@ -104,6 +112,7 @@ class WindowsReplacementPreparation:
             raise ValueError("replacement preparation is closed")
         try:
             self._revalidate()
+            require_matching_security(self._original_security, self._upload._handle)
             self._upload.finish()
             # No operation here can replace the original. If this final check
             # fails, the independently named candidate may remain for inspection.

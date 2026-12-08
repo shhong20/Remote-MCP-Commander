@@ -422,3 +422,20 @@ recovery, final approval and crash consistency remain separate gates. A
 candidate can remain if a post-publication check fails or the process exits.
 Protected roots remain required. Tests exercise original pinning, stale hash,
 candidate integrity, cancellation and hardlink denial.
+
+### Windows recovery-copy and security metadata preflight
+
+Local replacement preparation now rejects named data streams and checks exact
+owner/group/DACL SDDL equality of the staging handle before accepting candidate
+content. The new recovery module creates a separate verified copy of original
+data (16 MiB maximum) only when its staging security matches the original;
+unsupported streams and special attributes fail closed. It records the data
+digest and security descriptor digest and provides read-only verification of
+backup and original state. No SACL or full metadata preservation is claimed.
+Microsoft ReplaceFileW preserves selected metadata and can create backups,
+but is path-based and does not provide an atomic expected-file-hash comparison.
+A remote replacement/restore remains disabled. The backup is not a durable
+journal or authorization to restore. Protected roots and operator-controlled
+retention remain required. Tests exercise the stream parser, actual recovery
+copy integrity, ACL mismatch rejection and NTFS named streams.
+Reference: https://learn.microsoft.com/en-us/windows/win32/api/winbase/nf-winbase-replacefilew.
