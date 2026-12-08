@@ -232,7 +232,9 @@ async def agent_loop() -> None:
                 )
                 capabilities = detect_capabilities(settings, roots)
                 if recovery_journal is None:
-                    capabilities = [cap for cap in capabilities if cap != "file.replacement.prepare"]
+                    capabilities = [
+                        cap for cap in capabilities if cap != "file.replacement.prepare"
+                    ]
                 hello = AgentHello(
                     agent_id=settings.agent_id,
                     hostname=socket.gethostname(),
