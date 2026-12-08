@@ -290,3 +290,14 @@ def test_native_windows_protected_launch_configuration(signed_inputs):
     assert result["ok"] and not result["activated"]
     os.link(config, directory / "hardlink")
     assert not check_config(config)["ok"]
+
+
+@pytest.mark.asyncio
+async def test_native_windows_tls_gateway_handshake(signed_inputs, monkeypatch):
+    from test_native_agent_tls_e2e import _exercise
+
+    root = signed_inputs["runtime_bundle"].parent / "tls-e2e"
+    windows_credentials.create_private_directory(root)
+    config = root / "config"
+    windows_credentials.create_private_directory(config)
+    await _exercise(root, config / "agent.json", _write_private, monkeypatch)

@@ -256,3 +256,15 @@ activation or automatic startup is provided. Use a distinct diagnostic Agent
 ID: the existing Gateway can replace a live connection for the same ID.
 CI tests the connection contract with an injected WebSocket transport, not
 an operational Gateway. Actual authenticated loopback E2E remains a gate.
+
+## Native authenticated loopback E2E
+
+The test suite runs the real Gateway with ephemeral HTTPS/WSS loopback TLS,
+private native agent.json and agent-token files, unique diagnostic identity,
+and test-only CA trust. It exercises wrong-token rejection, authenticated
+Hello with zero operational capabilities, an actual Gateway HTTP Ping call,
+disconnect cleanup and unrelated CA rejection. No production identity, token,
+Gateway, service or operational command is used. The temporary test private
+key is never a distribution artifact. Windows uses native protected creation;
+POSIX uses a private home-relative temporary directory. Production CA trust
+and persistent activation remain separate requirements.
