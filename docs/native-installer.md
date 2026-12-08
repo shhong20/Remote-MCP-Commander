@@ -128,3 +128,22 @@ and ancestor ACL/ownership and installed file integrity still require native
 qualification before activation. No service, credential, active pointer,
 rollback or automatic cleanup is modified. A candidate success explicitly
 reports activation_ready=false and install_ready=false.
+
+## Read-only candidate integrity audit
+
+Use audit-candidate with the same explicit paths and installed candidate
+as --directory. It reauthenticates signed inputs, inventories the candidate
+without executing it, checks POSIX owner and mode or conservative Windows
+owner/DACL/handle/stream metadata, compares ordinary wheel payload bytes
+with installed site-packages, rejects unexpected site files, and repeats
+the inventory before returning a local SHA-256 digest. Optionally pass an
+independently retained --expected-inventory-sha256 to detect later changes.
+The digest includes paths, file bytes and security metadata, and is not a
+signed provenance record. Generated scripts, interpreter files and pip metadata
+are inventoried, not authenticated against original executable provenance.
+Wheel .data relocation, unfamiliar ACLs and unexpected symlinks fail closed;
+Linux venv lib64 -> lib is the sole internal symlink exception. POSIX extended
+ACLs and external ancestor protection remain prerequisites. The audit does not
+provide a filesystem snapshot, isolate privileged/same-user changes, or
+authorize activation. Windows generated default DACLs may be rejected until
+protected inheritance/provisioning is implemented. No automatic ACL changes.
