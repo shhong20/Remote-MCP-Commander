@@ -747,3 +747,19 @@ leave a directory and must be reviewed; no automatic deletion or retry.
 No remote dispatch, recursive creation, directory move or copy is added.
 Tests cover Unicode names, identity, existing files/directories, outside
 roots, missing parents, late collisions and uncertain completion.
+
+### Bounded local recursive creation and tree copy
+
+Read-only plans enumerate an existing directory prefix or a full source
+manifest before any mutation. Recursive creation permits at most eight
+missing levels and refuses a changed plan. Tree copy supports one absent
+destination under the same protected root, at most 64 entries including
+the root, depth four, 16 MiB per file and 64 MiB total. Truncated or skipped
+enumeration, reserved names, overlapping trees and stale manifests are
+rejected. Newly created directories must match source owner/group/DACL
+before copying into them; files additionally bind the verified source
+handle to the planned volume, file index, size, security digest and data
+hash. No overwrite or merge. A failed batch may leave a partial tree;
+no automatic removal, durable batch journal or replay is implemented.
+This is a bounded data copy, not a full metadata clone or atomic snapshot.
+External exclusive maintenance remains required. No remote dispatch.

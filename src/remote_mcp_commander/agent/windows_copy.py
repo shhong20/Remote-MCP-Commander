@@ -52,6 +52,7 @@ def _validate_copy_paths(source: str, destination: str, expected_sha256: str) ->
 
 def copy_verified_windows_file(
     source: str, destination: str, root: Path, *, expected_sha256: str,
+    expected_snapshot: tuple[int, str, int, str] | None = None,
 ) -> WindowsCopyResult:
     """Copy an ordinary single-link file within one protected configured root.
 
@@ -71,6 +72,12 @@ def copy_verified_windows_file(
             raise PermissionError("special Windows file attributes are unsupported")
         require_default_stream_only(kernel, handle)
         security = security_descriptor_sddl(handle)
+        snapshot = (
+            identity.volume, str(identity.index), identity.size,
+            hashlib.sha256(security.encode()).hexdigest(),
+        )
+        if expected_snapshot is not None and snapshot != expected_snapshot:
+            raise PermissionError("copy source differs from planned identity or security")
         data = _read_prefix(kernel, handle, identity.size)
         revalidate()
         if len(data) != identity.size or not secrets.compare_digest(
