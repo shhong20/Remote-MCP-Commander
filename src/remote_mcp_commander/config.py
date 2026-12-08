@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     gateway_ws: str = "ws://127.0.0.1:8765/ws/agent/server-01"
     allowed_executables: str = "echo,hostname,whoami,uptime"
     windows_tool_registry_json: str = "{}"
+    windows_verified_read_enabled: bool = False
     max_output_bytes: int = Field(default=65_536, ge=1_024, le=262_144)
     exec_timeout_s: float = Field(default=10.0, ge=0.1, le=60.0)
     session_timeout_s: float = Field(default=300.0, ge=1.0, le=3600.0)

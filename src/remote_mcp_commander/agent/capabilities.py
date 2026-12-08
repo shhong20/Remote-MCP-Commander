@@ -70,7 +70,10 @@ def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
     if journalctl is not None:
         capabilities.add("service.logs")
 
-    if roots:
+    if roots and adapter.family == "windows" and settings.windows_verified_read_enabled:
+        capabilities.update({"file.read", "file.read_many"})
+
+    if roots and adapter.family != "windows":
         capabilities.update(
             {
                 "filesystem.discovery",

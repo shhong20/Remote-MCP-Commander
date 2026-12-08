@@ -267,3 +267,16 @@ specific identity semantics remain separate gates. Root directories must be
 operator-protected. No remote filesystem endpoint, mutation or command cwd
 is enabled by this slice.
 References: https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-getfinalpathnamebyhandlew and https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew.
+
+### Opt-in verified text file read integration
+
+Windows single-file and multi-file text read use the same verified handle to
+read a bounded snapshot (maximum 1 MiB), hash it, and return byte-offset UTF-8
+pages using the existing request and result models. No path reopen for hashing.
+The Agent must explicitly configure COMMANDER_WINDOWS_VERIFIED_READ_ENABLED=true
+and protected allowed roots. The native capability set advertises only file.read
+and file.read_many for configured Windows roots; other filesystem capabilities
+are not advertised until separately implemented and verified. Legacy handlers
+still exist and their Agent-side enforcement needs review before deployment.
+The Gateway capability checks and configured roots remain necessary. This is
+not a general Windows filesystem sandbox. No writes or mutations are enabled.

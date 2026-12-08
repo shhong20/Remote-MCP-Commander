@@ -9,6 +9,11 @@ import tempfile
 from pathlib import Path
 
 from remote_mcp_commander.agent.output_lines import paginate_lines
+from remote_mcp_commander.agent.windows_file_handles import read_verified_windows_file
+from remote_mcp_commander.agent.windows_paths import (
+    parse_local_windows_path,
+    resolve_existing_windows_path,
+)
 from remote_mcp_commander.protocol import (
     FileAppendResult,
     FileLineReadResult,
@@ -63,6 +68,22 @@ def file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def _windows_read_page(
+    raw_path: str, roots: list[Path], offset: int, max_bytes: int, max_file_bytes: int,
+):
+    lexical = parse_local_windows_path(raw_path)
+    # Select a configured root before opening any requested file. The handle
+    # verifier independently checks normalized paths and exact components.
+    for root in roots:
+        canonical = resolve_existing_windows_path(str(root))
+        if lexical.parts[:len(canonical.parts)] == canonical.parts:
+            return read_verified_windows_file(
+                raw_path, canonical, max_bytes=max_bytes,
+                max_file_bytes=max_file_bytes, offset=offset,
+            )
+    raise PermissionError("file path is outside configured allowed roots")
+
+
 def _read_text_file_sync(
     request_id: str,
     raw_path: str,
@@ -71,24 +92,34 @@ def _read_text_file_sync(
     offset: int,
     max_bytes: int,
     max_file_bytes: int,
+    windows_read_enabled: bool = False,
 ) -> FileReadResult:
     try:
-        path = resolve_allowed_path(raw_path, roots)
-        if not path.is_file():
-            return FileReadResult(request_id=request_id, rejected=True, error="not a regular file")
-        size = path.stat().st_size
-        if size > max_file_bytes:
-            return FileReadResult(
-                request_id=request_id, rejected=True, error="file exceeds size limit"
+        if os.name == "nt":
+            if not windows_read_enabled:
+                raise PermissionError("Windows verified file reads are disabled")
+            result = _windows_read_page(raw_path, roots, offset, max_bytes, max_file_bytes)
+            path, size, chunk, digest = (
+                Path(result.path), result.identity.size, result.data, result.sha256,
             )
-        if offset > size:
-            return FileReadResult(
-                request_id=request_id, rejected=True, error="offset exceeds file size"
-            )
+        else:
+            path = resolve_allowed_path(raw_path, roots)
+            if not path.is_file():
+                return FileReadResult(request_id=request_id, rejected=True, error="not a regular file")
+            size = path.stat().st_size
+            if size > max_file_bytes:
+                return FileReadResult(
+                    request_id=request_id, rejected=True, error="file exceeds size limit"
+                )
+            if offset > size:
+                return FileReadResult(
+                    request_id=request_id, rejected=True, error="offset exceeds file size"
+                )
 
-        with path.open("rb") as handle:
-            handle.seek(offset)
-            chunk = handle.read(max_bytes)
+            with path.open("rb") as handle:
+                handle.seek(offset)
+                chunk = handle.read(max_bytes)
+            digest = file_sha256(path)
         if b"\x00" in chunk:
             return FileReadResult(
                 request_id=request_id, rejected=True, error="binary files are not supported"
@@ -114,7 +145,7 @@ def _read_text_file_sync(
             offset=offset,
             next_offset=next_offset,
             eof=next_offset >= size,
-            sha256=file_sha256(path),
+            sha256=digest,
         )
     except (OSError, PermissionError, ValueError) as exc:
         return FileReadResult(request_id=request_id, rejected=True, error=str(exc))
@@ -397,6 +428,7 @@ def _read_many_text_files_sync(
     max_bytes_per_file: int,
     max_total_bytes: int,
     max_file_bytes: int,
+    windows_read_enabled: bool = False,
 ) -> FileReadManyResult:
     files: list[FileReadManyItem] = []
     total_bytes = 0
@@ -413,6 +445,7 @@ def _read_many_text_files_sync(
             offset=0,
             max_bytes=min(max_bytes_per_file, remaining),
             max_file_bytes=max_file_bytes,
+            windows_read_enabled=windows_read_enabled,
         )
         content_bytes = len(result.content.encode("utf-8"))
         total_bytes += content_bytes
@@ -447,6 +480,7 @@ async def read_many_text_files(
     max_bytes_per_file: int,
     max_total_bytes: int,
     max_file_bytes: int,
+    windows_read_enabled: bool = False,
 ) -> FileReadManyResult:
     return await asyncio.to_thread(
         _read_many_text_files_sync,
@@ -456,6 +490,7 @@ async def read_many_text_files(
         max_bytes_per_file=max_bytes_per_file,
         max_total_bytes=max_total_bytes,
         max_file_bytes=max_file_bytes,
+        windows_read_enabled=windows_read_enabled,
     )
 
 
@@ -467,6 +502,7 @@ async def read_text_file(
     offset: int,
     max_bytes: int,
     max_file_bytes: int,
+    windows_read_enabled: bool = False,
 ) -> FileReadResult:
     return await asyncio.to_thread(
         _read_text_file_sync,
@@ -476,6 +512,7 @@ async def read_text_file(
         offset=offset,
         max_bytes=max_bytes,
         max_file_bytes=max_file_bytes,
+        windows_read_enabled=windows_read_enabled,
     )
 
 

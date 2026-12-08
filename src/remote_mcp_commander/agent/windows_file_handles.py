@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import ctypes
+import hashlib
 import os
 import stat
 from contextlib import contextmanager
@@ -54,6 +55,7 @@ class VerifiedRead:
     identity: FileIdentity
     data: bytes
     eof: bool
+    sha256: str
 
 
 def _kernel32():
@@ -142,14 +144,17 @@ def _read_prefix(kernel, handle: int, limit: int) -> bytes:
     return bytes(data)
 
 
-def read_verified_windows_file(raw: str, root: Path, *, max_bytes: int) -> VerifiedRead:
+def read_verified_windows_file(
+    raw: str, root: Path, *, max_bytes: int, max_file_bytes: int = _MAX_READ,
+    offset: int = 0,
+) -> VerifiedRead:
     """Read one existing regular file from the same handle that was validated.
 
     This primitive is not a race-free filesystem sandbox or a remote API.
     It rejects multiply linked files and does not grant write/delete sharing.
     The configured root must be protected from untrusted directory changes.
     """
-    if not 1 <= max_bytes <= _MAX_READ:
+    if not 1 <= max_bytes <= _MAX_READ or not 1 <= max_file_bytes <= _MAX_READ or offset < 0:
         raise ValueError("invalid native read limit")
     kernel = _kernel32()
     base = resolve_existing_windows_path(str(root))
@@ -176,7 +181,14 @@ def read_verified_windows_file(raw: str, root: Path, *, max_bytes: int) -> Verif
                 or before.links != 1
             ):
                 raise PermissionError("file handle is outside the verified single-link scope")
-            data = _read_prefix(kernel, file_handle, max_bytes)
+            if before.size > max_file_bytes:
+                raise ValueError("file exceeds size limit")
+            if offset > before.size:
+                raise ValueError("offset exceeds file size")
+            # Hash and page the same bounded snapshot, never reopen by path.
+            data = _read_prefix(kernel, file_handle, before.size)
+            if len(data) != before.size:
+                raise PermissionError("file size changed during read")
             after = _identity(kernel, file_handle)
             if (
                 after != before or _final_path(kernel, file_handle).parts != path.parts
@@ -184,4 +196,8 @@ def read_verified_windows_file(raw: str, root: Path, *, max_bytes: int) -> Verif
                 or _final_path(kernel, root_handle).parts != root_path.parts
             ):
                 raise PermissionError("file or root changed during read")
-            return VerifiedRead(str(path), after, data, len(data) >= after.size)
+            page = data[offset:offset + max_bytes]
+            return VerifiedRead(
+                str(path), after, page, offset + len(page) >= after.size,
+                hashlib.sha256(data).hexdigest(),
+            )
