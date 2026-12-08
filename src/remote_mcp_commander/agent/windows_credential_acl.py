@@ -158,3 +158,18 @@ def inspect_windows_token_acl(path: Path) -> None:
         ):
             raise PermissionError("credential file handle rejected")
         require_private_sddl(security_descriptor_sddl(handle), user_sid)
+
+
+def require_private_inheritable_sddl(sddl: str, user_sid: str) -> None:
+    """Verify a protected full-access DACL inherited by files and directories."""
+    match = re.fullmatch(r"O:([^:]+)G:([^:]+)D:P(?:AI|AR)?((?:\([^()]*\))+)", sddl)
+    if match is None:
+        raise PermissionError("candidate inheritance DACL rejected")
+    aces = match[3]
+    entries = list(re.finditer(r"\(A;(?:OICI|CIOI);(?:FA|0x1f01ff);;;([^();]+)\)", aces))
+    if "".join(item[0] for item in entries) != aces:
+        raise PermissionError("candidate inheritance ACE rejected")
+    # Reuse the exact owner and trustee checks; flags have been validated above.
+    require_private_sddl(sddl[:match.start(3)] + aces.replace(";OICI;", ";;").replace(
+        ";CIOI;", ";;",
+    ), user_sid)

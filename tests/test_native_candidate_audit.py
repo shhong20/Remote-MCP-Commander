@@ -8,6 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from remote_mcp_commander import native_candidate_audit as audit
+from remote_mcp_commander.agent.windows_credential_acl import require_private_inheritable_sddl
 from remote_mcp_commander.runtime_lock import RuntimeLockError
 
 _SID = "S-1-5-21-123-456-789-1001"
@@ -61,3 +62,18 @@ def test_signed_payload_matches_and_unexpected_file_rejected(tmp_path):
     records[prefix + "unexpected.py"] = {"kind": "file"}
     with pytest.raises(RuntimeLockError, match="unexpected"):
         audit._signed_payloads(tmp_path, wheelhouse, lock, records)
+
+
+def test_private_inheritance_is_explicit_and_restricted():
+    prefix = f"O:{_SID}G:SYD:P(A;OICI;FA;;;{_SID})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"
+    require_private_inheritable_sddl(prefix, _SID)
+    for invalid in (
+        prefix.replace("OICI", ""),
+        prefix.replace("D:P", "D:AI"),
+        prefix + "(A;OICI;FA;;;WD)",
+        prefix.replace("OICI", "OICIIO"),
+    ):
+        with pytest.raises(PermissionError):
+            require_private_inheritable_sddl(invalid, _SID)
+    with pytest.raises(PermissionError):
+        audit._require_generated_acl(f"O:{_SID}G:SYD:AI(A;OICIIO;FA;;;{_SID})", _SID)

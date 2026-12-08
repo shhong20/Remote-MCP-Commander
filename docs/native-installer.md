@@ -147,3 +147,10 @@ ACLs and external ancestor protection remain prerequisites. The audit does not
 provide a filesystem snapshot, isolate privileged/same-user changes, or
 authorize activation. Windows generated default DACLs may be rejected until
 protected inheritance/provisioning is implemented. No automatic ACL changes.
+
+New Windows candidate installations create the venv and evidence directories
+with protected inheritable full-access ACEs for the exact current user, SYSTEM
+and Administrators. Existing directories are not modified. The creation-time
+ACL is verified before any generated file is written. POSIX subprocesses use
+umask 077. The candidate auditor still rejects unexpected generated ACLs;
+real Windows candidate audit qualification remains a separate gate.

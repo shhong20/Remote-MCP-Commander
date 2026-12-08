@@ -11,6 +11,7 @@ from pathlib import Path
 from remote_mcp_commander.agent.native_credentials import encode_token
 from remote_mcp_commander.agent.windows_credential_acl import (
     current_user_sid,
+    require_private_inheritable_sddl,
     require_private_sddl,
 )
 from remote_mcp_commander.agent.windows_file_handles import (
@@ -40,10 +41,14 @@ class _SecurityAttributes(ctypes.Structure):
 
 
 @contextmanager
-def _private_security(user_sid: str):
+def _private_security(user_sid: str, *, inheritable: bool = False):
     # A protected DACL with explicit full access for the user, SYSTEM and
     # Administrators. No inherited ACE, and the handle is non-inheritable.
-    sddl = f"O:{user_sid}D:P(A;;FA;;;{user_sid})(A;;FA;;;SY)(A;;FA;;;BA)"
+    flags = "OICI" if inheritable else ""
+    sddl = (
+        f"O:{user_sid}D:P(A;{flags};FA;;;{user_sid})"
+        f"(A;{flags};FA;;;SY)(A;{flags};FA;;;BA)"
+    )
     api = ctypes.WinDLL("advapi32", use_last_error=True)
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel.LocalFree.argtypes = [ctypes.c_void_p]
@@ -207,14 +212,14 @@ def read_windows_token(path: Path) -> str:
     return token
 
 
-def create_private_directory(path: Path) -> None:
+def create_private_directory(path: Path, *, inheritable: bool = False) -> None:
     """Create one new directory with a protected DACL; never edit existing ACLs."""
     with _private_parent(path) as (kernel, target, volume, sid, check_parent):
         check_parent()
         create = kernel.CreateDirectoryW
         create.argtypes = [wintypes.LPCWSTR, ctypes.c_void_p]
         create.restype = wintypes.BOOL
-        with _private_security(sid) as attributes:
+        with _private_security(sid, inheritable=inheritable) as attributes:
             if not create(str(target), ctypes.byref(attributes)):
                 raise ctypes.WinError(ctypes.get_last_error())
         # Failure after creation is uncertain. Do not remove a directory by name.
@@ -225,7 +230,8 @@ def create_private_directory(path: Path) -> None:
                 or _final_path(kernel, handle).parts != target.parts
             ):
                 raise PermissionError("new private directory requires local review")
-            require_private_sddl(security_descriptor_sddl(handle), sid)
+            verify = require_private_inheritable_sddl if inheritable else require_private_sddl
+            verify(security_descriptor_sddl(handle), sid)
             check_parent()
 
 

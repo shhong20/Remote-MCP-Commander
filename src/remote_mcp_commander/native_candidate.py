@@ -11,6 +11,7 @@ from pathlib import Path
 
 from packaging.utils import canonicalize_name
 
+from remote_mcp_commander.agent import windows_credentials
 from remote_mcp_commander.agent.credential_store import create_private_directory
 from remote_mcp_commander.native_stage import _check_separation, _guard
 from remote_mcp_commander.offline_runtime import (
@@ -34,10 +35,11 @@ from remote_mcp_commander.runtime_signing import (
 
 
 def _run_local(command: list[str], scratch: Path) -> None:
+    options = {"umask": 0o077} if os.name == "posix" else {}
     try:
         subprocess.run(
             command, cwd=scratch, env=_isolated_env(scratch), check=True,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=300, **options,
         )
     except (OSError, subprocess.SubprocessError):
         raise RuntimeLockError("candidate installation command failed") from None
@@ -111,9 +113,14 @@ def install_runtime_candidate(
         verify_offline_closure(wheelhouse, lock, package_wheel)
         create_private_directory(destination)
         scratch = destination / "install-evidence"
-        create_private_directory(scratch)
         venv = destination / "venv"
-        create_private_directory(venv)
+        if os.name == "nt":
+            # Create private inheritable ACLs before any generated files exist.
+            windows_credentials.create_private_directory(scratch, inheritable=True)
+            windows_credentials.create_private_directory(venv, inheritable=True)
+        else:
+            create_private_directory(scratch)
+            create_private_directory(venv)
         _run_local(
             [sys.executable, "-I", "-m", "venv", "--copies", "--without-pip", str(venv)],
             scratch,

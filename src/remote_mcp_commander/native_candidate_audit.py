@@ -59,12 +59,14 @@ def _require_generated_acl(sddl: str, sid: str) -> None:
     known = {"SY": "S-1-5-18", "BA": "S-1-5-32-544"}
     allowed = {sid, *known.values()}
     entries = list(re.finditer(
-        r"\(A;((?:OI|CI|ID|NP|IO)*);(?:FA|0x1f01ff);;;([^();]+)\)", match[2],
+        r"\(A;((?:OI|CI|ID|NP|IO)*);(?:FA|0x1f01ff);;;([^();]+)\)", match[3],
     ))
-    if "".join(item[0] for item in entries) != match[2]:
+    if "".join(item[0] for item in entries) != match[3]:
         raise PermissionError("candidate ACE format rejected")
     trustees = [known[item[2]] if item[2] in known else _numeric_sid(item[2]) for item in entries]
-    if sid not in trustees or any(item not in allowed for item in trustees):
+    effective = {trustee for item, trustee in zip(entries, trustees, strict=True)
+                 if "IO" not in item[1]}
+    if sid not in effective or any(item not in allowed for item in trustees):
         raise PermissionError("candidate ACL trustees rejected")
 
 

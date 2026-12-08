@@ -25,7 +25,7 @@ from remote_mcp_commander.agent import windows_credentials
 from remote_mcp_commander.agent.windows_credential_acl import current_user_sid
 from remote_mcp_commander.agent.windows_file_handles import _kernel32
 from remote_mcp_commander.native_candidate import install_runtime_candidate
-from remote_mcp_commander.native_candidate_audit import _inventory
+from remote_mcp_commander.native_candidate_audit import _inventory, audit_candidate
 from remote_mcp_commander.native_stage import stage_runtime
 from remote_mcp_commander.windows_runtime_inputs import verify_windows_signed_inputs
 
@@ -255,3 +255,20 @@ def test_native_windows_inventory_detects_file_change(signed_inputs):
     os.link(file, root / "hardlink")
     with pytest.raises(PermissionError):
         _inventory(root)
+
+
+def test_native_windows_candidate_full_audit(signed_inputs):
+    root = signed_inputs["runtime_bundle"].parent / "candidate-audit"
+    options = dict(destination=root, **signed_inputs)
+    assert install_runtime_candidate(**options)["ok"]
+    result = audit_candidate(**options)
+    assert result["ok"] and result["signed_payload_files"] > 0
+    assert not result["activation_ready"]
+    assert audit_candidate(
+        **options, expected_inventory_sha256=result["inventory_sha256"],
+    )["baseline_matched"]
+    (root / "venv" / "Lib" / "site-packages" / "fixture_dependency" / "__init__.py").write_bytes(
+        b"changed",
+    )
+    with pytest.raises(runtime_lock.RuntimeLockError, match="signed installed payload"):
+        audit_candidate(**options)
