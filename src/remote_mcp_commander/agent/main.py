@@ -61,6 +61,7 @@ from remote_mcp_commander.agent.system_ops import (
 from remote_mcp_commander.agent.transfer_ops import FileTransferManager
 from remote_mcp_commander.agent.tree_ops import inspect_tree, mutate_tree
 from remote_mcp_commander.agent.windows_commit_intent import CommitIntentStore
+from remote_mcp_commander.agent.windows_directory_remote import plan_windows_directory
 from remote_mcp_commander.agent.windows_recovery_journal import RecoveryJournal
 from remote_mcp_commander.agent.windows_remote_prepare import (
     configured_recovery_journal_path,
@@ -148,6 +149,7 @@ from remote_mcp_commander.protocol import (
     UploadChunkRequest,
     UploadFinishRequest,
     UploadStartRequest,
+    WindowsDirectoryPlanRequest,
     XlsxRangeEditRequest,
 )
 
@@ -273,6 +275,9 @@ async def agent_loop() -> None:
                             verified_read_enabled=settings.windows_verified_read_enabled,
                             replacement_prepare_enabled=(recovery_journal is not None),
                             commit_intent_enabled=(commit_intent_store is not None),
+                            directory_plan_enabled=(
+                                settings.windows_directory_plan_enabled and settings.personal_mode
+                            ),
                             approved_upload_enabled=(
                                 settings.windows_approved_upload_enabled and settings.personal_mode
                             ),
@@ -625,6 +630,19 @@ async def agent_loop() -> None:
                             result = await asyncio.to_thread(
                                 record_remote_commit_intent, request, roots=roots,
                                 store=commit_intent_store, enabled=commit_intent_store is not None,
+                            )
+                            await websocket.send(result.model_dump_json())
+                            continue
+
+                        if message_type == "directory_windows_plan_request":
+                            request = WindowsDirectoryPlanRequest.model_validate(payload)
+                            result = await asyncio.to_thread(
+                                plan_windows_directory, request, roots=roots,
+                                enabled=(
+                                    settings.windows_verified_read_enabled
+                                    and settings.windows_directory_plan_enabled
+                                    and settings.personal_mode
+                                ),
                             )
                             await websocket.send(result.model_dump_json())
                             continue

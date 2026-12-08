@@ -86,6 +86,7 @@ async def test_mcp_exposes_minimal_remote_tools() -> None:
         "prepare_file_replacement",
         "request_file_replacement_commit_intent",
         "get_file_replacement_status",
+        "plan_windows_directory",
         "start_file_upload",
         "upload_file_chunk",
         "finish_file_upload",
@@ -1210,3 +1211,15 @@ async def test_replacement_tool_contract_is_prepare_and_read_only() -> None:
     status = schemas["get_file_replacement_status"]
     assert set(status["properties"]) == {"agent_id", "transaction_id"}
     assert set(status["required"]) == {"agent_id", "transaction_id"}
+
+
+@pytest.mark.asyncio
+async def test_windows_directory_plan_tool_has_no_execution_arguments() -> None:
+    server = build_mcp(make_settings())
+    async with Client(server) as client:
+        result = await client.list_tools()
+    schemas = {tool.name: tool.input_schema for tool in result.tools}
+    assert "plan_windows_directory" in schemas
+    schema = schemas["plan_windows_directory"]
+    assert set(schema["properties"]) == {"agent_id", "operation", "path", "destination"}
+    assert set(schema["required"]) == {"agent_id", "operation", "path"}

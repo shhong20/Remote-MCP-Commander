@@ -54,6 +54,7 @@ class Settings(BaseSettings):
     allowed_executables: str = "echo,hostname,whoami,uptime"
     windows_tool_registry_json: str = "{}"
     windows_verified_read_enabled: bool = False
+    windows_directory_plan_enabled: bool = False
     windows_approved_upload_enabled: bool = False
     windows_replacement_prepare_enabled: bool = False
     windows_commit_intent_enabled: bool = False

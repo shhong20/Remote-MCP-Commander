@@ -44,7 +44,13 @@ def native_file_request_allowed(
     approved_upload_enabled: bool = False,
     replacement_prepare_enabled: bool = False,
     commit_intent_enabled: bool = False,
+    directory_plan_enabled: bool = False,
 ) -> bool:
+    if message_type.startswith("directory_windows_"):
+        return (
+            family == "windows" and verified_read_enabled and directory_plan_enabled
+            and message_type == "directory_windows_plan_request"
+        )
     if message_type.startswith("file_replacement_"):
         return (
             family == "windows" and verified_read_enabled and replacement_prepare_enabled
@@ -141,6 +147,12 @@ def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
         capabilities.update({"file.replacement.prepare", "file.replacement.status"})
         if settings.windows_commit_intent_enabled:
             capabilities.add("file.replacement.commit_intent")
+
+    if (
+        roots and adapter.family == "windows" and settings.windows_verified_read_enabled
+        and settings.windows_directory_plan_enabled and settings.personal_mode
+    ):
+        capabilities.add("filesystem.windows_directory_plan")
 
     if roots and adapter.family != "windows":
         capabilities.update(

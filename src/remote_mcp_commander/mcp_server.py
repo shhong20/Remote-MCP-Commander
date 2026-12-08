@@ -5,7 +5,7 @@ import base64
 import binascii
 import secrets
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlparse
 
 import httpx
@@ -114,6 +114,8 @@ from remote_mcp_commander.protocol import (
     UploadFinishResult,
     UploadStartResult,
     UsageStatsResult,
+    WindowsDirectoryPlanBody,
+    WindowsDirectoryPlanResult,
 )
 
 
@@ -1090,6 +1092,19 @@ def build_mcp(settings: Settings) -> MCPServer:
         return await GatewayClient(settings).request_file_replacement_commit_intent(
             agent_id, body,
         )
+
+    @server.tool()
+    async def plan_windows_directory(
+        agent_id: str,
+        operation: Literal["mkdir", "copy"],
+        path: Annotated[str, Field(min_length=1, max_length=4096)],
+        destination: Annotated[str, Field(min_length=1, max_length=4096)] | None = None,
+    ) -> WindowsDirectoryPlanResult:
+        """Read a bounded native Windows directory plan; never create or copy anything."""
+        body = WindowsDirectoryPlanBody(
+            operation=operation, path=path, destination=destination,
+        )
+        return await GatewayClient(settings).get_windows_directory_plan(agent_id, body)
 
     @server.tool()
     async def get_file_replacement_status(

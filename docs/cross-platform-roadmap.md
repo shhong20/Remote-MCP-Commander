@@ -763,3 +763,18 @@ hash. No overwrite or merge. A failed batch may leave a partial tree;
 no automatic removal, durable batch journal or replay is implemented.
 This is a bounded data copy, not a full metadata clone or atomic snapshot.
 External exclusive maintenance remains required. No remote dispatch.
+
+### Read-only Windows directory plan interface
+
+The Agent advertises filesystem.windows_directory_plan only on Windows with
+allowed roots, personal mode, verified reads and the new explicit
+windows_directory_plan_enabled setting (default false). The Gateway requires
+its existing control-token boundary, personal mode and that capability.
+The MCP plan_windows_directory tool supports mkdir and copy plans only.
+It returns bounded counts and a versioned digest of the native plan;
+neither the digest nor the request authorizes execution. No manifest
+contents, security descriptors, or individual file hashes are returned.
+Copy must remain in the same configured root. There is no remote mutation
+request, approval bypass, automatic retry or cleanup. Protected roots are
+still required; the plan is not an atomic snapshot and must be regenerated
+under exclusive local maintenance before a separately authorized execution.

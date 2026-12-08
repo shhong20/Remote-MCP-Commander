@@ -471,6 +471,38 @@ class ReplacementCommitIntentResult(BaseModel):
     error: str = ""
 
 
+class WindowsDirectoryPlanBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["mkdir", "copy"]
+    path: FilePath
+    destination: FilePath | None = None
+
+    @model_validator(mode="after")
+    def validate_destination(self) -> WindowsDirectoryPlanBody:
+        if (self.operation == "copy") != (self.destination is not None):
+            raise ValueError("destination is required for copy and forbidden for mkdir")
+        return self
+
+
+class WindowsDirectoryPlanRequest(WindowsDirectoryPlanBody):
+    type: Literal["directory_windows_plan_request"] = "directory_windows_plan_request"
+    request_id: str
+
+
+class WindowsDirectoryPlanResult(BaseModel):
+    type: Literal["directory_windows_plan_result"] = "directory_windows_plan_result"
+    request_id: str
+    operation: Literal["mkdir", "copy"]
+    path: FilePath
+    destination: FilePath | None = None
+    plan_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    directory_count: int = Field(default=0, ge=0, le=64)
+    file_count: int = Field(default=0, ge=0, le=64)
+    total_bytes: int = Field(default=0, ge=0, le=64 * 1048576)
+    rejected: bool = False
+    error: str = ""
+
+
 class ReplacementStatusRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     type: Literal["file_replacement_status_request"] = "file_replacement_status_request"

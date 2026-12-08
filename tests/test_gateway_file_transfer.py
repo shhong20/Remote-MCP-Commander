@@ -379,3 +379,56 @@ async def test_gateway_replacement_status_is_capability_and_transaction_bound(mo
         assert exc.value.status_code == 502
     finally:
         gateway.connections.pop("server-01", None)
+
+
+@pytest.mark.asyncio
+async def test_windows_directory_plan_gateway_is_read_only_and_capability_bound(
+    monkeypatch,
+) -> None:
+    from remote_mcp_commander.protocol import WindowsDirectoryPlanBody, WindowsDirectoryPlanResult
+
+    monkeypatch.setattr(gateway, "audit", lambda *args, **kwargs: None)
+
+    class PlanSocket(FakeTransferWebSocket):
+        wrong = False
+
+        async def send_text(self, raw):
+            payload = json.loads(raw)
+            self.payloads.append(payload)
+            request_id = payload["request_id"]
+            gateway.connections["server-01"].pending[request_id].set_result(
+                WindowsDirectoryPlanResult(
+                    request_id=request_id, operation=payload["operation"],
+                    path="C:/other" if self.wrong else payload["path"],
+                    destination=payload["destination"], directory_count=2,
+                    plan_sha256="a" * 64,
+                )
+            )
+
+    socket = PlanSocket()
+    install_connection(socket)
+    body = WindowsDirectoryPlanBody(operation="mkdir", path="C:/workspace/new")
+    personal = Settings(
+        agent_token="agent-placeholder-value", control_token="control-placeholder-value",
+        operation_mode="personal",
+    )
+    try:
+        with pytest.raises(HTTPException) as exc:
+            await gateway.get_windows_directory_plan("server-01", body, make_settings())
+        assert exc.value.status_code == 403 and not socket.payloads
+        with pytest.raises(HTTPException) as exc:
+            await gateway.get_windows_directory_plan("server-01", body, personal)
+        assert exc.value.status_code == 409 and not socket.payloads
+        gateway.connections["server-01"].capabilities = ["filesystem.windows_directory_plan"]
+        result = await gateway.get_windows_directory_plan("server-01", body, personal)
+        assert result.directory_count == 2 and result.plan_sha256 == "a" * 64
+        assert socket.payloads[0]["type"] == "directory_windows_plan_request"
+        assert "exclusive_maintenance" not in socket.payloads[0]
+        assert "approval_secret" not in socket.payloads[0]
+        socket.wrong = True
+        with pytest.raises(HTTPException) as exc:
+            await gateway.get_windows_directory_plan("server-01", body, personal)
+        assert exc.value.status_code == 502
+        assert not gateway.connections["server-01"].pending
+    finally:
+        gateway.connections.pop("server-01", None)
