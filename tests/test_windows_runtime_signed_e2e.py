@@ -24,6 +24,7 @@ from remote_mcp_commander import package, package_signing, runtime_lock, runtime
 from remote_mcp_commander.agent import windows_credentials
 from remote_mcp_commander.agent.windows_credential_acl import current_user_sid
 from remote_mcp_commander.agent.windows_file_handles import _kernel32
+from remote_mcp_commander.native_stage import stage_runtime
 from remote_mcp_commander.windows_runtime_inputs import verify_windows_signed_inputs
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="native Windows signed-input fixture")
@@ -210,3 +211,17 @@ def test_real_signed_inputs_reject_tamper(signed_inputs, tamper):
         path.write_text(json.dumps(signature), encoding="utf-8")
     with pytest.raises(runtime_lock.RuntimeLockError, match="verification failed"):
         verify_windows_signed_inputs(**signed_inputs)
+
+
+def test_native_signed_stage_is_create_only(signed_inputs):
+    destination = signed_inputs["runtime_bundle"].parent / "stage"
+    result = stage_runtime(destination=destination, **signed_inputs)
+    assert result["ok"] and result["status"] == "staged_verified"
+    assert not result["install_ready"] and not result["activated"]
+    assert result["wheel_count"] == 2
+    assert verify_windows_signed_inputs(
+        **dict(signed_inputs, runtime_bundle=destination), verify_dependencies=True,
+    )["ok"]
+    with pytest.raises(OSError):
+        stage_runtime(destination=destination, **signed_inputs)
+    assert verify_windows_signed_inputs(**dict(signed_inputs, runtime_bundle=destination))["ok"]

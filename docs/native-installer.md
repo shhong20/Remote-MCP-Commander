@@ -93,3 +93,21 @@ activation or credential migration is performed by this feature.
 Native runtime target inspection and experimental macOS lock support are now
 available. Windows runtime intake remains deliberately disabled until its trust
 path verification is implemented. Neither is an installer activation gate pass.
+
+
+## Protected runtime staging (experimental)
+
+remote-mcp-install stage-runtime takes --directory (new absolute stage path)
+and --package-bundle, --runtime-bundle, --trusted-package-keys and
+--trusted-runtime-keys. The existing stage parent must be protected. Stage
+must be disjoint from all inputs. Verify source signatures, target, manifest
+binding and wheel hashes before creating a new directory; copy only the
+runtime lock/signature and locked wheels using create-only private files.
+Reauthenticate staged bytes and run isolated offline closure on the staged
+wheelhouse. Windows retains trust-tree handles during both checks; POSIX
+uses the existing signed-bundle trust contract and requires protected source
+ancestors, trust stores and interpreter. No credentials, keys or source
+archives are copied. Failure may leave a partial protected stage; inspect
+locally instead of automatically deleting or retrying. Success explicitly
+sets install_ready and activated false. A later installer must reverify
+the stage before use. No virtual environment or service activation yet.

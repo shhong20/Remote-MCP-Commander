@@ -154,9 +154,28 @@ def build_plan() -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Native user Agent installation preparation")
-    parser.add_argument("command", choices=("plan", "prepare-credentials"))
+    parser.add_argument("command", choices=("plan", "prepare-credentials", "stage-runtime"))
     parser.add_argument("--directory", type=Path)
+    parser.add_argument("--runtime-bundle", type=Path)
+    parser.add_argument("--package-bundle", type=Path)
+    parser.add_argument("--trusted-package-keys", type=Path)
+    parser.add_argument("--trusted-runtime-keys", type=Path)
     args = parser.parse_args(argv)
+    inputs = {
+        "runtime_bundle": args.runtime_bundle, "package_bundle": args.package_bundle,
+        "trusted_package_keys": args.trusted_package_keys,
+        "trusted_runtime_keys": args.trusted_runtime_keys,
+    }
+    if args.command == "stage-runtime":
+        from remote_mcp_commander.native_stage import stage_runtime_cli
+
+        if args.directory is None or any(value is None for value in inputs.values()):
+            parser.error("stage-runtime requires a destination and four explicit input paths")
+        result = stage_runtime_cli(destination=args.directory, **inputs)
+        print(json.dumps(result, sort_keys=True))
+        return 0 if result["ok"] else 1
+    if any(value is not None for value in inputs.values()):
+        parser.error("bundle and trust paths require stage-runtime")
     if args.command == "prepare-credentials":
         if args.directory is None:
             parser.error("prepare-credentials requires an explicit absolute directory")
