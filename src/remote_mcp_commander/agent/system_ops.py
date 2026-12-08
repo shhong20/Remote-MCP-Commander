@@ -11,7 +11,9 @@ from threading import Lock
 import psutil
 
 from remote_mcp_commander.agent.macos_launchd import LaunchdQueryError
-from remote_mcp_commander.agent.macos_launchd import enumerate_services as enumerate_launchd_services
+from remote_mcp_commander.agent.macos_launchd import (
+    enumerate_services as enumerate_launchd_services,
+)
 from remote_mcp_commander.agent.macos_launchd import query_service as query_launchd_service
 from remote_mcp_commander.agent.platform_adapter import native_adapter
 from remote_mcp_commander.agent.windows_scm import (
