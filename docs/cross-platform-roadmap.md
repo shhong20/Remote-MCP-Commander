@@ -1049,3 +1049,13 @@ list and status share a single worker lock and original request deadline.
 The response is limited to labels, optional observed PID and explicit partial-list
 indicators. Gateway validates domain, request identity and requested count.
 No pagination, configuration reading or service mutation is enabled by this slice.
+
+### macOS launchd runtime configuration projection (internal)
+
+The service-specific launchctl print result is projected to recognized service
+kind, observed runatload and keepalive flags, and program/argument presence.
+Missing or ambiguous flags are unknown, not false. This is diagnostic runtime
+metadata rather than a complete original plist or conditional KeepAlive policy.
+No plist path is followed, no argument, environment, executable path or username
+is returned. Existing local UID, timeout and bounded output policies apply.
+Remote configuration API and service mutation remain separate delivery gates.

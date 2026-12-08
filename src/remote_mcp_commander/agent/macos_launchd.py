@@ -232,3 +232,83 @@ def enumerate_services(
     target = _domain_target(domain, uid=_local_uid())
     raw = _capture(["/bin/launchctl", "print", target], timeout, limit=_LIST_MAX_OUTPUT)
     return _parse_services(raw, target, limit)
+
+
+@dataclass(frozen=True)
+class LaunchdConfiguration:
+    label: str
+    domain: LaunchdDomain
+    service_type: str
+    run_at_load: bool | None
+    keep_alive: bool | None
+    binary_configured: bool | None
+    arguments_configured: bool | None
+
+
+_CONFIG_TYPES = {
+    "LaunchDaemon": "launch_daemon",
+    "LaunchAgent": "launch_agent",
+    "Submitted": "submitted",
+}
+_PROPERTY_TOKEN = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9 _-]{0,79}")
+
+
+def _parse_configuration(
+    raw: bytes, target: str, label: str, domain: LaunchdDomain,
+) -> LaunchdConfiguration:
+    """Project recognized runtime indicators, not the original plist settings."""
+    if len(raw) > _MAX_OUTPUT:
+        raise LaunchdQueryError("launchd configuration unavailable")
+    try:
+        lines = raw.decode("utf-8", errors="strict").splitlines()
+    except UnicodeError:
+        raise LaunchdQueryError("launchd configuration unavailable") from None
+    while lines and not lines[-1].strip():
+        lines.pop()
+    if len(lines) < 2 or lines[0] != f"{target} = {{" or lines[-1] != "}":
+        raise LaunchdQueryError("launchd configuration unavailable")
+
+    fields: dict[str, list[str]] = {
+        "type": [], "properties": [], "program": [], "arguments": [],
+    }
+    # Do not read a path or plist from launchctl output. Only accept direct
+    # diagnostic fields; values containing paths/arguments stay local.
+    for line in lines[1:-1]:
+        match = re.fullmatch(
+            r"(?:\t| {4})(type|properties|program|arguments) = (.*)", line,
+        )
+        if match is not None:
+            fields[match[1]].append(match[2])
+
+    service_type = "unknown"
+    if len(fields["type"]) == 1:
+        service_type = _CONFIG_TYPES.get(fields["type"][0], "unknown")
+    flags: set[str] = set()
+    if len(fields["properties"]) == 1:
+        tokens = [part.strip() for part in fields["properties"][0].split("|")]
+        if tokens and all(_PROPERTY_TOKEN.fullmatch(part) for part in tokens):
+            flags = set(tokens)
+
+    binary = None
+    if len(fields["program"]) == 1 and fields["program"][0].strip():
+        binary = True
+    elif not fields["program"] and "inferred program" in flags:
+        binary = True
+    arguments = True if fields["arguments"] == ["{"] else None
+    return LaunchdConfiguration(
+        label=label, domain=domain, service_type=service_type,
+        run_at_load=True if "runatload" in flags else None,
+        keep_alive=True if "keepalive" in flags else None,
+        binary_configured=binary, arguments_configured=arguments,
+    )
+
+
+def query_service_configuration(
+    label: str, domain: LaunchdDomain = "system", *, timeout: float = 5,
+) -> LaunchdConfiguration:
+    validate_label(label)
+    if not math.isfinite(timeout) or not 0.1 <= timeout <= 15:
+        raise ValueError("invalid launchd query timeout")
+    target = _target(label, domain, uid=_local_uid())
+    raw = _capture(["/bin/launchctl", "print", target], timeout)
+    return _parse_configuration(raw, target, label, domain)
