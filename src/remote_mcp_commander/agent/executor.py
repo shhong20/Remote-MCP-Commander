@@ -14,6 +14,7 @@ from remote_mcp_commander.agent.native_commands import (
     native_launch_args,
     validate_native_options,
 )
+from remote_mcp_commander.agent.windows_devtools import VERSION_PROFILES
 from remote_mcp_commander.agent.windows_job_async import run_job_capture
 from remote_mcp_commander.policy import (
     TRUSTED_GENERIC_EXEC_PATH,
@@ -79,6 +80,7 @@ async def execute_argv(
     env_overrides: dict[str, str] | None = None,
     cwd: str | None = None,
     roots: list[Path] | None = None,
+    windows_tool_registry_json: str = "{}",
 ) -> CommandResult:
     policy_error = validate_generic_argv(
         argv, mode=policy_mode, personal_allowlist=allowlist
@@ -95,7 +97,13 @@ async def execute_argv(
             rejected=True,
             error=f"executable not allowed: {executable}",
         )
-    resolved = resolve_generic_executable(executable, search_path=exec_search_path)
+    if executable in VERSION_PROFILES:
+        resolved = await asyncio.to_thread(
+            resolve_generic_executable, executable, search_path=exec_search_path,
+            windows_tool_registry_json=windows_tool_registry_json,
+        )
+    else:
+        resolved = resolve_generic_executable(executable, search_path=exec_search_path)
     if resolved is None:
         return CommandResult(
             request_id=request_id,

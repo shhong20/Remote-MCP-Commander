@@ -19,6 +19,7 @@ from remote_mcp_commander.agent.native_commands import (
 )
 from remote_mcp_commander.agent.output_lines import wait_for_line_page
 from remote_mcp_commander.agent.system_ops import process_create_time_ms, process_signal_value
+from remote_mcp_commander.agent.windows_devtools import VERSION_PROFILES
 from remote_mcp_commander.agent.windows_job_async import NativeJobSession, _Capture
 from remote_mcp_commander.policy import (
     TRUSTED_GENERIC_EXEC_PATH,
@@ -77,6 +78,7 @@ class CommandSessionManager:
         policy_mode: str = "hardened",
         child_env: dict[str, str] | None = None,
         roots: list[Path] | None = None,
+        windows_tool_registry_json: str = "{}",
     ) -> None:
         self.allowlist = allowlist
         self.timeout_s = timeout_s
@@ -88,6 +90,7 @@ class CommandSessionManager:
         self.policy_mode = policy_mode
         self.child_env = child_env or {"PATH": exec_search_path}
         self.roots = roots or []
+        self.windows_tool_registry_json = windows_tool_registry_json
         self._sessions: dict[str, _CommandSession] = {}
         self._lock = asyncio.Lock()
 
@@ -158,7 +161,13 @@ class CommandSessionManager:
                 session_id,
                 f"executable not allowed: {executable}",
             )
-        resolved = resolve_generic_executable(executable, search_path=self.exec_search_path)
+        if executable in VERSION_PROFILES:
+            resolved = await asyncio.to_thread(
+                resolve_generic_executable, executable, search_path=self.exec_search_path,
+                windows_tool_registry_json=self.windows_tool_registry_json,
+            )
+        else:
+            resolved = resolve_generic_executable(executable, search_path=self.exec_search_path)
         if resolved is None:
             return self._error_snapshot(
                 request_id,

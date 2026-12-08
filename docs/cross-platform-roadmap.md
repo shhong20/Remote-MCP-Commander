@@ -217,3 +217,22 @@ session protocol. A client must not blindly retry an entire partial write.
 Native integration tests cover opt-in capability, Unicode text, literal command
 text, EOF, and denial on other sessions. This is a limited integration test
 profile, not a general shell, development tool or production release.
+
+### Operator-pinned development tool version profiles
+
+Personal mode must explicitly allow the logical profile on Gateway and Agent.
+The Agent additionally receives local `COMMANDER_WINDOWS_TOOL_REGISTRY_JSON` with
+entries of the form `{"windows-python-version":{"path":"C:/Python/python.exe",
+"sha256":"<64 hexadecimal digits>"}}`. Supported logical profiles are
+`windows-python-version`, `windows-git-version`, `windows-node-version`, and
+`windows-docker-version`. Each maps to fixed version arguments only; Python
+uses isolated mode and skips site initialization. Caller paths, arbitrary argv,
+stdin, cwd and environment overrides are not supported. No PATH discovery.
+Resolution rejects malformed entries, non-local/non-fixed drive paths, ADS,
+reparse points, wrong executable names and digest mismatches, and caps binary
+hashing at 256 MiB. Execution-time verification is moved off the event loop.
+This is not an atomic image pin: operator-controlled installation directories,
+DLLs/dependencies, ACLs and protection against replacement between verification
+and launch remain required. Tests cover profile policy and a real Windows
+Python version query. Git/Node/Docker binaries are not validated on a real
+user device in this slice. No production configuration or permissions changed.

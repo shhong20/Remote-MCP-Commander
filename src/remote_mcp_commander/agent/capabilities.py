@@ -109,7 +109,10 @@ def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
     if not settings.personal_mode:
         configured = configured.intersection(generic_executables_for_mode(settings.operation_mode))
     if any(
-        resolve_generic_executable(name, search_path=settings.command_search_path) is not None
+        resolve_generic_executable(
+            name, search_path=settings.command_search_path,
+            windows_tool_registry_json=settings.windows_tool_registry_json,
+        ) is not None
         for name in configured
     ):
         capabilities.update(
@@ -165,7 +168,10 @@ def discover_commands(settings: Settings, request_id: str) -> CommandDiscoveryRe
     generic_available: list[str] = []
     generic_unavailable: list[str] = []
     for name in generic_profiles:
-        target = resolve_generic_executable(name, search_path=settings.command_search_path)
+        target = resolve_generic_executable(
+            name, search_path=settings.command_search_path,
+            windows_tool_registry_json=settings.windows_tool_registry_json,
+        )
         (generic_available if target is not None else generic_unavailable).append(name)
 
     adapter = native_adapter()

@@ -22,6 +22,7 @@ class OneShotCommandDispatcher:
         policy_mode: str,
         child_env: dict[str, str],
         roots: list[Path] | None = None,
+        windows_tool_registry_json: str = "{}",
     ) -> None:
         self.allowlist = allowlist
         self.timeout_s = timeout_s
@@ -31,6 +32,7 @@ class OneShotCommandDispatcher:
         self.policy_mode = policy_mode
         self.child_env = child_env
         self.roots = roots or []
+        self.windows_tool_registry_json = windows_tool_registry_json
         self._tasks: set[asyncio.Task[None]] = set()
 
     @property
@@ -75,6 +77,7 @@ class OneShotCommandDispatcher:
             env_overrides=request.env,
             cwd=request.cwd,
             roots=self.roots,
+            windows_tool_registry_json=self.windows_tool_registry_json,
         )
         await send_text(result.model_dump_json())
 

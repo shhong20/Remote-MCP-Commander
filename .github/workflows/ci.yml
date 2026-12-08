@@ -33,4 +33,4 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m pip install -e ".[dev]"
-      - run: python -m pytest -q tests/test_native_platform_smoke.py tests/test_platform_adapter.py tests/test_native_commands.py tests/test_windows_job.py tests/test_windows_job_launch.py tests/test_windows_job_pipes.py tests/test_windows_job_async.py tests/test_windows_command_integration.py tests/test_windows_session_integration.py tests/test_agent_handle_inheritance.py tests/test_windows_powershell_profile.py tests/test_windows_job_input.py tests/test_windows_stdin_integration.py
+      - run: python -m pytest -q tests/test_native_platform_smoke.py tests/test_platform_adapter.py tests/test_native_commands.py tests/test_windows_job.py tests/test_windows_job_launch.py tests/test_windows_job_pipes.py tests/test_windows_job_async.py tests/test_windows_command_integration.py tests/test_windows_session_integration.py tests/test_agent_handle_inheritance.py tests/test_windows_powershell_profile.py tests/test_windows_job_input.py tests/test_windows_stdin_integration.py tests/test_windows_devtools.py

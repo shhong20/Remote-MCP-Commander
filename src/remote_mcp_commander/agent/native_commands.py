@@ -4,6 +4,8 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
+from remote_mcp_commander.agent.windows_devtools import VERSION_PROFILES
+
 WINDOWS_READ_ONLY_COMMANDS = frozenset({"hostname", "whoami"})
 WINDOWS_POWERSHELL_PROFILE = "windows-powershell"
 WINDOWS_STDIN_PROFILE = "windows-stdin-echo"
@@ -27,6 +29,10 @@ def validate_powershell_profile(argv: list[str]) -> str | None:
 
 
 def native_launch_args(argv: list[str]) -> list[str]:
+    if argv[0] in VERSION_PROFILES:
+        if len(argv) != 1:
+            raise ValueError("Windows version profiles take no arguments")
+        return list(VERSION_PROFILES[argv[0]][1])
     if argv[0] == WINDOWS_STDIN_PROFILE:
         if len(argv) != 1:
             raise ValueError("windows-stdin-echo takes no arguments")
@@ -89,7 +95,10 @@ def validate_native_options(
 ) -> str | None:
     if not is_windows():
         return None
-    if argv and argv[0] == WINDOWS_STDIN_PROFILE:
+    if argv and argv[0] in VERSION_PROFILES:
+        if len(argv) != 1:
+            return "Windows version profiles take no arguments"
+    elif argv and argv[0] == WINDOWS_STDIN_PROFILE:
         if len(argv) != 1:
             return "windows-stdin-echo takes no arguments"
     elif argv and argv[0] == WINDOWS_POWERSHELL_PROFILE:

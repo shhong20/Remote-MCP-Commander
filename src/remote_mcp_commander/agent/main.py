@@ -169,6 +169,7 @@ async def agent_loop() -> None:
                     policy_mode=settings.operation_mode,
                     child_env=settings.command_environment,
                     roots=roots,
+                    windows_tool_registry_json=settings.windows_tool_registry_json,
                 )
                 pty_sessions = PtySessionManager(
                     allowlist=settings.pty_executable_allowlist,
@@ -191,6 +192,7 @@ async def agent_loop() -> None:
                     policy_mode=settings.operation_mode,
                     child_env=settings.command_environment,
                     roots=roots,
+                    windows_tool_registry_json=settings.windows_tool_registry_json,
                 )
                 search_sessions = FileSearchSessionManager(roots=roots)
                 search_starts = FileSearchStartDispatcher(search_sessions)
