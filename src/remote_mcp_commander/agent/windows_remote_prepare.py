@@ -1,4 +1,4 @@
-"""Isolated approved replacement preparation; not registered in remote dispatch."""
+"""Approved preparation only; never remotely commit or restore."""
 from __future__ import annotations
 
 import base64
@@ -10,6 +10,10 @@ import sqlite3
 from pathlib import Path
 
 from remote_mcp_commander.agent.file_ops import resolve_windows_read_root
+from remote_mcp_commander.agent.windows_paths import (
+    parse_local_windows_path,
+    resolve_existing_windows_path,
+)
 from remote_mcp_commander.agent.windows_recovery_journal import (
     RecoveryJournal,
     prepare_journaled_replacement,
@@ -17,17 +21,35 @@ from remote_mcp_commander.agent.windows_recovery_journal import (
 from remote_mcp_commander.protocol import ReplacementPrepareRequest, ReplacementPrepareResult
 
 
+def configured_recovery_journal_path(raw: str, roots: list[Path]) -> Path | None:
+    """Require a preexisting protected local journal, disjoint from exposed roots."""
+    if os.name != "nt" or not raw or not roots:
+        return None
+    try:
+        lexical = parse_local_windows_path(raw)
+        database = resolve_existing_windows_path(str(lexical))
+        if not database.is_file():
+            return None
+        for root in roots:
+            base = resolve_existing_windows_path(str(root))
+            if database.is_relative_to(base):
+                return None
+        return database
+    except (OSError, ValueError):
+        return None
+
+
 def prepare_approved_replacement(
     request: ReplacementPrepareRequest,
     *,
     roots: list[Path],
-    journal: RecoveryJournal,
+    journal: RecoveryJournal | None,
     enabled: bool = False,
 ) -> ReplacementPrepareResult:
     """Create a journaled candidate without changing the original file.
 
     The marker is meaningful only from the trusted authenticated Gateway.
-    A future dispatcher must independently enforce personal mode, protected
+    The dispatcher must independently enforce personal mode, protected
     roots and a locally configured journal. Never invoke the commit engine.
     """
     def reject(message: str) -> ReplacementPrepareResult:
@@ -35,7 +57,7 @@ def prepare_approved_replacement(
             request_id=request.request_id, rejected=True, error=message,
         )
 
-    if not enabled or not request.approved_prepare:
+    if not enabled or not request.approved_prepare or journal is None:
         return reject("replacement preparation is not enabled or approved")
     if request.expected_sha256 == request.sha256:
         return reject("replacement content is unchanged")

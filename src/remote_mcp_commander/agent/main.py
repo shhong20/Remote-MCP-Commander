@@ -4,6 +4,7 @@ import asyncio
 import json
 import platform
 import socket
+import sqlite3
 
 import websockets
 
@@ -59,6 +60,11 @@ from remote_mcp_commander.agent.system_ops import (
 )
 from remote_mcp_commander.agent.transfer_ops import FileTransferManager
 from remote_mcp_commander.agent.tree_ops import inspect_tree, mutate_tree
+from remote_mcp_commander.agent.windows_recovery_journal import RecoveryJournal
+from remote_mcp_commander.agent.windows_remote_prepare import (
+    configured_recovery_journal_path,
+    prepare_approved_replacement,
+)
 from remote_mcp_commander.config import get_settings
 from remote_mcp_commander.protocol import (
     PROTOCOL_MAX_SUPPORTED,
@@ -121,6 +127,7 @@ from remote_mcp_commander.protocol import (
     PtySessionResizeRequest,
     PtySessionStartRequest,
     PtySessionStatusRequest,
+    ReplacementPrepareRequest,
     ServiceActionRequest,
     ServiceLogsRequest,
     ServiceStatusRequest,
@@ -152,6 +159,16 @@ async def agent_loop() -> None:
     settings.validate_agent_security(token)
     headers = {"Authorization": f"Bearer {token}"}
     roots = allowed_roots(settings.allowed_roots)
+    recovery_journal = None
+    if settings.personal_mode and settings.windows_verified_read_enabled and (
+        settings.windows_replacement_prepare_enabled
+    ):
+        database = configured_recovery_journal_path(settings.windows_recovery_journal_path, roots)
+        if database is not None:
+            try:
+                recovery_journal = RecoveryJournal(database)
+            except (OSError, ValueError, sqlite3.Error):
+                recovery_journal = None
 
     while True:
         try:
@@ -213,6 +230,9 @@ async def agent_loop() -> None:
                         settings.windows_approved_upload_enabled and settings.personal_mode
                     ),
                 )
+                capabilities = detect_capabilities(settings, roots)
+                if recovery_journal is None:
+                    capabilities = [cap for cap in capabilities if cap != "file.replacement.prepare"]
                 hello = AgentHello(
                     agent_id=settings.agent_id,
                     hostname=socket.gethostname(),
@@ -220,7 +240,7 @@ async def agent_loop() -> None:
                     version=__version__,
                     protocol_min=PROTOCOL_MIN_SUPPORTED,
                     protocol_max=PROTOCOL_MAX_SUPPORTED,
-                    capabilities=detect_capabilities(settings, roots),
+                    capabilities=capabilities,
                 )
                 await websocket.send(hello.model_dump_json())
                 heartbeat_task = asyncio.create_task(heartbeat_loop(websocket, settings.agent_id))
@@ -233,6 +253,7 @@ async def agent_loop() -> None:
                             message_type,
                             family=platform.system().lower(),
                             verified_read_enabled=settings.windows_verified_read_enabled,
+                            replacement_prepare_enabled=(recovery_journal is not None),
                             approved_upload_enabled=(
                                 settings.windows_approved_upload_enabled and settings.personal_mode
                             ),
@@ -576,6 +597,15 @@ async def agent_loop() -> None:
                                 overwrite=request.overwrite,
                                 expected_sha256=request.expected_sha256,
                                 max_file_bytes=settings.file_max_bytes,
+                            )
+                            await websocket.send(result.model_dump_json())
+                            continue
+
+                        if message_type == "file_replacement_prepare_request":
+                            request = ReplacementPrepareRequest.model_validate(payload)
+                            result = await asyncio.to_thread(
+                                prepare_approved_replacement, request, roots=roots,
+                                journal=recovery_journal, enabled=recovery_journal is not None,
                             )
                             await websocket.send(result.model_dump_json())
                             continue

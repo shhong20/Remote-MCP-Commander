@@ -10,6 +10,7 @@ from remote_mcp_commander.agent.native_commands import WINDOWS_STDIN_PROFILE
 from remote_mcp_commander.agent.platform_adapter import native_adapter
 from remote_mcp_commander.agent.pty_ops import resolve_pty_executable
 from remote_mcp_commander.agent.windows_devtools import VERSION_PROFILES
+from remote_mcp_commander.agent.windows_remote_prepare import configured_recovery_journal_path
 from remote_mcp_commander.config import Settings
 from remote_mcp_commander.policy import (
     generic_executables_for_mode,
@@ -41,7 +42,13 @@ _WINDOWS_UPLOAD_REQUESTS = frozenset({
 def native_file_request_allowed(
     message_type: str, *, family: str, verified_read_enabled: bool,
     approved_upload_enabled: bool = False,
+    replacement_prepare_enabled: bool = False,
 ) -> bool:
+    if message_type.startswith("file_replacement_"):
+        return (
+            family == "windows" and verified_read_enabled and replacement_prepare_enabled
+            and message_type == "file_replacement_prepare_request"
+        )
     if family != "windows" or not message_type.startswith(_WINDOWS_FILE_REQUEST_PREFIXES):
         return True
     return verified_read_enabled and (
@@ -115,6 +122,14 @@ def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
         and settings.windows_approved_upload_enabled and settings.personal_mode
     ):
         capabilities.add("file.transfer_upload_approved_create")
+
+    if (
+        roots and adapter.family == "windows" and settings.windows_verified_read_enabled
+        and settings.windows_replacement_prepare_enabled and settings.personal_mode
+        and configured_recovery_journal_path(settings.windows_recovery_journal_path, roots)
+        is not None
+    ):
+        capabilities.add("file.replacement.prepare")
 
     if roots and adapter.family != "windows":
         capabilities.update(

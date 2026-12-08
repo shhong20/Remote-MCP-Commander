@@ -270,3 +270,72 @@ async def test_approved_windows_upload_binds_payload_and_consumes_once(monkeypat
         assert exc.value.status_code == 403 and len(websocket.payloads) == 1
     finally:
         gateway.connections.pop("server-01", None)
+
+
+@pytest.mark.asyncio
+async def test_gateway_replacement_prepare_checks_approval_before_dispatch(monkeypatch) -> None:
+    import base64
+    import hashlib
+
+    from remote_mcp_commander.gateway.approvals import (
+        ApprovalStore,
+        replacement_prepare_approval_target,
+    )
+    from remote_mcp_commander.protocol import ReplacementPrepareBody, ReplacementPrepareResult
+
+    store = ApprovalStore()
+    monkeypatch.setattr(gateway, "approval_store", lambda: store)
+    monkeypatch.setattr(gateway, "audit", lambda *args, **kwargs: None)
+    monkeypatch.setattr(gateway, "audit_required", lambda *args, **kwargs: None)
+
+    class PrepareSocket(FakeTransferWebSocket):
+        async def send_text(self, raw):
+            payload = json.loads(raw)
+            self.payloads.append(payload)
+            connection = gateway.connections["server-01"]
+            request_id = str(payload["request_id"])
+            connection.pending[request_id].set_result(ReplacementPrepareResult(
+                request_id=request_id, transaction_id="f" * 32, state="prepared",
+            ))
+
+    websocket = PrepareSocket()
+    install_connection(websocket)
+    path = r"C:\Workspace\original.txt"
+    old = hashlib.sha256(b"original").hexdigest()
+    data = b"replacement"
+    new = hashlib.sha256(data).hexdigest()
+    target = replacement_prepare_approval_target(path, old, new, len(data))
+    grant, secret = await store.issue(
+        agent_id="server-01", operation="file.replacement.prepare", target=target, ttl_s=60,
+    )
+    body = ReplacementPrepareBody(
+        path=path, expected_sha256=old, sha256=new, size=len(data),
+        data_base64=base64.b64encode(data).decode("ascii"),
+        approval_id=grant.approval_id, approval_secret=secret,
+    )
+    try:
+        with pytest.raises(HTTPException) as exc:
+            await gateway.prepare_file_replacement("server-01", body, make_settings())
+        assert exc.value.status_code == 409
+        gateway.connections["server-01"].capabilities = ["file.replacement.prepare"]
+        for changed, code in (
+            ({"data_base64": "!!!!"}, 422),
+            ({"path": path + ".other"}, 403),
+            ({"expected_sha256": "0" * 64}, 403),
+        ):
+            with pytest.raises(HTTPException) as exc:
+                await gateway.prepare_file_replacement(
+                    "server-01", body.model_copy(update=changed), make_settings(),
+                )
+            assert exc.value.status_code == code
+        assert not websocket.payloads
+        reply = await gateway.prepare_file_replacement("server-01", body, make_settings())
+        assert reply.state == "prepared"
+        assert websocket.payloads[0]["approved_prepare"] is True
+        assert "approval_secret" not in websocket.payloads[0]
+        with pytest.raises(HTTPException) as exc:
+            await gateway.prepare_file_replacement("server-01", body, make_settings())
+        assert exc.value.status_code == 403
+        assert len(websocket.payloads) == 1
+    finally:
+        gateway.connections.pop("server-01", None)

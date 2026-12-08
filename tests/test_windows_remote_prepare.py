@@ -8,7 +8,10 @@ from pydantic import ValidationError
 
 from remote_mcp_commander.agent.capabilities import native_file_request_allowed
 from remote_mcp_commander.agent.windows_recovery_journal import RecoveryJournal
-from remote_mcp_commander.agent.windows_remote_prepare import prepare_approved_replacement
+from remote_mcp_commander.agent.windows_remote_prepare import (
+    configured_recovery_journal_path,
+    prepare_approved_replacement,
+)
 from remote_mcp_commander.gateway.approvals import (
     ApprovalError,
     ApprovalStore,
@@ -110,3 +113,28 @@ def test_approved_prepare_only_preserves_original(tmp_path: Path) -> None:
     record = journal.get(result.transaction_id)
     assert original.read_bytes() == record.backup.read_bytes() == b"original"
     assert record.candidate.read_bytes() == b"replacement"
+
+
+def test_prepare_dispatch_is_explicit_and_commit_remains_denied() -> None:
+    for family in ("windows", "linux", "darwin"):
+        assert native_file_request_allowed(
+            "file_replacement_prepare_request", family=family,
+            verified_read_enabled=True, replacement_prepare_enabled=True,
+        ) == (family == "windows")
+        assert not native_file_request_allowed(
+            "file_replacement_commit_request", family=family,
+            verified_read_enabled=True, replacement_prepare_enabled=True,
+        )
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows journal placement")
+def test_journal_must_exist_outside_exported_roots(tmp_path: Path) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    inside = root / "journal.sqlite"
+    inside.touch()
+    outside = tmp_path / "journal.sqlite"
+    assert configured_recovery_journal_path(str(outside), [root]) is None
+    outside.touch()
+    assert configured_recovery_journal_path(str(inside), [root]) is None
+    assert configured_recovery_journal_path(str(outside), [root]) == outside.resolve()

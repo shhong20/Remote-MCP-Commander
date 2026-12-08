@@ -555,3 +555,19 @@ in this phase. Operator approval issuance validation recognizes the distinct
 target format, but no remotely callable consumer exists yet. The local
 journal must be operator-controlled. Tests cover strict protocol, one-use
 binding, default denial, dispatch denial and Windows original preservation.
+
+### Experimental remote prepare integration
+
+The bounded prepare contract now has a Gateway endpoint and MCP tool. The
+Gateway checks the separate capability, validates data before consuming the
+one-use grant, audits consumption before dispatch, strips approval secrets,
+and handles uncertain timeouts without retry. Agent requires personal mode,
+verified read, COMMANDER_WINDOWS_REPLACEMENT_PREPARE_ENABLED=true and an
+existing local COMMANDER_WINDOWS_RECOVERY_JOURNAL_PATH outside exported roots.
+The operator must provision and protect that journal and its parent directory.
+No remotely writable config or automatic journal provisioning is exposed.
+The original remains unchanged; only backup/candidate preparation is
+authorized. Commit and restore requests remain denied, including on POSIX.
+A timed-out or disconnected request may still finish preparation; inspect
+the local journal. Protected roots, quotas and artifact retention remain
+operator responsibilities. No production settings have been changed.

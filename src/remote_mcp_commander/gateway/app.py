@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
+import hashlib
 import re
 import secrets
 import uuid
@@ -29,6 +32,7 @@ from remote_mcp_commander.config import Settings, apply_operator_overrides, get_
 from remote_mcp_commander.gateway.approvals import (
     ApprovalError,
     ApprovalStore,
+    replacement_prepare_approval_target,
     upload_create_approval_target,
 )
 from remote_mcp_commander.gateway.audit import (
@@ -219,6 +223,9 @@ from remote_mcp_commander.protocol import (
     PtySessionStatusRequest,
     RegisteredDevice,
     RegisteredDeviceList,
+    ReplacementPrepareBody,
+    ReplacementPrepareRequest,
+    ReplacementPrepareResult,
     RevokeResult,
     ServiceActionBody,
     ServiceActionRequest,
@@ -271,6 +278,7 @@ AgentReply = (
     | BinaryReadResult
     | BinaryWriteResult
     | UploadStartResult
+    | ReplacementPrepareResult
     | UploadChunkResult
     | UploadFinishResult
     | DownloadStartResult
@@ -2443,6 +2451,70 @@ async def write_binary_file(
 
 
 @app.post(
+    "/api/v1/agents/{agent_id}/files/replacement/prepare",
+    dependencies=[Depends(require_control_token)],
+)
+async def prepare_file_replacement(
+    agent_id: str, body: ReplacementPrepareBody, settings: SettingsDep,
+) -> ReplacementPrepareResult:
+    connection = connections.get(agent_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="agent not connected")
+    require_agent_capability(connection, "file.replacement.prepare")
+    try:
+        data = base64.b64decode(body.data_base64, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise HTTPException(status_code=422, detail="invalid replacement data") from exc
+    if (
+        body.expected_sha256 == body.sha256 or len(data) != body.size
+        or hashlib.sha256(data).hexdigest() != body.sha256
+    ):
+        raise HTTPException(status_code=422, detail="replacement content mismatch")
+    target = replacement_prepare_approval_target(
+        body.path, body.expected_sha256, body.sha256, body.size,
+    )
+    try:
+        grant = await approval_store().consume(
+            approval_id=body.approval_id, secret=body.approval_secret,
+            agent_id=agent_id, operation="file.replacement.prepare", target=target,
+        )
+    except ApprovalError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    audit_required(
+        "approval_consumed", approval_id=grant.approval_id, agent_id=agent_id,
+        operation=grant.operation, target=grant.target,
+    )
+    request_id = uuid.uuid4().hex
+    future = pending_request(connection, request_id)
+    try:
+        request = ReplacementPrepareRequest(
+            request_id=request_id, approved_prepare=True,
+            **body.model_dump(exclude={"approval_id", "approval_secret"}),
+        )
+        await connection.websocket.send_text(request.model_dump_json())
+        reply = await asyncio.wait_for(
+            future, timeout=settings.transfer_request_timeout_s,
+        )
+        if not isinstance(reply, ReplacementPrepareResult):
+            raise HTTPException(status_code=502, detail="unexpected agent response")
+        audit(
+            "replacement_prepared", agent_id=agent_id, target=target,
+            transaction_id=reply.transaction_id, rejected=reply.rejected,
+        )
+        return reply
+    except TimeoutError as exc:
+        raise HTTPException(
+            status_code=504, detail="preparation outcome uncertain; inspect local journal",
+        ) from exc
+    except ConnectionError as exc:
+        raise HTTPException(
+            status_code=503, detail="agent disconnected; inspect local journal",
+        ) from exc
+    finally:
+        connection.pending.pop(request_id, None)
+
+
+@app.post(
     "/api/v1/agents/{agent_id}/files/transfers/upload",
     dependencies=[Depends(require_control_token)],
 )
@@ -3813,6 +3885,8 @@ async def agent_socket(websocket: WebSocket, agent_id: str) -> None:
                 reply = BinaryReadResult.model_validate(payload)
             elif message_type == "binary_write_result":
                 reply = BinaryWriteResult.model_validate(payload)
+            elif message_type == "file_replacement_prepare_result":
+                reply = ReplacementPrepareResult.model_validate(payload)
             elif message_type == "upload_start_result":
                 reply = UploadStartResult.model_validate(payload)
             elif message_type == "upload_chunk_result":

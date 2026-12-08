@@ -90,6 +90,8 @@ from remote_mcp_commander.protocol import (
     PtySessionOutput,
     PtySessionResizeResult,
     PtySessionSnapshot,
+    ReplacementPrepareBody,
+    ReplacementPrepareResult,
     RuntimeConfigResult,
     RuntimeSessionFilter,
     RuntimeSessionKind,
@@ -1068,6 +1070,25 @@ def build_mcp(settings: Settings) -> MCPServer:
             overwrite=overwrite,
             expected_sha256=expected_sha256,
         )
+
+    @server.tool()
+    async def prepare_file_replacement(
+        agent_id: str,
+        path: str,
+        expected_sha256: str,
+        sha256: str,
+        size: Annotated[int, Field(ge=0, le=262144)],
+        data_base64: Annotated[str, Field(max_length=349528)],
+        approval_id: str,
+        approval_secret: str,
+    ) -> ReplacementPrepareResult:
+        """Prepare an approved Windows replacement candidate and backup, never overwrite."""
+        body = ReplacementPrepareBody(
+            path=path, expected_sha256=expected_sha256, sha256=sha256,
+            size=size, data_base64=data_base64,
+            approval_id=approval_id, approval_secret=approval_secret,
+        )
+        return await GatewayClient(settings).prepare_file_replacement(agent_id, body)
 
     @server.tool()
     async def start_file_upload(
