@@ -203,6 +203,7 @@ class PtySessionManager:
                 process = await asyncio.create_subprocess_exec(
                     resolved,
                     *argv[1:],
+                    close_fds=True,
                     stdin=slave_fd,
                     stdout=slave_fd,
                     stderr=slave_fd,

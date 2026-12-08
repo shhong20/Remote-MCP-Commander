@@ -68,6 +68,7 @@ def _bounded_error(process: subprocess.CompletedProcess[bytes], fallback: str) -
 def _reject_unsafe_pdf_features(path: Path, *, deadline: float) -> None:
     javascript = subprocess.run(
         [str(PDFINFO_PATH), "-js", str(path)],
+        close_fds=True,
         stdin=subprocess.DEVNULL,
         capture_output=True,
         timeout=_remaining_timeout(deadline, 15.0),
@@ -80,6 +81,7 @@ def _reject_unsafe_pdf_features(path: Path, *, deadline: float) -> None:
 
     attachments = subprocess.run(
         [str(PDFDETACH_PATH), "-list", str(path)],
+        close_fds=True,
         stdin=subprocess.DEVNULL,
         capture_output=True,
         timeout=_remaining_timeout(deadline, 15.0),
@@ -98,6 +100,7 @@ def _reject_unsafe_pdf_features(path: Path, *, deadline: float) -> None:
 def _pdf_page_count(path: Path, *, timeout_s: float = 15.0) -> int:
     process = subprocess.run(
         [str(PDFINFO_PATH), str(path)],
+        close_fds=True,
         stdin=subprocess.DEVNULL,
         capture_output=True,
         timeout=timeout_s,
@@ -237,6 +240,7 @@ def _extract_pages(
                 str(snapshot.path),
                 str(extracted),
             ],
+            close_fds=True,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
@@ -324,6 +328,7 @@ def _compose_pdf_pages_sync(
         temp_output = temp_dir / "composed.pdf"
         process = subprocess.run(
             [str(PDFUNITE_PATH), *[str(item) for item in page_files], str(temp_output)],
+            close_fds=True,
             stdin=subprocess.DEVNULL,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,

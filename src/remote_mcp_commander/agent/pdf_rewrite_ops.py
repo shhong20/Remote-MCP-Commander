@@ -173,6 +173,7 @@ def _rewrite_pdf_sync(
         temp_output = temp_dir / "rewritten.pdf"
         process = subprocess.run(
             [str(PDFUNITE_PATH), *[str(piece) for piece in pieces], str(temp_output)],
+            close_fds=True,
             stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=_remaining_timeout(deadline, 75.0),

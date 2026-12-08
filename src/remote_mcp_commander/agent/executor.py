@@ -140,6 +140,7 @@ async def execute_argv(
         process = await asyncio.create_subprocess_exec(
             resolved,
             *argv[1:],
+            close_fds=True,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=process_env,

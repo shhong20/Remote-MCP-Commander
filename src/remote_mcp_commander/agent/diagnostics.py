@@ -152,6 +152,7 @@ async def service_logs(
         f"--lines={lines}",
         "--no-pager",
         "--output=short-iso",
+        close_fds=True,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         env={"PATH": TRUSTED_SYSTEM_PATH, "SYSTEMD_PAGER": "cat", "PAGER": "cat"},

@@ -141,6 +141,7 @@ async def service_status(request_id: str, unit: str, timeout_s: float) -> Servic
         unit,
         "--no-pager",
         f"--property={properties}",
+        close_fds=True,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
@@ -353,6 +354,7 @@ async def service_action(
         action,
         unit,
         "--no-pager",
+        close_fds=True,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )

@@ -385,6 +385,7 @@ def _pdf_page_count(path: Path) -> int:
         raise ValueError("PDF metadata extraction is unavailable on this Agent")
     process = subprocess.run(
         [str(PDFINFO_PATH), str(path)],
+        close_fds=True,
         stdin=subprocess.DEVNULL,
         capture_output=True,
         timeout=10,
@@ -422,6 +423,7 @@ def _pdf_preview(
             str(path),
             "-",
         ],
+        close_fds=True,
         stdin=subprocess.DEVNULL,
         capture_output=True,
         timeout=15,

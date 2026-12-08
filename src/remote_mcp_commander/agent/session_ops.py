@@ -199,6 +199,7 @@ class CommandSessionManager:
                     process = await asyncio.create_subprocess_exec(
                         resolved,
                         *argv[1:],
+                        close_fds=True,
                         stdin=asyncio.subprocess.PIPE,
                         stdout=asyncio.subprocess.PIPE,
                         stderr=asyncio.subprocess.PIPE,

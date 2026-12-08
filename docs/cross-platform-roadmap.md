@@ -159,3 +159,16 @@ cancellation remains available. Native tests cover actual hostname execution,
 output retrieval, disconnected session cancellation and capability reporting.
 Interactive input, shell profiles, cross-launcher handle inheritance and actual
 remote device end-to-end tests remain future gates. No new permissions granted.
+
+### Agent subprocess handle inheritance review
+
+The existing Agent standard-library subprocess launch sites now explicitly set
+`close_fds=True`, including Git, systemd, diagnostics, document and PDF helpers,
+POSIX commands and PTY. The native Windows launcher retains its explicit
+standard-handle attribute list and serialized inheritable-handle window.
+A source-level regression test checks direct subprocess call sites and a native
+fixture interleaves an unrelated subprocess launch during pipe creation, checking
+that its continued lifetime does not prevent Job output EOF. This is limited to
+reviewed Agent launch paths; it does not prove that third-party native libraries
+or future alternate launch APIs cannot inherit handles. No new executable
+profiles, permissions, PowerShell support or deployment changes are included.
