@@ -280,3 +280,17 @@ are not advertised until separately implemented and verified. The Agent also ref
 policy close if such a request reaches it). The Gateway capability checks and
 configured roots remain necessary. This is
 not a general Windows filesystem sandbox. No writes or mutations are enabled.
+
+### Opt-in nonrecursive Windows directory discovery
+
+With the existing verified-read opt-in, Windows now advertises
+`filesystem.discovery` and accepts root listing, single-directory listing and
+file metadata requests. Native directory enumeration uses
+`GetFileInformationByHandleEx(FileFullDirectoryInfo)` on a verified directory
+handle. It bounds inspected entries, validates record offsets, skips reparse
+entries, and does not recurse. Metadata checks normalized paths and identities;
+POSIX mode bits are not synthesized for Windows ACLs. The dispatch guard still
+blocks unverified recursive search, binary transfer and mutations. The configured
+root must be protected against untrusted changes; this is not a complete
+filesystem sandbox. Directory records are metadata only and do not authorize
+subsequent reads. Tests include malformed record parsing and native integration.

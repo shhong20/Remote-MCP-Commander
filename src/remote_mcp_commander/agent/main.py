@@ -497,6 +497,7 @@ async def agent_loop() -> None:
                                 request.request_id,
                                 request.path,
                                 roots=roots,
+                                windows_read_enabled=settings.windows_verified_read_enabled,
                                 limit=request.limit,
                             )
                             await websocket.send(result.model_dump_json())
@@ -522,6 +523,7 @@ async def agent_loop() -> None:
                                 request.request_id,
                                 request.path,
                                 roots=roots,
+                                windows_read_enabled=settings.windows_verified_read_enabled,
                             )
                             await websocket.send(result.model_dump_json())
                             continue

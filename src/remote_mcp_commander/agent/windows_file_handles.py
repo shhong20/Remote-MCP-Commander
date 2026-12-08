@@ -47,6 +47,7 @@ class FileIdentity:
     size: int
     links: int
     attributes: int
+    modified_ticks: int
 
 
 @dataclass(frozen=True)
@@ -88,8 +89,10 @@ def _kernel32():
 
 
 @contextmanager
-def _open_handle(kernel, path: Path, *, directory: bool):
+def _open_handle(kernel, path: Path, *, directory: bool, list_entries: bool = False):
     access = _FILE_READ_ATTRIBUTES if directory else _GENERIC_READ
+    if list_entries:
+        access |= 1  # FILE_LIST_DIRECTORY
     share = _FILE_SHARE_READ | _FILE_SHARE_WRITE if directory else _FILE_SHARE_READ
     flags = _OPEN_REPARSE_POINT | (_BACKUP_SEMANTICS if directory else 0)
     handle = kernel.CreateFileW(str(path), access, share, None, _OPEN_EXISTING, flags, None)
@@ -116,6 +119,7 @@ def _identity(kernel, handle: int) -> FileIdentity:
         (info.nFileSizeHigh << 32) | info.nFileSizeLow,
         info.nNumberOfLinks,
         info.dwFileAttributes,
+        (info.ftLastWriteTime.dwHighDateTime << 32) | info.ftLastWriteTime.dwLowDateTime,
     )
 
 

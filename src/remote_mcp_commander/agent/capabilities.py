@@ -23,7 +23,10 @@ _WINDOWS_FILE_REQUEST_PREFIXES = (
     "document_", "docx_", "xlsx_", "pdf_", "image_", "path_", "archive_", "tree_",
     "git_status_",
 )
-_WINDOWS_VERIFIED_READ_REQUESTS = frozenset({"file_read_request", "file_read_many_request"})
+_WINDOWS_VERIFIED_READ_REQUESTS = frozenset({
+    "file_read_request", "file_read_many_request", "file_root_list_request",
+    "directory_list_request", "file_info_request",
+})
 
 
 def native_file_request_allowed(
@@ -88,7 +91,7 @@ def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
         capabilities.add("service.logs")
 
     if roots and adapter.family == "windows" and settings.windows_verified_read_enabled:
-        capabilities.update({"file.read", "file.read_many"})
+        capabilities.update({"file.read", "file.read_many", "filesystem.discovery"})
 
     if roots and adapter.family != "windows":
         capabilities.update(
