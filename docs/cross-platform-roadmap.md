@@ -638,3 +638,18 @@ List/inspect do not modify artifacts or transition records, although opening
 the journal/store may initialize schema tables. List is a bounded scan,
 not complete pagination. Tests cover interactive refusal, explicit review,
 approved commit and missing-original restoration.
+
+### Verified Windows single-file copy primitive
+
+The local copy engine uses one pinned, single-link source handle and the
+existing create-only native uploader. Source SHA-256 is mandatory, input is
+bounded to 16 MiB, and both paths must be in the same protected configured
+root. It refuses reserved internal staging/recovery names, named streams,
+special attributes and owner/group/DACL differences before copying data.
+The staged content is hash-verified and publication never overwrites an
+existing destination, including a late arrival. Source remains unchanged.
+This is a data copy, not a complete metadata clone (timestamps and SACL
+are not preserved). Cross-root copy, recursive directories, move, delete,
+remote approval/dispatch and real device deployment are not included.
+Native tests cover Unicode, binary and empty content, stale hash, existing
+and late destinations, root confinement and ACL mismatch.
