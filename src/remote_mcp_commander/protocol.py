@@ -2017,6 +2017,8 @@ MutationOperation = Literal[
     "service.windows_scm.start",
     "service.windows_scm.stop",
     "service.windows_scm.restart",
+    "service.macos_launchd.start",
+    "service.macos_launchd.restart",
 ]
 ServiceAction = Literal["start", "stop", "restart"]
 
@@ -2039,6 +2041,81 @@ class ApprovalTicket(BaseModel):
 class ApprovalUse(BaseModel):
     approval_id: str = Field(min_length=8, max_length=256)
     approval_secret: str = Field(min_length=16, max_length=512)
+
+
+LaunchdControlAction = Literal["start", "restart"]
+LaunchdControlDomain = Literal["user", "gui"]
+LaunchdExpectedState = Literal["not_running", "waiting", "running"]
+
+
+class LaunchdControlTarget(BaseModel):
+    label: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,255}$")
+    domain: LaunchdControlDomain
+    action: LaunchdControlAction
+    expected_state: LaunchdExpectedState
+    expected_pid: StrictInt | None = Field(default=None, ge=2, le=0x7fffffff)
+
+    @model_validator(mode="after")
+    def validate_target(self):
+        if self.label.lower().startswith("com.apple."):
+            raise ValueError("Apple service control is not supported")
+        if self.action == "start":
+            if self.expected_state == "running" or self.expected_pid is not None:
+                raise ValueError("start requires non-running state without PID")
+        elif self.expected_state != "running" or self.expected_pid is None:
+            raise ValueError("restart requires running state and PID")
+        return self
+
+
+class LaunchdControlBody(LaunchdControlTarget, ApprovalUse):
+    pass
+
+
+class LaunchdControlRequest(LaunchdControlTarget):
+    type: Literal["launchd_control_request"] = "launchd_control_request"
+    request_id: str
+    approved: Literal[True]
+
+
+class LaunchdControlResult(BaseModel):
+    type: Literal["launchd_control_result"] = "launchd_control_result"
+    request_id: str
+    label: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,255}$")
+    domain: LaunchdControlDomain
+    action: LaunchdControlAction
+    initial_state: LaunchdState = "unknown"
+    initial_pid: StrictInt | None = Field(default=None, gt=0, le=0x7fffffff)
+    final_state: LaunchdState = "unknown"
+    final_pid: StrictInt | None = Field(default=None, gt=0, le=0x7fffffff)
+    outcome: Literal["completed", "rejected", "uncertain"]
+    dispatched: bool | None = None
+    error: Literal["disabled", "not_allowlisted", "precondition", "uncertain"] | None = None
+
+    @model_validator(mode="after")
+    def validate_result(self):
+        for state, pid in (
+            (self.initial_state, self.initial_pid), (self.final_state, self.final_pid),
+        ):
+            if (state == "running") != (pid is not None):
+                raise ValueError("inconsistent launchd observation")
+        if self.outcome == "completed":
+            if (
+                self.dispatched is not True or self.error is not None
+                or self.final_state != "running"
+                or (self.action == "start" and self.initial_state not in {"waiting", "not_running"})
+                or (self.action == "restart" and (
+                    self.initial_state != "running" or self.initial_pid == self.final_pid
+                ))
+            ):
+                raise ValueError("invalid completed launchd control")
+        elif self.outcome == "rejected":
+            if self.dispatched is not False or self.error not in {
+                "disabled", "not_allowlisted", "precondition",
+            } or self.initial_state != "unknown" or self.final_state != "unknown":
+                raise ValueError("invalid rejected launchd control")
+        elif self.dispatched is False or self.error != "uncertain":
+            raise ValueError("invalid uncertain launchd control")
+        return self
 
 
 class ProcessTerminateRequest(BaseModel):

@@ -52,6 +52,7 @@ from remote_mcp_commander.agent.search_session_ops import (
 from remote_mcp_commander.agent.session_ops import CommandSessionManager
 from remote_mcp_commander.agent.system_ops import (
     launchd_service_config,
+    launchd_service_control,
     launchd_service_status,
     list_launchd_services,
     list_processes,
@@ -124,6 +125,7 @@ from remote_mcp_commander.protocol import (
     Heartbeat,
     ImagePreviewRequest,
     LaunchdConfigRequest,
+    LaunchdControlRequest,
     LaunchdListRequest,
     LaunchdStatusRequest,
     PathMutationRequest,
@@ -1090,6 +1092,12 @@ async def agent_loop() -> None:
                             result = await windows_service_control(
                                 request, settings,
                             )
+                            await websocket.send(result.model_dump_json())
+                            continue
+
+                        if message_type == "launchd_control_request":
+                            request = LaunchdControlRequest.model_validate(payload)
+                            result = await launchd_service_control(request, settings)
                             await websocket.send(result.model_dump_json())
                             continue
 

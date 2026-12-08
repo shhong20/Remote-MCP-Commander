@@ -48,7 +48,11 @@ from remote_mcp_commander.protocol import (
     GitStatusResult,
     ImagePreviewResult,
     LaunchdConfigResult,
+    LaunchdControlAction,
+    LaunchdControlDomain,
+    LaunchdControlResult,
     LaunchdDomain,
+    LaunchdExpectedState,
     LaunchdListResult,
     LaunchdStatusResult,
     OperatorConfigSnapshot,
@@ -1210,6 +1214,21 @@ class GatewayClient:
             json_body={"pid": pid},
         )
         return ProcessInfoResult.model_validate(payload)
+
+    async def launchd_service_control(
+        self, agent_id: str, label: str, domain: LaunchdControlDomain,
+        action: LaunchdControlAction, expected_state: LaunchdExpectedState,
+        approval_id: str, approval_secret: str, expected_pid: int | None = None,
+    ) -> LaunchdControlResult:
+        payload = await self._request(
+            "POST", f"/api/v1/agents/{agent_id}/services/macos/control",
+            json_body={
+                "label": label, "domain": domain, "action": action,
+                "expected_state": expected_state, "expected_pid": expected_pid,
+                "approval_id": approval_id, "approval_secret": approval_secret,
+            },
+        )
+        return LaunchdControlResult.model_validate(payload)
 
     async def launchd_service_config(
         self, agent_id: str, label: str, domain: LaunchdDomain = "system",

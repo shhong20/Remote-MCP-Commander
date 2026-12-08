@@ -58,6 +58,8 @@ class Settings(BaseSettings):
     macos_launchd_read_enabled: bool = False
     macos_launchd_list_enabled: bool = False
     macos_launchd_config_enabled: bool = False
+    macos_launchd_control_enabled: bool = False
+    macos_launchd_control_services_json: str = "[]"
     windows_scm_read_enabled: bool = False
     windows_scm_config_enabled: bool = False
     windows_scm_control_enabled: bool = False
@@ -193,6 +195,24 @@ class Settings(BaseSettings):
                 raise ValueError(f"policy for {agent_id} must be a JSON array")
             policies[str(agent_id)] = {str(item) for item in executables}
         return policies
+
+    @property
+    def macos_launchd_control_services(self) -> frozenset[tuple[str, str]]:
+        data = json.loads(self.macos_launchd_control_services_json)
+        if not isinstance(data, list) or len(data) > 128:
+            raise ValueError("invalid launchd control allowlist")
+        result = set()
+        for item in data:
+            if (
+                not isinstance(item, list) or len(item) != 2
+                or not isinstance(item[0], str) or item[0] not in {"user", "gui"}
+                or not isinstance(item[1], str)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,255}", item[1])
+                or item[1].lower().startswith("com.apple.")
+            ):
+                raise ValueError("invalid launchd control allowlist entry")
+            result.add((item[0], item[1]))
+        return frozenset(result)
 
     @property
     def windows_scm_control_services(self) -> frozenset[str]:

@@ -34,6 +34,7 @@ from remote_mcp_commander.gateway.approvals import (
     ApprovalError,
     ApprovalStore,
     directory_intent_approval_target,
+    launchd_control_target,
     replacement_commit_approval_target,
     replacement_prepare_approval_target,
     upload_create_approval_target,
@@ -176,6 +177,9 @@ from remote_mcp_commander.protocol import (
     LaunchdConfigBody,
     LaunchdConfigRequest,
     LaunchdConfigResult,
+    LaunchdControlBody,
+    LaunchdControlRequest,
+    LaunchdControlResult,
     LaunchdListBody,
     LaunchdListRequest,
     LaunchdListResult,
@@ -349,6 +353,7 @@ AgentReply = (
     | WindowsServiceListResult
     | WindowsServiceConfigResult
     | LaunchdConfigResult
+    | LaunchdControlResult
     | LaunchdListResult
     | LaunchdStatusResult
     | WindowsServiceControlResult
@@ -494,6 +499,8 @@ def validate_approval_target(operation: str, target: str) -> None:
         valid = re.fullmatch(r"replacement-prepare-sha256:[a-f0-9]{64}", target) is not None
     elif operation == "file.upload.create":
         valid = re.fullmatch(r"upload-sha256:[a-f0-9]{64}", target) is not None
+    elif operation.startswith("service.macos_launchd."):
+        valid = re.fullmatch(r"launchd-sha256:[a-f0-9]{64}", target) is not None
     elif operation.startswith("service.windows_scm."):
         valid = re.fullmatch(r"windows-scm-sha256:[a-f0-9]{64}", target) is not None
     elif operation == "pty.start":
@@ -3758,6 +3765,77 @@ async def get_process_info(
 
 
 @app.post(
+    "/api/v1/agents/{agent_id}/services/macos/control",
+    dependencies=[Depends(require_control_token)],
+)
+async def control_launchd_service(
+    agent_id: str, body: LaunchdControlBody, settings: SettingsDep,
+) -> LaunchdControlResult:
+    connection = connections.get(agent_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="agent not connected")
+    if not (
+        settings.personal_mode and settings.macos_launchd_read_enabled
+        and settings.macos_launchd_control_enabled
+    ):
+        raise HTTPException(status_code=403, detail="macOS launchd control disabled")
+    try:
+        allowed = settings.macos_launchd_control_services
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail="invalid launchd policy") from exc
+    if (body.domain, body.label) not in allowed:
+        raise HTTPException(status_code=403, detail="service is not allowlisted")
+    if not (connection.platform or "").lower().startswith(("macos-", "darwin-")):
+        raise HTTPException(status_code=409, detail="launchd requires a macOS Agent")
+    require_agent_capability(connection, "service.control_macos_launchd")
+    operation = f"service.macos_launchd.{body.action}"
+    target = launchd_control_target(
+        body.domain, body.label, body.action, body.expected_state, body.expected_pid,
+    )
+    try:
+        grant = await approval_store().consume(
+            approval_id=body.approval_id, secret=body.approval_secret,
+            agent_id=agent_id, operation=operation, target=target,
+        )
+    except ApprovalError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    audit_required(
+        "approval_consumed", approval_id=grant.approval_id,
+        agent_id=agent_id, operation=operation, target=target,
+    )
+    request_id = uuid.uuid4().hex
+    future = pending_request(connection, request_id)
+    identity = dict(
+        request_id=request_id, label=body.label, domain=body.domain, action=body.action,
+    )
+    try:
+        request = LaunchdControlRequest(
+            **identity, expected_state=body.expected_state,
+            expected_pid=body.expected_pid, approved=True,
+        )
+        await connection.websocket.send_text(request.model_dump_json())
+        reply = await asyncio.wait_for(future, timeout=settings.request_timeout_s)
+        if (
+            not isinstance(reply, LaunchdControlResult)
+            or reply.request_id != request_id or reply.label != body.label
+            or reply.domain != body.domain or reply.action != body.action
+            or (reply.outcome == "completed" and (
+                reply.initial_state != body.expected_state or reply.initial_pid != body.expected_pid
+            ))
+        ):
+            reply = LaunchdControlResult(**identity, outcome="uncertain", error="uncertain")
+    except (TimeoutError, ConnectionError, RuntimeError, OSError):
+        reply = LaunchdControlResult(**identity, outcome="uncertain", error="uncertain")
+    finally:
+        connection.pending.pop(request_id, None)
+    audit_required(
+        "launchd_service_control", agent_id=agent_id, operation=operation,
+        target=target, outcome=reply.outcome, dispatched=reply.dispatched,
+    )
+    return reply
+
+
+@app.post(
     "/api/v1/agents/{agent_id}/services/macos/config",
     dependencies=[Depends(require_control_token)],
 )
@@ -4499,6 +4577,8 @@ async def agent_socket(websocket: WebSocket, agent_id: str) -> None:
                 reply = ProcessInfoResult.model_validate(payload)
             elif message_type == "windows_service_control_result":
                 reply = WindowsServiceControlResult.model_validate(payload)
+            elif message_type == "launchd_control_result":
+                reply = LaunchdControlResult.model_validate(payload)
             elif message_type == "launchd_config_result":
                 reply = LaunchdConfigResult.model_validate(payload)
             elif message_type == "launchd_list_result":

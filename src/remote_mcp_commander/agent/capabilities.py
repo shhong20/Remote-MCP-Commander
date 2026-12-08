@@ -148,6 +148,12 @@ def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
         and settings.macos_launchd_read_enabled and os.access("/bin/launchctl", os.X_OK)
     ):
         capabilities.add("service.status_macos_launchd")
+        if settings.macos_launchd_control_enabled and getattr(os, "getuid", lambda: 0)() > 0:
+            try:
+                if settings.macos_launchd_control_services:
+                    capabilities.add("service.control_macos_launchd")
+            except ValueError:
+                pass
         if settings.macos_launchd_config_enabled:
             capabilities.add("service.config_macos_launchd")
         if settings.macos_launchd_list_enabled:

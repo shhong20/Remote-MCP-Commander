@@ -117,6 +117,7 @@ async def test_mcp_exposes_minimal_remote_tools() -> None:
         "windows_service_config",
         "launchd_service_status",
         "launchd_service_config",
+        "launchd_service_control",
         "list_launchd_services",
         "windows_service_control",
         "terminate_process",

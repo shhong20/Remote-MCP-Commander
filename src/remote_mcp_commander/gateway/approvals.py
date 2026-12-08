@@ -45,6 +45,33 @@ def directory_intent_approval_target(plan_sha256: str) -> str:
     return "directory-intent-sha256:" + plan_sha256
 
 
+def launchd_control_target(
+    domain: str, label: str, action: str, expected_state: str, expected_pid: int | None,
+) -> str:
+    import re
+
+    if domain not in {"user", "gui"} or not re.fullmatch(
+        r"[A-Za-z0-9][A-Za-z0-9_.-]{0,255}", label,
+    ) or label.lower().startswith("com.apple."):
+        raise ValueError("invalid launchd service target")
+    if action == "start":
+        if expected_state not in {"waiting", "not_running"} or expected_pid is not None:
+            raise ValueError("invalid launchd start observation")
+    elif action == "restart":
+        if (
+            expected_state != "running" or type(expected_pid) is not int
+            or not 2 <= expected_pid <= 0x7fffffff
+        ):
+            raise ValueError("invalid launchd restart observation")
+    else:
+        raise ValueError("invalid launchd action")
+    payload = json.dumps(
+        [domain, label, action, expected_state, expected_pid],
+        ensure_ascii=True, separators=(",", ":"),
+    ).encode("utf-8")
+    return "launchd-sha256:" + hashlib.sha256(payload).hexdigest()
+
+
 def windows_service_control_target(name: str, action: str, expected_state: str) -> str:
     import re
 

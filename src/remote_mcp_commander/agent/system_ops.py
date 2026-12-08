@@ -18,6 +18,10 @@ from remote_mcp_commander.agent.macos_launchd import query_service as query_laun
 from remote_mcp_commander.agent.macos_launchd import (
     query_service_configuration as query_launchd_configuration,
 )
+from remote_mcp_commander.agent.macos_launchd_control import (
+    ControlRejected as LaunchdControlRejected,
+)
+from remote_mcp_commander.agent.macos_launchd_control import control_service as control_launchd
 from remote_mcp_commander.agent.platform_adapter import native_adapter
 from remote_mcp_commander.agent.windows_scm import (
     enumerate_services,
@@ -29,6 +33,8 @@ from remote_mcp_commander.config import Settings
 from remote_mcp_commander.protocol import (
     LaunchdConfigRequest,
     LaunchdConfigResult,
+    LaunchdControlRequest,
+    LaunchdControlResult,
     LaunchdListRequest,
     LaunchdListResult,
     LaunchdServiceInfo,
@@ -257,6 +263,67 @@ async def launchd_service_config(
     except RuntimeError:
         error = "busy"
     return LaunchdConfigResult(**identity, rejected=True, error=error)
+
+
+def _control_launchd_once(request, allowed, deadline):
+    if not _LAUNCHD_QUERY_LOCK.acquire(blocking=False):
+        raise LaunchdControlRejected("launchd busy")
+    try:
+        remaining = deadline - time.monotonic()
+        if remaining < 0.1:
+            raise LaunchdControlRejected("launchd deadline expired")
+        return control_launchd(
+            request.label, request.domain, request.action,
+            expected_state=request.expected_state, expected_pid=request.expected_pid,
+            approved=request.approved, allowed_services=allowed,
+            timeout=remaining, deadline=deadline,
+        )
+    finally:
+        _LAUNCHD_QUERY_LOCK.release()
+
+
+async def launchd_service_control(
+    request: LaunchdControlRequest, settings: Settings,
+) -> LaunchdControlResult:
+    identity = dict(
+        request_id=request.request_id, label=request.label,
+        domain=request.domain, action=request.action,
+    )
+    if not (
+        native_adapter().family == "macos" and settings.personal_mode
+        and settings.macos_launchd_read_enabled and settings.macos_launchd_control_enabled
+        and request.approved is True
+    ):
+        return LaunchdControlResult(
+            **identity, outcome="rejected", dispatched=False, error="disabled",
+        )
+    try:
+        allowed = settings.macos_launchd_control_services
+    except ValueError:
+        allowed = frozenset()
+    if (request.domain, request.label) not in allowed:
+        return LaunchdControlResult(
+            **identity, outcome="rejected", dispatched=False, error="not_allowlisted",
+        )
+    timeout = min(settings.exec_timeout_s, 15.0)
+    try:
+        item = await asyncio.wait_for(
+            asyncio.to_thread(
+                _control_launchd_once, request, allowed, time.monotonic() + timeout,
+            ), timeout=timeout,
+        )
+        return LaunchdControlResult(
+            **identity, initial_state=item.initial_state, initial_pid=item.initial_pid,
+            final_state=item.final_state, final_pid=item.final_pid,
+            outcome=item.outcome, dispatched=item.dispatched,
+            error="uncertain" if item.outcome == "uncertain" else None,
+        )
+    except LaunchdControlRejected:
+        return LaunchdControlResult(
+            **identity, outcome="rejected", dispatched=False, error="precondition",
+        )
+    except (TimeoutError, OSError, ValueError, RuntimeError):
+        return LaunchdControlResult(**identity, outcome="uncertain", error="uncertain")
 
 
 _SCM_QUERY_LOCK = Lock()

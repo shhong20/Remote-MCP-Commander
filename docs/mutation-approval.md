@@ -63,7 +63,7 @@ checks the real MCP/HTTP/WebSocket route, rejection and single-use approval,
 then removes both fixtures in reverse dependency order even on test failure.
 It is skipped by default on developer machines and self-hosted runners.
 
-## macOS launchd restricted control primitive (internal only)
+## macOS launchd restricted approved control (experimental)
 
 Only start and restart of an existing LaunchAgent in the Agent's own non-root
 user/gui domain are implemented. The exact (domain, label) must be locally
@@ -77,6 +77,16 @@ requires a different observed PID. Failure after dispatch is uncertain, with
 no retry or compensation. This is not an atomic compare-and-swap and cannot
 exclude external service replacement or PID reuse; operator-protected service
 configuration and native disposable-job verification remain necessary.
-The local approved boolean is not an approval token. Gateway/Agent integration,
-one-use approval binding and a common lock with read operations are future gates.
-No actual service mutation is performed by these mocked tests.
+The local approved boolean is not an approval token. The Gateway consumes an
+external admin-issued grant before dispatch. Both sides require Personal mode,
+macos_launchd_read_enabled and macos_launchd_control_enabled plus the exact
+(domain, label) pair in macos_launchd_control_services_json, a JSON array of
+pairs (empty by default). The Agent advertises service.control_macos_launchd.
+The distinct operations service.macos_launchd.start and .restart bind the
+Agent ID and launchd_control_target(domain, label, action, expected_state,
+expected_pid). The target is launchd-sha256: plus SHA-256 of compact ASCII JSON
+of those five values in that order; labels are case-sensitive. The secret is
+never forwarded. Control shares the read-query worker lock until native
+completion and preserves the original deadline. Uncertain outcomes require
+read-only reconciliation. Mocked integration tests do not mutate live services;
+real disposable LaunchAgent E2E is still required.

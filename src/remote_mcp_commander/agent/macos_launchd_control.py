@@ -1,4 +1,4 @@
-"""Restricted launchd control primitive; not yet exposed to remote callers."""
+"""Restricted launchd control behind the trusted Agent policy boundary."""
 from __future__ import annotations
 
 import math

@@ -68,7 +68,11 @@ from remote_mcp_commander.protocol import (
     GitStatusResult,
     ImagePreviewResult,
     LaunchdConfigResult,
+    LaunchdControlAction,
+    LaunchdControlDomain,
+    LaunchdControlResult,
     LaunchdDomain,
+    LaunchdExpectedState,
     LaunchdListResult,
     LaunchdStatusResult,
     MultiFileReadSpec,
@@ -1444,6 +1448,21 @@ def build_mcp(settings: Settings) -> MCPServer:
     async def process_info(agent_id: str, pid: int) -> ProcessInfoResult:
         """Read metadata for one PID without exposing command-line arguments or environments."""
         return await GatewayClient(settings).process_info(agent_id, pid)
+
+    @server.tool()
+    async def launchd_service_control(
+        agent_id: str, label: str, domain: LaunchdControlDomain,
+        action: LaunchdControlAction, expected_state: LaunchdExpectedState,
+        approval_id: str, approval_secret: str, expected_pid: int | None = None,
+    ) -> LaunchdControlResult:
+        """Start/restart an allowlisted LaunchAgent using an external one-use approval.
+
+        Restart terminates the old instance. Reconcile uncertain outcomes; never retry blindly.
+        """
+        return await GatewayClient(settings).launchd_service_control(
+            agent_id, label, domain, action, expected_state,
+            approval_id, approval_secret, expected_pid,
+        )
 
     @server.tool()
     async def launchd_service_config(
