@@ -93,3 +93,17 @@ pinned handles, and rejects wheel, lock, public-key and signature tampering.
 The fixture-only pip test does not enable general Windows dependency resolution.
 Before enabling that path, reject direct URL requirements, isolate pip config
 and environment, and qualify a protected interpreter and staging environment.
+
+### Optional isolated Windows dependency closure
+
+Add --verify-dependencies to verify-windows-inputs to opt in to the hardened
+wheel-only resolver under the pinned trust-tree handles. The resolver rejects
+all direct URL requirements (including inactive markers), invalid requirements,
+legacy Requires metadata and inconsistent wheel filename/metadata tags. It
+uses the current trusted interpreter in isolated mode, an allowlisted process
+environment, disabled pip configuration, no index, no cache and a time bound.
+The report must identify exactly the authenticated local wheel filenames,
+versions and SHA-256 hashes, with the pinned pip version. No installation is
+performed; install_ready remains false. This is not OS-level network isolation;
+trusted Python/pip, protected scratch paths and external ancestors remain
+operator prerequisites. Existing Linux/macOS resolution remains unchanged.

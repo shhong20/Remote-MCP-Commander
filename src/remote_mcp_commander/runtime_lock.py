@@ -586,6 +586,7 @@ def main(argv: list[str] | None = None) -> int:
     windows_parser.add_argument("--package-bundle", required=True)
     windows_parser.add_argument("--trusted-package-keys", required=True)
     windows_parser.add_argument("--trusted-runtime-keys", required=True)
+    windows_parser.add_argument("--verify-dependencies", action="store_true")
     windows_parser.add_argument("--json", action="store_true", dest="json_output")
     lock_parser = subparsers.add_parser("lock")
     lock_parser.add_argument("--package-bundle", required=True)
@@ -640,6 +641,7 @@ def main(argv: list[str] | None = None) -> int:
                 package_bundle=Path(args.package_bundle),
                 trusted_package_keys=Path(args.trusted_package_keys),
                 trusted_runtime_keys=Path(args.trusted_runtime_keys),
+                verify_dependencies=args.verify_dependencies,
             )
             print(json.dumps(result, sort_keys=True, indent=None if args.json_output else 2))
             return 0

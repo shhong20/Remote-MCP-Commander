@@ -24,7 +24,6 @@ from remote_mcp_commander import package, package_signing, runtime_lock, runtime
 from remote_mcp_commander.agent import windows_credentials
 from remote_mcp_commander.agent.windows_credential_acl import current_user_sid
 from remote_mcp_commander.agent.windows_file_handles import _kernel32
-from remote_mcp_commander.agent.windows_trust_paths import verified_trust_inputs
 from remote_mcp_commander.windows_runtime_inputs import verify_windows_signed_inputs
 
 pytestmark = pytest.mark.skipif(os.name != "nt", reason="native Windows signed-input fixture")
@@ -181,27 +180,14 @@ def test_real_signed_inputs_and_fixture_offline_closure(signed_inputs, monkeypat
     result = verify_windows_signed_inputs(**signed_inputs)
     assert result["ok"] and result["wheel_count"] == 2
     assert not result["install_ready"] and not result["dependency_closure_verified"]
-    p, r, pk, rk = (signed_inputs[name] for name in (
-        "package_bundle", "runtime_bundle", "trusted_package_keys", "trusted_runtime_keys",
-    ))
-    # Only the test-generated inert wheels enter pip in this slice. Clear
-    # inherited pip configuration for this CI fixture, not production input.
-    for key in tuple(os.environ):
-        if key.upper().startswith(("PIP_", "PYTHON")):
-            monkeypatch.delenv(key, raising=False)
-    with verified_trust_inputs(p, r, pk, rk):
-        resolved, signature, digest = runtime_signing._verify_lock_signature(r, rk)
-        lock, record = runtime_lock._verify_runtime_inputs(
-            runtime_bundle=resolved, package_bundle=p, trusted_package_keys=pk,
-            current_target=runtime_lock.inspect_runtime_target(sys.executable),
-        )
-        versions = runtime_lock._offline_resolution(
-            python_executable=sys.executable,
-            wheelhouse=r / runtime_lock.WHEELHOUSE_DIRNAME, package_wheel=record,
-        )
-        assert versions == {item.normalized_name: item.version for item in lock.wheels}
-        assert versions == {"remote-mcp-commander": "1.2.3", "fixture-dependency": "1.0.0"}
-        runtime_signing._assert_lock_signature_unchanged(resolved, signature, digest)
+    # These inherited settings must not reach pip or influence wheel selection.
+    monkeypatch.setenv("PIP_FIND_LINKS", "https://example.invalid/forbidden")
+    monkeypatch.setenv("PIP_INDEX_URL", "https://example.invalid/forbidden")
+    monkeypatch.setenv("PYTHONPATH", "untrusted")
+    result = verify_windows_signed_inputs(**signed_inputs, verify_dependencies=True)
+    assert result["ok"] and result["dependency_closure_verified"]
+    assert result["scope"] == "signed_inputs_and_closure"
+    assert not result["install_ready"]
 
 
 @pytest.mark.parametrize("tamper", ["wheel", "lock", "public-key", "package-signature"])
