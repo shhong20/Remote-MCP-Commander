@@ -778,3 +778,23 @@ Copy must remain in the same configured root. There is no remote mutation
 request, approval bypass, automatic retry or cleanup. Protected roots are
 still required; the plan is not an atomic snapshot and must be regenerated
 under exclusive local maintenance before a separately authorized execution.
+
+### Local write-ahead directory batch journal
+
+A separate directory_batch and directory_batch_step table in the protected
+operator recovery database records the native plan and its versioned digest
+before execution. Each create-only step records intent before the native
+call and a verified destination receipt after it returns. A failed write
+to the journal stops execution; an abrupt exit leaves the last committed
+phase. The bounded inspection compares each planned name against recorded
+identity/security and, for files, size/content digest. A present name
+without a committed receipt is explicitly unrecorded, not attributed to
+the operation. Missing or changed names are reported without modifying them.
+Running denotes an incomplete transaction, not proof that a process is alive.
+The report is per-name evidence, not a complete directory inventory; it
+does not account for unexpected children or unpublished staging artifacts.
+No automatic resume, retry, deletion, rollback or remote mutation is added.
+The previous local primitives remain available; the journaled entry point
+requires a protected operator database and exclusive local maintenance.
+Tests exercise ordered durable state transitions and real child exit before
+and after a directory creation or file publication, not machine power loss.

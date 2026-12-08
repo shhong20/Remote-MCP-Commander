@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import stat
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -136,6 +137,8 @@ def plan_directory_path(raw: str, root: Path) -> DirectoryPathPlan:
 
 def create_directory_path(
     plan: DirectoryPathPlan, root: Path, *, exclusive_maintenance: bool = False,
+    _before_step: Callable[[str, str], None] | None = None,
+    _after_step: Callable[[str, str], None] | None = None,
 ) -> tuple[DirectoryCreation, ...]:
     if not exclusive_maintenance:
         raise PermissionError("exclusive local maintenance is required")
@@ -152,9 +155,13 @@ def create_directory_path(
                 item.path, item.volume, item.file_index, item.security_sha256,
             ):
                 raise PermissionError("created directory prefix changed")
+        if _before_step is not None:
+            _before_step(raw, "directory")
         created.append(create_verified_windows_directory(
             raw, base, exclusive_maintenance=True,
         ))
+        if _after_step is not None:
+            _after_step(raw, "directory")
     return tuple(created)
 
 
@@ -225,6 +232,8 @@ def plan_tree_copy(source: str, destination: str, root: Path) -> TreeCopyPlan:
 
 def execute_tree_copy(
     plan: TreeCopyPlan, root: Path, *, exclusive_maintenance: bool = False,
+    _before_step: Callable[[str, str], None] | None = None,
+    _after_step: Callable[[str, str], None] | None = None,
 ) -> int:
     """Create a new tree after exact manifest review. Never merge or roll back.
 
@@ -254,6 +263,8 @@ def execute_tree_copy(
             )
             if _directory_stamp(src, base) != expected:
                 raise PermissionError("source directory changed")
+            if _before_step is not None:
+                _before_step(str(dst), "directory")
             result = create_verified_windows_directory(
                 str(dst), base, exclusive_maintenance=True,
             )
@@ -263,6 +274,8 @@ def execute_tree_copy(
                 result.path, result.volume, result.file_index, result.security_sha256,
             )
         else:
+            if _before_step is not None:
+                _before_step(str(dst), "file")
             copy_verified_windows_file(
                 str(src), str(dst), base, expected_sha256=entry.sha256,
                 expected_snapshot=(
@@ -270,4 +283,6 @@ def execute_tree_copy(
                 ),
             )
             copied += 1
+        if _after_step is not None:
+            _after_step(str(dst), entry.kind)
     return copied
