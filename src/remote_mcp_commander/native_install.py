@@ -194,7 +194,9 @@ def main(argv: list[str] | None = None) -> int:
             parser.error("runtime command requires a destination and four explicit input paths")
         if args.command == "activation-preflight":
             if args.expected_inventory_sha256 is None or any(item is None for item in activation):
-                parser.error("activation-preflight requires digest, credential, Agent ID and Gateway")
+                parser.error(
+                    "activation-preflight requires digest, credential, Agent ID and Gateway",
+                )
             result = activation_preflight_cli(
                 destination=args.directory, **inputs,
                 expected_inventory_sha256=args.expected_inventory_sha256,
