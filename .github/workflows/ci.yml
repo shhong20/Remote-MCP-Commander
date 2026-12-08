@@ -39,3 +39,8 @@ jobs:
         env:
           COMMANDER_CI_DISPOSABLE_SCM: "1"
         run: python -m pytest -q tests/test_windows_scm_e2e.py
+      - name: macOS disposable LaunchAgent E2E
+        if: runner.os == 'macOS'
+        env:
+          COMMANDER_CI_DISPOSABLE_LAUNCHD: "1"
+        run: python -m pytest -q tests/test_macos_launchd_e2e.py

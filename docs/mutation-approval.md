@@ -90,3 +90,12 @@ never forwarded. Control shares the read-query worker lock until native
 completion and preserves the original deadline. Uncertain outcomes require
 read-only reconciliation. Mocked integration tests do not mutate live services;
 real disposable LaunchAgent E2E is still required.
+
+The macOS E2E is explicitly enabled only on disposable GitHub-hosted macOS
+runners with a non-root GUI domain. A random temporary LaunchAgent points to
+/bin/sleep for a bounded lifetime. The test exercises real MCP, HTTP, WebSocket,
+status/list/configuration, start, restart, stale PID rejection, approval replay
+and audit secrecy. Cleanup uses local bootout only for the unique test target,
+checks domain accessibility and service absence, and checks recorded PID and
+creation-time identities are gone. Bootout is not a remote tool. Self-hosted and
+developer machines skip the test; actual native execution must be confirmed.
