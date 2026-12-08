@@ -1,4 +1,4 @@
-"""Creation-time Job association primitive; no remote dispatch or stdio yet."""
+"""Creation-time Job association primitive; no remote dispatch yet."""
 from __future__ import annotations
 
 import ctypes
@@ -11,6 +11,8 @@ from remote_mcp_commander.agent.native_commands import windows_launch_context
 from remote_mcp_commander.agent.windows_job import WindowsJob
 
 _JOB_LIST = 0x0002000D
+_HANDLE_LIST = 0x00020002
+_STARTF_USESTDHANDLES = 0x00000100
 _EXTENDED_STARTUPINFO_PRESENT = 0x00080000
 _CREATE_UNICODE_ENVIRONMENT = 0x00000400
 _CREATE_NO_WINDOW = 0x08000000
@@ -134,11 +136,17 @@ class CreatedJobProcess:
         self.close()
 
 
-def create_in_job(job: WindowsJob, executable: Path, args: list[str]) -> CreatedJobProcess:
+def create_in_job(
+    job: WindowsJob,
+    executable: Path,
+    args: list[str],
+    *,
+    _stdio_handles: tuple[int, int, int] | None = None,
+) -> CreatedJobProcess:
     """Internal primitive: caller must validate policy before invoking.
 
-    Use only a verified absolute EXE and a minimal native environment. No handle
-    inheritance, shell fallback, or user-controlled working directory is enabled.
+    Use only a verified absolute EXE and a minimal native environment. Only the
+    internal pipe owner may supply an explicit standard-handle list.
     """
     if os.name != "nt":
         raise OSError("Windows Job process creation is unavailable")
@@ -158,14 +166,15 @@ def create_in_job(job: WindowsJob, executable: Path, args: list[str]) -> Created
     command_buffer = ctypes.create_unicode_buffer(command)
     env_block = "\x00".join(f"{k}={v}" for k, v in sorted(env.items(), key=lambda x: x[0].upper()))
     env_buffer = ctypes.create_unicode_buffer(env_block + "\x00")
+    attribute_count = 2 if _stdio_handles is not None else 1
     size = ctypes.c_size_t()
-    if kernel.InitializeProcThreadAttributeList(None, 1, 0, ctypes.byref(size)):
+    if kernel.InitializeProcThreadAttributeList(None, attribute_count, 0, ctypes.byref(size)):
         raise OSError("unexpected attribute list sizing result")
     if ctypes.get_last_error() != _ERROR_INSUFFICIENT_BUFFER or not size.value:
         raise ctypes.WinError(ctypes.get_last_error())
     buffer = ctypes.create_string_buffer(size.value)
     attributes = ctypes.cast(buffer, ctypes.c_void_p)
-    if not kernel.InitializeProcThreadAttributeList(attributes, 1, 0, ctypes.byref(size)):
+    if not kernel.InitializeProcThreadAttributeList(attributes, attribute_count, 0, ctypes.byref(size)):
         raise ctypes.WinError(ctypes.get_last_error())
     try:
         handles = (wintypes.HANDLE * 1)(job_handle)
@@ -177,12 +186,25 @@ def create_in_job(job: WindowsJob, executable: Path, args: list[str]) -> Created
         startup = _StartupInfoEx()
         startup.StartupInfo.cb = ctypes.sizeof(startup)
         startup.lpAttributeList = attributes
+        if _stdio_handles is not None:
+            stdio = (wintypes.HANDLE * 3)(*_stdio_handles)
+            if not kernel.UpdateProcThreadAttribute(
+                attributes, 0, _HANDLE_LIST, ctypes.byref(stdio),
+                ctypes.sizeof(stdio), None, None,
+            ):
+                raise ctypes.WinError(ctypes.get_last_error())
+            startup.StartupInfo.dwFlags = _STARTF_USESTDHANDLES
+            (
+                startup.StartupInfo.hStdInput,
+                startup.StartupInfo.hStdOutput,
+                startup.StartupInfo.hStdError,
+            ) = _stdio_handles
         process = _ProcessInformation()
         flags = (
             _EXTENDED_STARTUPINFO_PRESENT | _CREATE_UNICODE_ENVIRONMENT | _CREATE_NO_WINDOW
         )
         if not kernel.CreateProcessW(
-            str(executable), command_buffer, None, None, False, flags,
+            str(executable), command_buffer, None, None, _stdio_handles is not None, flags,
             ctypes.cast(env_buffer, ctypes.c_void_p), str(cwd),
             ctypes.byref(startup), ctypes.byref(process),
         ):

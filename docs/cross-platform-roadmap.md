@@ -101,3 +101,18 @@ closed inputs. This is still an internal primitive: the existing MCP command
 engine does not call it, and stdin/stdout/stderr, cancellation and disconnect
 integration are not implemented by this slice. Do not expand remote command
 profiles until these gates pass.
+
+### Native standard streams (isolated pipe owner)
+
+The Windows launcher optionally supplies exactly three child standard handles
+using `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` and `STARTF_USESTDHANDLES`, while
+retaining the creation-time job attribute. The parent owns separate unbuffered
+binary streams and closes its copies of child handles immediately after launch.
+Tests exercise binary stdin round-trip, separate stderr, concurrent large output,
+EOF after closing the job, and pipe cleanup after failed process creation.
+
+This blocking primitive is not connected to remote requests. Its caller must
+close the job before abandoning blocked I/O. The remaining gates include a
+bounded asynchronous reader/writer adapter, cancellation and timeout integration,
+and review of temporary inheritable handles against concurrent process creation
+elsewhere in the Agent. Existing restricted command profiles are unchanged.
