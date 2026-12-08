@@ -6,6 +6,7 @@ import json
 import os
 import re
 import secrets
+import time
 from contextlib import closing
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -55,6 +56,15 @@ class BatchObservation:
     kind: str
     recorded_state: str
     observed: str
+    evidence_sha256: str | None = None
+
+
+@dataclass(frozen=True)
+class BatchReview:
+    transaction_id: str
+    review_sha256: str
+    review_json: str
+    acknowledged_at_unix: float
 
 
 def _json(value: object) -> str:
@@ -107,6 +117,12 @@ class DirectoryBatchJournal:
                     receipt TEXT,
                     PRIMARY KEY (transaction_id, ordinal)
                 );
+                CREATE TABLE IF NOT EXISTS directory_batch_review (
+                    transaction_id TEXT PRIMARY KEY,
+                    review_sha256 TEXT NOT NULL,
+                    review_json TEXT NOT NULL,
+                    acknowledged_at_unix REAL NOT NULL
+                );
             """)
 
     def begin(self, plan: Plan) -> BatchRecord:
@@ -135,7 +151,7 @@ class DirectoryBatchJournal:
             raise KeyError("directory batch not found")
         record = BatchRecord(**dict(row))
         if (
-            record.state not in {"running", "completed"}
+            record.state not in {"running", "completed", "review_acknowledged"}
             or record.operation not in {"mkdir", "copy"}
             or _digest(record.plan_json) != record.plan_sha256
         ):
@@ -195,11 +211,60 @@ class DirectoryBatchJournal:
         with closing(self.journal._connect()) as db, db:
             result = db.execute(
                 "UPDATE directory_batch_step SET state = 'recorded', receipt = ? "
-                "WHERE transaction_id = ? AND ordinal = ? AND state = 'started'",
-                (receipt, identifier, ordinal),
+                "WHERE transaction_id = ? AND ordinal = ? AND state = 'started' "
+                "AND EXISTS (SELECT 1 FROM directory_batch "
+                "WHERE transaction_id = ? AND state = 'running')",
+                (receipt, identifier, ordinal, identifier),
             )
             if result.rowcount != 1:
                 raise ValueError("directory batch step was not started")
+
+    def get_review(self, identifier: str) -> BatchReview | None:
+        self.get(identifier)
+        with closing(self.journal._connect()) as db:
+            row = db.execute(
+                "SELECT * FROM directory_batch_review WHERE transaction_id = ?", (identifier,),
+            ).fetchone()
+        if row is None:
+            return None
+        review = BatchReview(**dict(row))
+        if _digest(review.review_json) != review.review_sha256:
+            raise ValueError("invalid batch review digest")
+        return review
+
+    def acknowledge(
+        self, record: BatchRecord, steps: list[BatchStep],
+        observations: tuple[BatchObservation, ...],
+    ) -> BatchReview:
+        """Atomically close an incomplete journal for review, not as completed."""
+        if record.state != "running":
+            raise PermissionError("only an incomplete batch can be acknowledged")
+        encoded = _review_json(record, steps, observations)
+        review = BatchReview(record.transaction_id, _digest(encoded), encoded, time.time())
+        with closing(self.journal._connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT * FROM directory_batch WHERE transaction_id = ?",
+                (record.transaction_id,),
+            ).fetchone()
+            rows = db.execute(
+                "SELECT ordinal, path, kind, state, receipt FROM directory_batch_step "
+                "WHERE transaction_id = ? ORDER BY ordinal", (record.transaction_id,),
+            ).fetchall()
+            if (
+                row is None or BatchRecord(**dict(row)) != record
+                or [BatchStep(**dict(item)) for item in rows] != steps
+            ):
+                raise PermissionError("batch journal changed during review")
+            db.execute(
+                "INSERT INTO directory_batch_review VALUES (?, ?, ?, ?)",
+                tuple(asdict(review).values()),
+            )
+            db.execute(
+                "UPDATE directory_batch SET state = 'review_acknowledged' "
+                "WHERE transaction_id = ? AND state = 'running'", (record.transaction_id,),
+            )
+        return review
 
     def complete(self, identifier: str) -> None:
         with closing(self.journal._connect()) as db, db:
@@ -287,8 +352,10 @@ def inspect_directory_batch(
         raise PermissionError("directory batch root differs from configured root")
     observations = []
     for step in store.steps(identifier):
+        evidence = None
         try:
             receipt = _json(_receipt(step.path, step.kind, base))
+            evidence = _digest(receipt)
             if step.receipt is None:
                 observed = "unrecorded_present"
             else:
@@ -298,6 +365,46 @@ def inspect_directory_batch(
         except (OSError, ValueError, RuntimeError):
             observed = "unavailable"
         observations.append(BatchObservation(
-            step.ordinal, step.path, step.kind, step.state, observed,
+            step.ordinal, step.path, step.kind, step.state, observed, evidence,
         ))
     return record, tuple(observations)
+
+
+def _review_json(
+    record: BatchRecord, steps: list[BatchStep], observations: tuple[BatchObservation, ...],
+) -> str:
+    return _json({
+        "version": 1, "record": asdict(record),
+        "steps": [asdict(step) for step in steps],
+        "observations": [asdict(item) for item in observations],
+    })
+
+
+def directory_batch_review(
+    store: DirectoryBatchJournal, identifier: str, root: Path,
+) -> tuple[BatchRecord, list[BatchStep], tuple[BatchObservation, ...], str]:
+    """Capture a stable journal snapshot and fresh per-name evidence."""
+    record = store.get(identifier)
+    steps = store.steps(identifier)
+    observed_record, observations = inspect_directory_batch(store, identifier, root)
+    if (
+        observed_record != record or store.get(identifier) != record
+        or store.steps(identifier) != steps
+        or [(item.ordinal, item.path, item.kind, item.recorded_state) for item in observations]
+        != [(step.ordinal, step.path, step.kind, step.state) for step in steps]
+    ):
+        raise PermissionError("batch journal changed during inspection")
+    return record, steps, observations, _digest(_review_json(record, steps, observations))
+
+
+def acknowledge_directory_batch(
+    store: DirectoryBatchJournal, identifier: str, root: Path, *,
+    expected_review_sha256: str, exclusive_maintenance: bool = False,
+) -> BatchReview:
+    """Record operator review of an incomplete batch, without touching workspace files."""
+    if not exclusive_maintenance:
+        raise PermissionError("exclusive local maintenance is required")
+    record, steps, observations, digest = directory_batch_review(store, identifier, root)
+    if not secrets.compare_digest(expected_review_sha256, digest):
+        raise PermissionError("batch evidence changed during review")
+    return store.acknowledge(record, steps, observations)

@@ -13,6 +13,12 @@ from dataclasses import asdict
 from pathlib import Path
 
 from remote_mcp_commander.agent.file_ops import allowed_roots
+from remote_mcp_commander.agent.windows_batch_journal import (
+    BatchRecord,
+    DirectoryBatchJournal,
+    acknowledge_directory_batch,
+    directory_batch_review,
+)
 from remote_mcp_commander.agent.windows_commit_intent import (
     CommitIntentStore,
     commit_binding_sha256,
@@ -62,10 +68,17 @@ def _parser() -> argparse.ArgumentParser:
     for action in ("quarantine-inspect", "quarantine-reconcile", "quarantine-restore"):
         command = sub.add_parser(action)
         command.add_argument("transaction_id", type=_transaction_id)
+    blist = sub.add_parser("batch-list", help="List directory batch records")
+    blist.add_argument("--limit", type=int, default=100, choices=range(1, 1001))
+    for action in ("batch-inspect", "batch-acknowledge"):
+        command = sub.add_parser(action)
+        command.add_argument("transaction_id", type=_transaction_id)
     return parser
 
 
-def _root_for(record: RecoveryRecord | QuarantineRecord, roots: list[Path]) -> Path:
+def _root_for(
+    record: RecoveryRecord | QuarantineRecord | BatchRecord, roots: list[Path],
+) -> Path:
     for item in roots:
         base = resolve_existing_windows_path(str(item))
         if str(base) == record.root:
@@ -108,7 +121,7 @@ def _review(store: CommitIntentStore, record: RecoveryRecord, roots: list[Path])
     }
 
 
-def _confirm(action: str, record: RecoveryRecord | QuarantineRecord) -> None:
+def _confirm(action: str, record: RecoveryRecord | QuarantineRecord | BatchRecord) -> None:
     # A TTY is a usability check, not proof that a process is physically local.
     # Never allow a noninteractive --yes or piped confirmation.
     if not sys.stdin.isatty() or not sys.stdout.isatty():
@@ -175,6 +188,55 @@ def _dispatch_quarantine(
     else:
         raise ValueError("unsupported quarantine operation")
     _emit(asdict(result))
+
+
+def _dispatch_batch(
+    args: argparse.Namespace, store: DirectoryBatchJournal, roots: list[Path],
+) -> None:
+    if args.action == "batch-list":
+        rows = []
+        for record in store.list_records(limit=args.limit):
+            try:
+                _root_for(record, roots)
+            except (OSError, ValueError):
+                continue
+            rows.append({
+                "transaction_id": record.transaction_id, "root": record.root,
+                "operation": record.operation, "state": record.state,
+                "plan_sha256": record.plan_sha256,
+            })
+        _emit({"records": rows, "scan_limit": args.limit})
+        return
+    record = store.get(args.transaction_id)
+    root = _root_for(record, roots)
+    current, steps, observations, digest = directory_batch_review(
+        store, record.transaction_id, root,
+    )
+    if current != record:
+        raise PermissionError("batch record changed during inspection")
+    prior = store.get_review(record.transaction_id)
+    _emit({
+        "transaction": asdict(record),
+        "steps": [asdict(step) for step in steps],
+        "observations": [asdict(item) for item in observations],
+        "review_sha256": digest,
+        "previous_review": asdict(prior) if prior else None,
+        "scope": "planned names only; unexpected children and staging files not inspected",
+        "acknowledgement_only": True,
+    })
+    if args.action == "batch-inspect":
+        return
+    if args.action != "batch-acknowledge" or record.state != "running":
+        raise PermissionError("only an incomplete batch can be acknowledged")
+    _confirm("batch-acknowledge", record)
+    review = acknowledge_directory_batch(
+        store, record.transaction_id, root, expected_review_sha256=digest,
+        exclusive_maintenance=True,
+    )
+    _emit({
+        "state": "review_acknowledged", "review_sha256": review.review_sha256,
+        "filesystem_changed": False,
+    })
 
 
 def _dispatch(args: argparse.Namespace, store: CommitIntentStore, roots: list[Path]) -> None:
@@ -245,9 +307,11 @@ def main(argv: list[str] | None = None) -> int:
         if os.name != "nt":
             raise OSError("Windows recovery console is only available on native Windows")
         settings = get_settings()
-        if not (
-            settings.personal_mode and settings.windows_verified_read_enabled
-            and settings.windows_replacement_prepare_enabled
+        if not (settings.personal_mode and settings.windows_verified_read_enabled):
+            raise PermissionError("Windows personal mode and verified reads must be configured")
+        if (
+            not args.action.startswith("batch-")
+            and not settings.windows_replacement_prepare_enabled
         ):
             raise PermissionError("Windows replacement preparation must be configured")
         if args.action == "commit" and not settings.windows_commit_intent_enabled:
@@ -257,7 +321,9 @@ def main(argv: list[str] | None = None) -> int:
         if database is None:
             raise PermissionError("existing protected journal outside exported roots is required")
         journal = RecoveryJournal(database)
-        if args.action.startswith("quarantine-"):
+        if args.action.startswith("batch-"):
+            _dispatch_batch(args, DirectoryBatchJournal(journal), roots)
+        elif args.action.startswith("quarantine-"):
             _dispatch_quarantine(args, QuarantineJournal(journal), roots)
         else:
             _dispatch(args, CommitIntentStore(journal), roots)

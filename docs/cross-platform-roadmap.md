@@ -798,3 +798,21 @@ The previous local primitives remain available; the journaled entry point
 requires a protected operator database and exclusive local maintenance.
 Tests exercise ordered durable state transitions and real child exit before
 and after a directory creation or file publication, not machine power loss.
+
+### Local directory batch review console
+
+The existing Windows recovery console adds batch-list, batch-inspect and
+batch-acknowledge. Batch commands require personal mode, verified reads
+and an existing protected journal outside exported roots, independently
+of replacement preparation or remote directory-plan opt-in. Listing
+filters configured roots and is a bounded scan. Inspection binds the plan,
+journal steps, receipts and fresh per-name observation digests. It does
+not enumerate unexpected children or unpublished staging files. Interactive
+acknowledgement requires an exact transaction challenge and external
+exclusive maintenance; it rechecks evidence after confirmation and
+atomically stores a review receipt and closes an incomplete batch as
+review_acknowledged. It does not certify success or change any workspace
+file. Unrecorded artifacts remain unattributed. Acknowledged batches cannot
+advance through the journal, but the console cannot stop a concurrent
+native call already in progress. No replay, automatic rollback, deletion,
+remote dispatch or execution authorization is introduced.
