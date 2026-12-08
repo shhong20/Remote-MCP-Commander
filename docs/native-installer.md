@@ -197,3 +197,18 @@ The separate probe-gateway-health command takes only --agent-id and
 Agent token. This establishes health reachability only, not Agent login or
 WebSocket authentication. CI uses an in-process ASGI Gateway and mock HTTP
 responses, not an operational Gateway. Activation remains blocked.
+
+## Disabled autostart definition preview
+
+remote-mcp-install preview-autostart --directory ABSOLUTE_CANDIDATE
+--config-directory ABSOLUTE_CONFIG_DIRECTORY returns a JSON review definition
+and SHA-256 for the current native platform. The renderer uses a fixed
+candidate Python invocation, separate configuration directory and no inline
+credentials. Windows XML uses the current user SID, InteractiveToken and
+LeastPrivilege, with both task and logon trigger disabled; macOS plist is
+Disabled with RunAtLoad and KeepAlive false; the systemd user unit omits the
+Install section and refuses manual start. No definition is written, registered
+or activated. These are not installation-ready service definitions. The
+current Agent can read ambient settings and .env; a dedicated isolated
+configuration launch contract and native parser/registration qualification
+are required before enabling any definition.

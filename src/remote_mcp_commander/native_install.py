@@ -157,7 +157,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "command", choices=(
             "plan", "prepare-credentials", "stage-runtime", "install-candidate", "audit-candidate",
-            "activation-preflight", "probe-gateway-health",
+            "activation-preflight", "probe-gateway-health", "preview-autostart",
         ),
     )
     parser.add_argument("--directory", type=Path)
@@ -171,7 +171,27 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--gateway-ws")
     parser.add_argument("--expected-base-sha256")
     parser.add_argument("--expected-launcher-sha256")
+    parser.add_argument("--config-directory")
     args = parser.parse_args(argv)
+    if args.command == "preview-autostart":
+        from remote_mcp_commander.native_autostart import native_autostart_preview
+
+        if args.directory is None or args.config_directory is None or any(
+            item is not None for item in (
+                args.runtime_bundle, args.package_bundle, args.trusted_package_keys,
+                args.trusted_runtime_keys, args.credential, args.agent_id, args.gateway_ws,
+                args.expected_inventory_sha256, args.expected_base_sha256,
+                args.expected_launcher_sha256,
+            )
+        ):
+            parser.error("preview-autostart requires only directory and config-directory")
+        result = native_autostart_preview(
+            candidate=str(args.directory), config_directory=args.config_directory,
+        )
+        print(json.dumps(result, sort_keys=True))
+        return 0 if result["ok"] else 1
+    if args.config_directory is not None:
+        parser.error("config-directory requires preview-autostart")
     if args.command == "probe-gateway-health":
         import asyncio
 
