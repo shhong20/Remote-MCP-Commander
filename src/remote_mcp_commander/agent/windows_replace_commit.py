@@ -166,7 +166,11 @@ def commit_local_replacement(
             if observed != ReplacementInspection(
                 "replacement", "original", "missing", "original",
             ):
-                raise PermissionError("replacement result requires manual review")
+                raise PermissionError(
+                    "replacement result requires manual review: "
+                    f"original={observed.original}, recovery={observed.recovery}, "
+                    f"candidate={observed.candidate}, native_backup={observed.native_backup}"
+                )
             journal.advance(transaction_id, "replace_started", "replaced")
             return observed
         except BaseException:
