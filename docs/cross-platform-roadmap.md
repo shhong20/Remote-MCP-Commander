@@ -354,3 +354,18 @@ Larger streaming downloads require a separate native handle lifecycle design.
 The same protected-root and non-atomic traversal limitations remain. No release
 or configuration changes. Tests cover byte integrity, source replacement after
 capture, chunking, close, scope, hardlinks and oversized files.
+
+### Windows hybrid streaming downloads
+
+Verified downloads retain the small snapshot path (up to 16 MiB, 64 MiB retained
+budget). Larger files or exhausted snapshot budgets use a live verified native
+handle, bounded by the configured transfer maximum (default 256 MiB, protocol
+maximum 1 GiB). Start computes a full SHA-256 and 256 KiB block hashes with
+bounded working memory and a cooperative 90-second hashing deadline. Each page
+checks the original handle identity and path before and after reading, verifies
+all touched block hashes, and invalidates the session on failure. Live handles
+deny write/delete sharing and close on expiry, explicit close and disconnect.
+The owner serializes access and waits for an in-flight worker on cancellation;
+this is not a hard syscall timeout. Unlike small snapshots, streaming may hold
+source files open and fail if metadata changes. No upload capability is added.
+Protected roots and the existing traversal limitations remain applicable.

@@ -17,9 +17,14 @@ from remote_mcp_commander.agent.file_ops import (
     resolve_windows_read_root,
     secrets_match,
 )
+from remote_mcp_commander.agent.windows_directory_handles import verified_file_info
 from remote_mcp_commander.agent.windows_file_handles import (
     MAX_DOWNLOAD_SNAPSHOT_BYTES,
     read_verified_download_snapshot,
+)
+from remote_mcp_commander.agent.windows_stream_download import (
+    MAX_STREAM_BYTES,
+    WindowsStreamDownload,
 )
 from remote_mcp_commander.protocol import (
     DownloadChunkResult,
@@ -78,12 +83,46 @@ class _WindowsDownloadSession:
     served: int
     deadline: float
     expires_at: datetime
+    stream: WindowsStreamDownload | None = None
 
 
-def _prepare_windows_download(raw: str, roots: list[Path], max_bytes: int):
-    return read_verified_download_snapshot(
-        raw, resolve_windows_read_root(raw, roots), max_file_bytes=max_bytes,
+def _prepare_windows_download(
+    raw: str, roots: list[Path], max_bytes: int, snapshot_allowance: int,
+):
+    root = resolve_windows_read_root(raw, roots)
+    info = verified_file_info("download", raw, [root])
+    if info.kind != "file" or info.size is None or info.size > max_bytes:
+        raise ValueError("file exceeds transfer size limit or is not regular")
+    if snapshot_allowance > 0 and info.size <= snapshot_allowance:
+        return read_verified_download_snapshot(raw, root, max_file_bytes=snapshot_allowance)
+    return WindowsStreamDownload(raw, root, max_bytes=max_bytes)
+
+
+async def _prepare_native_download(raw: str, roots: list[Path], limit: int, allowance: int):
+    # Do not abandon an owned handle when to_thread is cancelled.
+    task = asyncio.create_task(
+        asyncio.to_thread(_prepare_windows_download, raw, roots, limit, allowance)
     )
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        try:
+            result = await task
+            if isinstance(result, WindowsStreamDownload):
+                result.close()
+        except (OSError, ValueError):
+            pass
+        raise
+
+
+async def _read_native_stream(stream: WindowsStreamDownload, offset: int, length: int) -> bytes:
+    task = asyncio.create_task(asyncio.to_thread(stream.read, offset, length))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        # Wait for the in-flight read before allowing session close.
+        await asyncio.gather(task, return_exceptions=True)
+        raise
 
 
 def _fingerprint(info: os.stat_result) -> tuple[int, int, int, int, int]:
@@ -357,6 +396,12 @@ class FileTransferManager:
     ) -> None:
         if isinstance(session, _WindowsDownloadSession):
             session.data = b""
+            if session.stream is not None:
+                try:
+                    session.stream.close()
+                except OSError:
+                    pass
+                session.stream = None
             return
         if session.fd >= 0:
             try:
@@ -577,30 +622,32 @@ class FileTransferManager:
                     if not self.windows_read_enabled:
                         raise PermissionError("Windows verified downloads are disabled")
                     used = sum(
-                        item.size for item in self._sessions.values()
+                        len(item.data) for item in self._sessions.values()
                         if isinstance(item, _WindowsDownloadSession)
                     )
-                    allowance = min(
-                        self.max_bytes, MAX_DOWNLOAD_SNAPSHOT_BYTES,
-                        _WINDOWS_SNAPSHOT_BUDGET - used,
-                    )
-                    if allowance <= 0:
-                        raise ValueError("Windows download snapshot budget exhausted")
-                    snapshot = await asyncio.to_thread(
-                        _prepare_windows_download, path, self.roots, allowance,
-                    )
-                    if not snapshot.eof:
-                        raise ValueError("incomplete native download snapshot")
+                    limit = min(self.max_bytes, MAX_STREAM_BYTES)
+                    allowance = min(limit, MAX_DOWNLOAD_SNAPSHOT_BYTES,
+                                    _WINDOWS_SNAPSHOT_BUDGET - used)
+                    prepared = await _prepare_native_download(path, self.roots, limit, allowance)
                     deadline, expires_at = _expiry(self.ttl_s)
-                    native = _WindowsDownloadSession(
-                        session_id=session_id, path=Path(snapshot.path),
-                        data=snapshot.data, size=snapshot.identity.size,
-                        sha256=snapshot.sha256, served=0,
-                        deadline=deadline, expires_at=expires_at,
-                    )
+                    if isinstance(prepared, WindowsStreamDownload):
+                        native = _WindowsDownloadSession(
+                            session_id=session_id, path=prepared.path, data=b"",
+                            size=prepared.size, sha256=prepared.sha256, served=0,
+                            deadline=deadline, expires_at=expires_at, stream=prepared,
+                        )
+                    else:
+                        if not prepared.eof:
+                            raise ValueError("incomplete native download snapshot")
+                        native = _WindowsDownloadSession(
+                            session_id=session_id, path=Path(prepared.path),
+                            data=prepared.data, size=prepared.identity.size,
+                            sha256=prepared.sha256, served=0,
+                            deadline=deadline, expires_at=expires_at,
+                        )
                     self._sessions[session_id] = native
                     return DownloadStartResult(
-                        request_id=request_id, session_id=session_id, path=snapshot.path,
+                        request_id=request_id, session_id=session_id, path=str(native.path),
                         size=native.size, sha256=native.sha256, expires_at=expires_at,
                         chunk_size=TRANSFER_CHUNK_BYTES,
                     )
@@ -658,7 +705,10 @@ class FileTransferManager:
                 if isinstance(session, _WindowsDownloadSession):
                     if offset < 0 or max_bytes < 1:
                         raise ValueError("invalid native download chunk bounds")
-                    data = session.data[offset:offset + length]
+                    if session.stream is None:
+                        data = session.data[offset:offset + length]
+                    else:
+                        data = await _read_native_stream(session.stream, offset, length)
                 else:
                     data = await asyncio.to_thread(
                         _verified_download_read, session, offset, length,
@@ -678,6 +728,9 @@ class FileTransferManager:
                     expires_at=session.expires_at,
                 )
             except (OSError, PermissionError, ValueError) as exc:
+                if isinstance(session, _WindowsDownloadSession) and session.stream is not None:
+                    self._sessions.pop(session_id, None)
+                    self._close_session(session)
                 return DownloadChunkResult(
                     request_id=request_id, session_id=session_id, size=session.size,
                     offset=offset, rejected=True, error=str(exc),

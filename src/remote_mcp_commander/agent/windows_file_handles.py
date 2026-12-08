@@ -176,9 +176,9 @@ def read_verified_download_snapshot(
     )
 
 
-def _read_verified(
-    raw: str, root: Path, *, max_bytes: int, max_file_bytes: int, offset: int,
-) -> VerifiedRead:
+@contextmanager
+def open_verified_file(raw: str, root: Path):
+    """Own both checked handles until the caller exits."""
     kernel = _kernel32()
     base = resolve_existing_windows_path(str(root))
     candidate = resolve_existing_windows_path(raw)
@@ -204,23 +204,31 @@ def _read_verified(
                 or before.links != 1
             ):
                 raise PermissionError("file handle is outside the verified single-link scope")
-            if before.size > max_file_bytes:
-                raise ValueError("file exceeds size limit")
-            if offset > before.size:
-                raise ValueError("offset exceeds file size")
-            # Hash and page the same bounded snapshot, never reopen by path.
-            data = _read_prefix(kernel, file_handle, before.size)
-            if len(data) != before.size:
-                raise PermissionError("file size changed during read")
-            after = _identity(kernel, file_handle)
-            if (
-                after != before or _final_path(kernel, file_handle).parts != path.parts
-                or _identity(kernel, root_handle) != root_info
-                or _final_path(kernel, root_handle).parts != root_path.parts
-            ):
-                raise PermissionError("file or root changed during read")
-            page = data[offset:offset + max_bytes]
-            return VerifiedRead(
-                str(path), after, page, offset + len(page) >= after.size,
-                hashlib.sha256(data).hexdigest(),
-            )
+            def revalidate() -> None:
+                after = _identity(kernel, file_handle)
+                if (
+                    after != before or _final_path(kernel, file_handle).parts != path.parts
+                    or _identity(kernel, root_handle) != root_info
+                    or _final_path(kernel, root_handle).parts != root_path.parts
+                ):
+                    raise PermissionError("file or root changed during read")
+            yield kernel, file_handle, path, before, revalidate
+
+
+def _read_verified(
+    raw: str, root: Path, *, max_bytes: int, max_file_bytes: int, offset: int,
+) -> VerifiedRead:
+    with open_verified_file(raw, root) as (kernel, handle, path, before, revalidate):
+        if before.size > max_file_bytes:
+            raise ValueError("file exceeds size limit")
+        if offset > before.size:
+            raise ValueError("offset exceeds file size")
+        data = _read_prefix(kernel, handle, before.size)
+        if len(data) != before.size:
+            raise PermissionError("file size changed during read")
+        revalidate()
+        page = data[offset:offset + max_bytes]
+        return VerifiedRead(
+            str(path), before, page, offset + len(page) >= before.size,
+            hashlib.sha256(data).hexdigest(),
+        )

@@ -94,7 +94,7 @@ async def test_download_denies_oversize_hardlink_and_upload(tmp_path: Path) -> N
     with large.open("wb") as stream:
         stream.truncate(MAX_DOWNLOAD_SNAPSHOT_BYTES + 1)
     manager = FileTransferManager(
-        roots=[root], max_bytes=64 * 1048576, ttl_s=60, max_active=2,
+        roots=[root], max_bytes=16 * 1048576, ttl_s=60, max_active=2,
         windows_read_enabled=True,
     )
     try:
