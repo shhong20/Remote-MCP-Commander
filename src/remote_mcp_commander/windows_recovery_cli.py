@@ -24,6 +24,12 @@ from remote_mcp_commander.agent.windows_commit_intent import (
     commit_binding_sha256,
     execute_reviewed_commit,
 )
+from remote_mcp_commander.agent.windows_directory_intent import (
+    DirectoryIntent,
+    DirectoryIntentStore,
+    execute_reviewed_directory_intent,
+    review_directory_intent,
+)
 from remote_mcp_commander.agent.windows_interrupted_recovery import acknowledge_interruption
 from remote_mcp_commander.agent.windows_paths import resolve_existing_windows_path
 from remote_mcp_commander.agent.windows_quarantine import (
@@ -73,11 +79,17 @@ def _parser() -> argparse.ArgumentParser:
     for action in ("batch-inspect", "batch-acknowledge"):
         command = sub.add_parser(action)
         command.add_argument("transaction_id", type=_transaction_id)
+    ilist = sub.add_parser("batch-intent-list", help="List approved directory intents")
+    ilist.add_argument("--limit", type=int, default=100, choices=range(1, 1001))
+    for action in ("batch-intent-inspect", "batch-execute"):
+        command = sub.add_parser(action)
+        command.add_argument("transaction_id", type=_transaction_id)
     return parser
 
 
 def _root_for(
-    record: RecoveryRecord | QuarantineRecord | BatchRecord, roots: list[Path],
+    record: RecoveryRecord | QuarantineRecord | BatchRecord | DirectoryIntent,
+    roots: list[Path],
 ) -> Path:
     for item in roots:
         base = resolve_existing_windows_path(str(item))
@@ -121,7 +133,9 @@ def _review(store: CommitIntentStore, record: RecoveryRecord, roots: list[Path])
     }
 
 
-def _confirm(action: str, record: RecoveryRecord | QuarantineRecord | BatchRecord) -> None:
+def _confirm(
+    action: str, record: RecoveryRecord | QuarantineRecord | BatchRecord | DirectoryIntent,
+) -> None:
     # A TTY is a usability check, not proof that a process is physically local.
     # Never allow a noninteractive --yes or piped confirmation.
     if not sys.stdin.isatty() or not sys.stdout.isatty():
@@ -188,6 +202,40 @@ def _dispatch_quarantine(
     else:
         raise ValueError("unsupported quarantine operation")
     _emit(asdict(result))
+
+
+def _dispatch_directory_intent(
+    args: argparse.Namespace, store: DirectoryIntentStore, roots: list[Path],
+) -> None:
+    if args.action == "batch-intent-list":
+        rows = []
+        for intent in store.list_records(limit=args.limit):
+            try:
+                _root_for(intent, roots)
+            except (OSError, ValueError):
+                continue
+            rows.append(asdict(intent))
+        _emit({"records": rows, "scan_limit": args.limit})
+        return
+    intent = store.get(args.transaction_id)
+    _root_for(intent, roots)
+    if args.action == "batch-intent-inspect":
+        _emit(asdict(intent))
+        return
+    if args.action != "batch-execute":
+        raise ValueError("unsupported directory intent operation")
+    current, _, plan = review_directory_intent(store, intent.transaction_id, roots)
+    if current != intent:
+        raise PermissionError("directory intent changed during review")
+    _emit({"intent": asdict(intent), "plan": asdict(plan)})
+    _confirm("batch-execute", intent)
+    if store.get(intent.transaction_id) != intent:
+        raise PermissionError("directory intent changed during confirmation")
+    batch = execute_reviewed_directory_intent(
+        store, intent.transaction_id, roots,
+        confirmed_sha256=intent.plan_sha256, exclusive_maintenance=True,
+    )
+    _emit({"transaction_id": batch.transaction_id, "state": batch.state})
 
 
 def _dispatch_batch(
@@ -316,12 +364,18 @@ def main(argv: list[str] | None = None) -> int:
             raise PermissionError("Windows replacement preparation must be configured")
         if args.action == "commit" and not settings.windows_commit_intent_enabled:
             raise PermissionError("commit intent is disabled in local settings")
+        if args.action == "batch-execute" and not (
+            settings.windows_directory_plan_enabled and settings.windows_directory_intent_enabled
+        ):
+            raise PermissionError("directory execution intent is disabled in local settings")
         roots = allowed_roots(settings.allowed_roots)
         database = configured_recovery_journal_path(settings.windows_recovery_journal_path, roots)
         if database is None:
             raise PermissionError("existing protected journal outside exported roots is required")
         journal = RecoveryJournal(database)
-        if args.action.startswith("batch-"):
+        if args.action.startswith("batch-intent-") or args.action == "batch-execute":
+            _dispatch_directory_intent(args, DirectoryIntentStore(journal), roots)
+        elif args.action.startswith("batch-"):
             _dispatch_batch(args, DirectoryBatchJournal(journal), roots)
         elif args.action.startswith("quarantine-"):
             _dispatch_quarantine(args, QuarantineJournal(journal), roots)

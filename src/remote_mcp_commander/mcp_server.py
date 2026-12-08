@@ -114,6 +114,8 @@ from remote_mcp_commander.protocol import (
     UploadFinishResult,
     UploadStartResult,
     UsageStatsResult,
+    WindowsDirectoryIntentBody,
+    WindowsDirectoryIntentResult,
     WindowsDirectoryPlanBody,
     WindowsDirectoryPlanResult,
 )
@@ -1092,6 +1094,23 @@ def build_mcp(settings: Settings) -> MCPServer:
         return await GatewayClient(settings).request_file_replacement_commit_intent(
             agent_id, body,
         )
+
+    @server.tool()
+    async def request_windows_directory_intent(
+        agent_id: str,
+        operation: Literal["mkdir", "copy"],
+        path: Annotated[str, Field(min_length=1, max_length=4096)],
+        plan_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")],
+        approval_id: str,
+        approval_secret: str,
+        destination: Annotated[str, Field(min_length=1, max_length=4096)] | None = None,
+    ) -> WindowsDirectoryIntentResult:
+        """Record a one-use approved plan for local review; never execute a remote mutation."""
+        body = WindowsDirectoryIntentBody(
+            operation=operation, path=path, destination=destination, plan_sha256=plan_sha256,
+            approval_id=approval_id, approval_secret=approval_secret,
+        )
+        return await GatewayClient(settings).request_windows_directory_intent(agent_id, body)
 
     @server.tool()
     async def plan_windows_directory(

@@ -61,6 +61,10 @@ from remote_mcp_commander.agent.system_ops import (
 from remote_mcp_commander.agent.transfer_ops import FileTransferManager
 from remote_mcp_commander.agent.tree_ops import inspect_tree, mutate_tree
 from remote_mcp_commander.agent.windows_commit_intent import CommitIntentStore
+from remote_mcp_commander.agent.windows_directory_intent import (
+    DirectoryIntentStore,
+    record_directory_intent,
+)
 from remote_mcp_commander.agent.windows_directory_remote import plan_windows_directory
 from remote_mcp_commander.agent.windows_recovery_journal import RecoveryJournal
 from remote_mcp_commander.agent.windows_remote_prepare import (
@@ -149,6 +153,7 @@ from remote_mcp_commander.protocol import (
     UploadChunkRequest,
     UploadFinishRequest,
     UploadStartRequest,
+    WindowsDirectoryIntentRequest,
     WindowsDirectoryPlanRequest,
     XlsxRangeEditRequest,
 )
@@ -168,6 +173,7 @@ async def agent_loop() -> None:
     roots = allowed_roots(settings.allowed_roots)
     recovery_journal = None
     commit_intent_store = None
+    directory_intent_store = None
     if settings.personal_mode and settings.windows_verified_read_enabled and (
         settings.windows_replacement_prepare_enabled
     ):
@@ -183,6 +189,17 @@ async def agent_loop() -> None:
             commit_intent_store = CommitIntentStore(recovery_journal)
         except (OSError, ValueError, sqlite3.Error):
             commit_intent_store = None
+
+    if (
+        settings.personal_mode and settings.windows_verified_read_enabled
+        and settings.windows_directory_plan_enabled and settings.windows_directory_intent_enabled
+    ):
+        database = configured_recovery_journal_path(settings.windows_recovery_journal_path, roots)
+        if database is not None:
+            try:
+                directory_intent_store = DirectoryIntentStore(RecoveryJournal(database))
+            except (OSError, ValueError, sqlite3.Error):
+                directory_intent_store = None
 
     while True:
         try:
@@ -253,6 +270,10 @@ async def agent_loop() -> None:
                     capabilities = [
                         cap for cap in capabilities if cap != "file.replacement.commit_intent"
                     ]
+                if directory_intent_store is None:
+                    capabilities = [
+                        cap for cap in capabilities if cap != "filesystem.windows_directory_intent"
+                    ]
                 hello = AgentHello(
                     agent_id=settings.agent_id,
                     hostname=socket.gethostname(),
@@ -275,6 +296,7 @@ async def agent_loop() -> None:
                             verified_read_enabled=settings.windows_verified_read_enabled,
                             replacement_prepare_enabled=(recovery_journal is not None),
                             commit_intent_enabled=(commit_intent_store is not None),
+                            directory_intent_enabled=(directory_intent_store is not None),
                             directory_plan_enabled=(
                                 settings.windows_directory_plan_enabled and settings.personal_mode
                             ),
@@ -630,6 +652,16 @@ async def agent_loop() -> None:
                             result = await asyncio.to_thread(
                                 record_remote_commit_intent, request, roots=roots,
                                 store=commit_intent_store, enabled=commit_intent_store is not None,
+                            )
+                            await websocket.send(result.model_dump_json())
+                            continue
+
+                        if message_type == "directory_windows_intent_request":
+                            request = WindowsDirectoryIntentRequest.model_validate(payload)
+                            result = await asyncio.to_thread(
+                                record_directory_intent, request, roots=roots,
+                                store=directory_intent_store,
+                                enabled=directory_intent_store is not None,
                             )
                             await websocket.send(result.model_dump_json())
                             continue

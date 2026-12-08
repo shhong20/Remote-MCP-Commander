@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     windows_tool_registry_json: str = "{}"
     windows_verified_read_enabled: bool = False
     windows_directory_plan_enabled: bool = False
+    windows_directory_intent_enabled: bool = False
     windows_approved_upload_enabled: bool = False
     windows_replacement_prepare_enabled: bool = False
     windows_commit_intent_enabled: bool = False

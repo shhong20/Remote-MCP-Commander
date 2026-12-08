@@ -816,3 +816,22 @@ file. Unrecorded artifacts remain unattributed. Acknowledged batches cannot
 advance through the journal, but the console cannot stop a concurrent
 native call already in progress. No replay, automatic rollback, deletion,
 remote dispatch or execution authorization is introduced.
+
+### Approved directory intent and local-only journaled execution
+
+An independent default-off windows_directory_intent_enabled setting
+requires verified reads, directory planning, personal mode, allowed roots
+and an existing protected recovery database. Gateway approval operation
+filesystem.windows_directory.intent binds the plan digest to the target
+directory-intent-sha256:<digest> using the existing admin-issued single-use
+approval store and required audit. The MCP request_windows_directory_intent
+tool records only an expiring (300-second) intent after regenerating the
+native plan. The Agent never dispatches execution; approval secrets never
+reach it. The existing local recovery CLI adds batch-intent-list,
+batch-intent-inspect and batch-execute. Execution requires interactive
+transaction confirmation, external exclusive maintenance, fresh matching
+plan and a durable one-use claim. Intent and batch share a transaction ID.
+A crash after claim before the batch journal starts leaves a consumed intent;
+no automatic rearm or replay. Actual mutation remains local-only and
+create-only, not a general remote write facility. Inspect the local journal
+after uncertain results. Protected roots and operator ACLs remain required.

@@ -9,10 +9,34 @@ from pathlib import Path
 
 from remote_mcp_commander.agent.file_ops import resolve_windows_read_root
 from remote_mcp_commander.agent.windows_directory_batch import (
+    DirectoryPathPlan,
+    TreeCopyPlan,
     plan_directory_path,
     plan_tree_copy,
 )
 from remote_mcp_commander.protocol import WindowsDirectoryPlanRequest, WindowsDirectoryPlanResult
+
+
+def resolve_directory_plan(
+    operation: str, path: str, destination: str | None, roots: list[Path],
+) -> tuple[Path, DirectoryPathPlan | TreeCopyPlan]:
+    root = resolve_windows_read_root(path, roots)
+    if operation == "mkdir" and destination is None:
+        return root, plan_directory_path(path, root)
+    if operation != "copy" or destination is None:
+        raise ValueError("invalid directory plan operation")
+    destination_root = resolve_windows_read_root(destination, roots)
+    if destination_root.parts != root.parts:
+        raise PermissionError("cross-root copy is not supported")
+    return root, plan_tree_copy(path, destination, root)
+
+
+def directory_plan_digest(operation: str, plan: DirectoryPathPlan | TreeCopyPlan) -> str:
+    encoded = json.dumps(
+        {"version": 1, "operation": operation, "plan": asdict(plan)},
+        sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+    ).encode("ascii")
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def plan_windows_directory(
@@ -27,29 +51,18 @@ def plan_windows_directory(
             **fields, rejected=True, error="Windows directory planning unavailable",
         )
     try:
-        root = resolve_windows_read_root(request.path, roots)
-        if request.operation == "mkdir":
-            plan = plan_directory_path(request.path, root)
+        _, plan = resolve_directory_plan(
+            request.operation, request.path, request.destination, roots,
+        )
+        if isinstance(plan, DirectoryPathPlan):
             directories = len(plan.missing)
             files = total = 0
         else:
-            if request.destination is None:
-                raise ValueError("copy destination required")
-            destination_root = resolve_windows_read_root(request.destination, roots)
-            if destination_root.parts != root.parts:
-                raise PermissionError("cross-root copy is not supported")
-            plan = plan_tree_copy(request.path, request.destination, root)
             directories = sum(item.kind == "directory" for item in plan.entries)
             files = sum(item.kind == "file" for item in plan.entries)
             total = plan.total_bytes
-        # Domain-separated digest binds the complete native plan, not just
-        # the counts. It is an observation, never an authorization token.
-        encoded = json.dumps(
-            {"version": 1, "operation": request.operation, "plan": asdict(plan)},
-            sort_keys=True, separators=(",", ":"), ensure_ascii=True,
-        ).encode("ascii")
         return WindowsDirectoryPlanResult(
-            **fields, plan_sha256=hashlib.sha256(encoded).hexdigest(),
+            **fields, plan_sha256=directory_plan_digest(request.operation, plan),
             directory_count=directories, file_count=files, total_bytes=total,
         )
     except (OSError, ValueError):

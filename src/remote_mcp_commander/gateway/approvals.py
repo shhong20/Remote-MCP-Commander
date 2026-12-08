@@ -41,6 +41,10 @@ def replacement_commit_approval_target(binding_sha256: str) -> str:
     return "replacement-commit-sha256:" + binding_sha256
 
 
+def directory_intent_approval_target(plan_sha256: str) -> str:
+    return "directory-intent-sha256:" + plan_sha256
+
+
 class ApprovalError(ValueError):
     pass
 

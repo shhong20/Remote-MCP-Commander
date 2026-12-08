@@ -32,6 +32,7 @@ from remote_mcp_commander.config import Settings, apply_operator_overrides, get_
 from remote_mcp_commander.gateway.approvals import (
     ApprovalError,
     ApprovalStore,
+    directory_intent_approval_target,
     replacement_commit_approval_target,
     replacement_prepare_approval_target,
     upload_create_approval_target,
@@ -269,6 +270,9 @@ from remote_mcp_commander.protocol import (
     UploadStartRequest,
     UploadStartResult,
     UsageStatsResult,
+    WindowsDirectoryIntentBody,
+    WindowsDirectoryIntentRequest,
+    WindowsDirectoryIntentResult,
     WindowsDirectoryPlanBody,
     WindowsDirectoryPlanRequest,
     WindowsDirectoryPlanResult,
@@ -291,6 +295,7 @@ AgentReply = (
     | ReplacementCommitIntentResult
     | ReplacementStatusResult
     | WindowsDirectoryPlanResult
+    | WindowsDirectoryIntentResult
     | UploadChunkResult
     | UploadFinishResult
     | DownloadStartResult
@@ -455,6 +460,8 @@ def validate_command_session_id(session_id: str) -> None:
 def validate_approval_target(operation: str, target: str) -> None:
     if operation == "process.terminate" or operation.startswith("process.signal."):
         valid = PROCESS_APPROVAL_TARGET_RE.fullmatch(target) is not None
+    elif operation == "filesystem.windows_directory.intent":
+        valid = re.fullmatch(r"directory-intent-sha256:[a-f0-9]{64}", target) is not None
     elif operation == "file.replacement.commit":
         valid = re.fullmatch(r"replacement-commit-sha256:[a-f0-9]{64}", target) is not None
     elif operation == "file.replacement.prepare":
@@ -2542,6 +2549,65 @@ async def get_file_replacement_status(
 
 
 @app.post(
+    "/api/v1/agents/{agent_id}/directories/windows/intent",
+    dependencies=[Depends(require_control_token)],
+)
+async def request_windows_directory_intent(
+    agent_id: str, body: WindowsDirectoryIntentBody, settings: SettingsDep,
+) -> WindowsDirectoryIntentResult:
+    if not settings.personal_mode:
+        raise HTTPException(status_code=403, detail="directory intent requires personal mode")
+    connection = connections.get(agent_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="agent not connected")
+    require_agent_capability(connection, "filesystem.windows_directory_intent")
+    target = directory_intent_approval_target(body.plan_sha256)
+    try:
+        grant = await approval_store().consume(
+            approval_id=body.approval_id, secret=body.approval_secret, agent_id=agent_id,
+            operation="filesystem.windows_directory.intent", target=target,
+        )
+    except ApprovalError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    audit_required(
+        "approval_consumed", approval_id=grant.approval_id, agent_id=agent_id,
+        operation=grant.operation, target=grant.target,
+    )
+    request_id = uuid.uuid4().hex
+    future = pending_request(connection, request_id)
+    try:
+        request = WindowsDirectoryIntentRequest(
+            request_id=request_id, operation=body.operation, path=body.path,
+            destination=body.destination, plan_sha256=body.plan_sha256, approved_intent=True,
+        )
+        await connection.websocket.send_text(request.model_dump_json())
+        reply = await asyncio.wait_for(future, timeout=settings.transfer_request_timeout_s)
+        if not isinstance(reply, WindowsDirectoryIntentResult) or (
+            reply.request_id != request_id
+            or (reply.recorded and (
+                reply.rejected or reply.intent_id != request_id
+                or reply.plan_sha256 != body.plan_sha256 or reply.expires_at is None
+            ))
+        ):
+            raise HTTPException(status_code=502, detail="unexpected agent response")
+        audit(
+            "windows_directory_intent_recorded", agent_id=agent_id,
+            intent_id=reply.intent_id, recorded=reply.recorded, rejected=reply.rejected,
+        )
+        return reply
+    except TimeoutError as exc:
+        raise HTTPException(
+            status_code=504, detail="intent outcome uncertain; inspect local journal",
+        ) from exc
+    except ConnectionError as exc:
+        raise HTTPException(
+            status_code=503, detail="agent disconnected; inspect local journal",
+        ) from exc
+    finally:
+        connection.pending.pop(request_id, None)
+
+
+@app.post(
     "/api/v1/agents/{agent_id}/files/replacement/commit-intent",
     dependencies=[Depends(require_control_token)],
 )
@@ -4033,6 +4099,8 @@ async def agent_socket(websocket: WebSocket, agent_id: str) -> None:
                 reply = BinaryWriteResult.model_validate(payload)
             elif message_type == "file_replacement_commit_intent_result":
                 reply = ReplacementCommitIntentResult.model_validate(payload)
+            elif message_type == "directory_windows_intent_result":
+                reply = WindowsDirectoryIntentResult.model_validate(payload)
             elif message_type == "directory_windows_plan_result":
                 reply = WindowsDirectoryPlanResult.model_validate(payload)
             elif message_type == "file_replacement_status_result":

@@ -45,11 +45,18 @@ def native_file_request_allowed(
     replacement_prepare_enabled: bool = False,
     commit_intent_enabled: bool = False,
     directory_plan_enabled: bool = False,
+    directory_intent_enabled: bool = False,
 ) -> bool:
     if message_type.startswith("directory_windows_"):
         return (
             family == "windows" and verified_read_enabled and directory_plan_enabled
-            and message_type == "directory_windows_plan_request"
+            and (
+                message_type == "directory_windows_plan_request"
+                or (
+                    directory_intent_enabled
+                    and message_type == "directory_windows_intent_request"
+                )
+            )
         )
     if message_type.startswith("file_replacement_"):
         return (
@@ -153,6 +160,12 @@ def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
         and settings.windows_directory_plan_enabled and settings.personal_mode
     ):
         capabilities.add("filesystem.windows_directory_plan")
+        if (
+            settings.windows_directory_intent_enabled
+            and configured_recovery_journal_path(settings.windows_recovery_journal_path, roots)
+            is not None
+        ):
+            capabilities.add("filesystem.windows_directory_intent")
 
     if roots and adapter.family != "windows":
         capabilities.update(

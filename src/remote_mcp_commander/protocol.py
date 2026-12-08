@@ -503,6 +503,30 @@ class WindowsDirectoryPlanResult(BaseModel):
     error: str = ""
 
 
+class WindowsDirectoryIntentBody(WindowsDirectoryPlanBody):
+    plan_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    approval_id: str = Field(min_length=8, max_length=256)
+    approval_secret: str = Field(min_length=16, max_length=512)
+
+
+class WindowsDirectoryIntentRequest(WindowsDirectoryPlanBody):
+    type: Literal["directory_windows_intent_request"] = "directory_windows_intent_request"
+    request_id: str
+    plan_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    approved_intent: bool = False
+
+
+class WindowsDirectoryIntentResult(BaseModel):
+    type: Literal["directory_windows_intent_result"] = "directory_windows_intent_result"
+    request_id: str
+    intent_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    plan_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    expires_at: float | None = None
+    recorded: bool = False
+    rejected: bool = False
+    error: str = ""
+
+
 class ReplacementStatusRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     type: Literal["file_replacement_status_request"] = "file_replacement_status_request"
@@ -1809,6 +1833,7 @@ MutationOperation = Literal[
     "file.upload.create",
     "file.replacement.prepare",
     "file.replacement.commit",
+    "filesystem.windows_directory.intent",
     "process.terminate",
     "process.signal.term",
     "process.signal.kill",

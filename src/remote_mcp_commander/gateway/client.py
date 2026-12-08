@@ -91,6 +91,8 @@ from remote_mcp_commander.protocol import (
     UploadFinishResult,
     UploadStartResult,
     UsageStatsResult,
+    WindowsDirectoryIntentBody,
+    WindowsDirectoryIntentResult,
     WindowsDirectoryPlanBody,
     WindowsDirectoryPlanResult,
     XlsxRangeEditBody,
@@ -804,6 +806,15 @@ class GatewayClient:
             json_body=body.model_dump(), timeout_s=self.settings.transfer_request_timeout_s,
         )
         return ReplacementCommitIntentResult.model_validate(payload)
+
+    async def request_windows_directory_intent(
+        self, agent_id: str, body: WindowsDirectoryIntentBody,
+    ) -> WindowsDirectoryIntentResult:
+        payload = await self._request(
+            "POST", f"/api/v1/agents/{agent_id}/directories/windows/intent",
+            json_body=body.model_dump(), timeout_s=self.settings.transfer_request_timeout_s,
+        )
+        return WindowsDirectoryIntentResult.model_validate(payload)
 
     async def get_windows_directory_plan(
         self, agent_id: str, body: WindowsDirectoryPlanBody,

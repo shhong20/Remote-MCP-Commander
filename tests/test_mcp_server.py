@@ -87,6 +87,7 @@ async def test_mcp_exposes_minimal_remote_tools() -> None:
         "request_file_replacement_commit_intent",
         "get_file_replacement_status",
         "plan_windows_directory",
+        "request_windows_directory_intent",
         "start_file_upload",
         "upload_file_chunk",
         "finish_file_upload",

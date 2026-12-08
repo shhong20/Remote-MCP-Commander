@@ -125,9 +125,11 @@ class DirectoryBatchJournal:
                 );
             """)
 
-    def begin(self, plan: Plan) -> BatchRecord:
+    def begin(self, plan: Plan, *, transaction_id: str | None = None) -> BatchRecord:
         operation, encoded, steps = _plan_data(plan)
-        identifier = secrets.token_hex(16)
+        identifier = secrets.token_hex(16) if transaction_id is None else transaction_id
+        if not re.fullmatch(r"[0-9a-f]{32}", identifier):
+            raise ValueError("invalid directory batch identifier")
         record = BatchRecord(identifier, plan.root, operation, encoded, _digest(encoded), "running")
         with closing(self.journal._connect()) as db, db:
             db.execute(
@@ -294,6 +296,7 @@ def _receipt(raw: str, kind: str, base: Path) -> dict[str, object]:
 
 def run_journaled_batch(
     store: DirectoryBatchJournal, plan: Plan, root: Path, *, exclusive_maintenance: bool = False,
+    transaction_id: str | None = None,
 ) -> BatchRecord:
     """Run a fresh local plan once, preserving every committed phase on interruption."""
     if not exclusive_maintenance:
@@ -308,7 +311,7 @@ def run_journaled_batch(
         current = plan_tree_copy(plan.source, plan.destination, base)
     if current != plan:
         raise PermissionError("directory batch plan changed")
-    record = store.begin(plan)
+    record = store.begin(plan, transaction_id=transaction_id)
     ordinal = 0
 
     def before(path: str, kind: str) -> None:
