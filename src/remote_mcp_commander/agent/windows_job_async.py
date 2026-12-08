@@ -4,13 +4,14 @@ from __future__ import annotations
 import asyncio
 import ctypes
 import os
+from collections.abc import Callable
 from ctypes import wintypes
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import BinaryIO
 
 from remote_mcp_commander.agent.windows_job import WindowsJob
-from remote_mcp_commander.agent.windows_job_pipes import create_in_job_with_pipes
+from remote_mcp_commander.agent.windows_job_pipes import JobProcessPipes, create_in_job_with_pipes
 
 _POLL_SECONDS = 0.01
 _READ_CHUNK = 65536
@@ -75,6 +76,86 @@ class _PipeReader:
                 capture.append(chunk)
 
 
+class NativeJobSession:
+    """Own the job and its streams from synchronous creation to async cleanup."""
+
+    stdin = None  # Only argument-free read-only profiles are supported for now.
+
+    def __init__(self, executable: Path, args: list[str]) -> None:
+        if os.name != "nt":
+            raise OSError("Windows Job capture is unavailable")
+        self.job = WindowsJob()
+        try:
+            self.pipes: JobProcessPipes = create_in_job_with_pipes(self.job, executable, args)
+            self.pipes.stdin.close()
+        except BaseException:
+            try:
+                self.job.close()
+            finally:
+                if hasattr(self, "pipes"):
+                    self.pipes.close()
+            raise
+        self.pid = self.pipes.process.pid
+        self.returncode: int | None = None
+
+    def terminate(self) -> None:
+        self.job.close()
+
+    def close(self) -> None:
+        try:
+            self.job.close()
+        finally:
+            self.pipes.close()
+
+    async def capture(
+        self,
+        *,
+        timeout_s: float,
+        max_output_bytes: int,
+        progress: Callable[[_Capture, _Capture], None] | None = None,
+    ) -> NativeJobResult:
+        if not 0 < timeout_s <= 3600 or not 0 < max_output_bytes <= 262144:
+            raise ValueError("invalid native capture bounds")
+        loop = asyncio.get_running_loop()
+        deadline = loop.time() + timeout_s
+        stdout = _Capture(max_output_bytes)
+        stderr = _Capture(max_output_bytes)
+        reader = _PipeReader()
+
+        def drain() -> None:
+            reader.drain_once(self.pipes.stdout, stdout)
+            reader.drain_once(self.pipes.stderr, stderr)
+            if progress is not None:
+                progress(stdout, stderr)
+
+        timed_out = False
+        try:
+            while True:
+                drain()
+                self.returncode = self.pipes.process.wait(0)
+                if self.returncode is not None:
+                    break
+                if loop.time() >= deadline:
+                    timed_out = True
+                    break
+                await asyncio.sleep(_POLL_SECONDS)
+        finally:
+            self.terminate()
+
+        cleanup_deadline = loop.time() + _CLEANUP_SECONDS
+        while True:
+            drain()
+            self.returncode = self.pipes.process.wait(0)
+            if self.returncode is not None and stdout.eof and stderr.eof:
+                return NativeJobResult(
+                    self.returncode, bytes(stdout.data), bytes(stderr.data),
+                    stdout.truncated, stderr.truncated, timed_out,
+                )
+            if loop.time() >= cleanup_deadline:
+                raise TimeoutError("Windows Job output cleanup did not finish")
+            await asyncio.sleep(_POLL_SECONDS)
+
+
 async def run_job_capture(
     executable: Path,
     args: list[str],
@@ -82,52 +163,11 @@ async def run_job_capture(
     timeout_s: float,
     max_output_bytes: int,
 ) -> NativeJobResult:
-    """Run a locally validated executable; this is not a remote tool entrypoint.
-
-    Close stdin for this one-shot adapter. Drain both output channels fairly
-    and retain only bounded bytes. Close the job on every exit path, including
-    coroutine cancellation, before closing the pipes. No worker thread waits
-    on a pipe read. Process creation itself is still a synchronous OS call.
-    """
-    if os.name != "nt":
-        raise OSError("Windows Job capture is unavailable")
+    """Capture a locally validated one-shot command, without a shell fallback."""
     if not 0 < timeout_s <= 3600 or not 0 < max_output_bytes <= 262144:
         raise ValueError("invalid native capture bounds")
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout_s
-    stdout = _Capture(max_output_bytes)
-    stderr = _Capture(max_output_bytes)
-    reader = _PipeReader()
-    with WindowsJob() as job:
-        with create_in_job_with_pipes(job, executable, args) as pipes:
-            timed_out = False
-            try:
-                pipes.stdin.close()
-                while True:
-                    reader.drain_once(pipes.stdout, stdout)
-                    reader.drain_once(pipes.stderr, stderr)
-                    if pipes.process.wait(0) is not None:
-                        break
-                    if loop.time() >= deadline:
-                        timed_out = True
-                        break
-                    await asyncio.sleep(_POLL_SECONDS)
-            finally:
-                # Also terminate any descendants that outlive their parent.
-                job.close()
-
-            # Read the remaining buffered bytes after termination. A leaked
-            # writer handle must not hold the coroutine indefinitely.
-            cleanup_deadline = loop.time() + _CLEANUP_SECONDS
-            while True:
-                reader.drain_once(pipes.stdout, stdout)
-                reader.drain_once(pipes.stderr, stderr)
-                returncode = pipes.process.wait(0)
-                if returncode is not None and stdout.eof and stderr.eof:
-                    return NativeJobResult(
-                        returncode, bytes(stdout.data), bytes(stderr.data),
-                        stdout.truncated, stderr.truncated, timed_out,
-                    )
-                if loop.time() >= cleanup_deadline:
-                    raise TimeoutError("Windows Job output cleanup did not finish")
-                await asyncio.sleep(_POLL_SECONDS)
+    session = NativeJobSession(executable, args)
+    try:
+        return await session.capture(timeout_s=timeout_s, max_output_bytes=max_output_bytes)
+    finally:
+        session.close()

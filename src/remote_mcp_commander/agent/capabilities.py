@@ -115,11 +115,13 @@ def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
             {
                 "command.execute",
                 "command.session",
-                "command.stdin",
                 "command.timeout",
                 "command.output_lines",
             }
         )
+
+    if "command.session" in capabilities and adapter.family != "windows":
+        capabilities.add("command.stdin")
 
     if adapter.supports_posix_pty and any(
         resolve_pty_executable(name, search_path=settings.command_search_path) is not None
@@ -135,6 +137,7 @@ def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
 
     if (
         settings.personal_mode
+        and adapter.family != "windows"
         and not settings.personal_process_approval_required
         and {"command.session", "command.pty"}.intersection(capabilities)
     ):

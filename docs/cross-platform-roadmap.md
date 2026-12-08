@@ -145,3 +145,17 @@ launcher and does not yet provide Job lifecycle guarantees. Handle inheritance
 review across other process launchers and real gateway/device integration remain
 release gates; arbitrary commands, PowerShell and custom environments remain
 unsupported on Windows. This is a development branch, not a release.
+
+### Restricted command session integration
+
+Windows sessions now create a Job-owned native process before returning the
+initial session snapshot. The shared capture loop updates bounded output and
+line-wait events incrementally, retains the existing session IDs and terminal
+states, and closes the job on normal exit, timeout and disconnect cancellation.
+The Windows stdin and session-signal capabilities are intentionally disabled
+and requests fail closed: these read-only command profiles do not require
+interactive input, and POSIX signals have no equivalent contract here. Session
+cancellation remains available. Native tests cover actual hostname execution,
+output retrieval, disconnected session cancellation and capability reporting.
+Interactive input, shell profiles, cross-launcher handle inheritance and actual
+remote device end-to-end tests remain future gates. No new permissions granted.

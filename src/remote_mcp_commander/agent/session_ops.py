@@ -17,6 +17,7 @@ from remote_mcp_commander.agent.native_commands import (
 )
 from remote_mcp_commander.agent.output_lines import wait_for_line_page
 from remote_mcp_commander.agent.system_ops import process_create_time_ms, process_signal_value
+from remote_mcp_commander.agent.windows_job_async import NativeJobSession, _Capture
 from remote_mcp_commander.policy import (
     TRUSTED_GENERIC_EXEC_PATH,
     resolve_generic_executable,
@@ -40,7 +41,7 @@ from remote_mcp_commander.protocol import (
 class _CommandSession:
     session_id: str
     executable: str
-    process: asyncio.subprocess.Process
+    process: asyncio.subprocess.Process | NativeJobSession
     started_at: datetime
     create_time_ms: int | None = None
     cwd: str | None = None
@@ -192,16 +193,19 @@ class CommandSessionManager:
             if session_id in self._sessions:
                 return self._error_snapshot(request_id, session_id, "session already exists")
             try:
-                process = await asyncio.create_subprocess_exec(
-                    resolved,
-                    *argv[1:],
-                    stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                    env=process_env,
-                    cwd=resolved_cwd,
-                    start_new_session=(os.name == "posix"),
-                )
+                if is_windows():
+                    process = NativeJobSession(Path(resolved), argv[1:])
+                else:
+                    process = await asyncio.create_subprocess_exec(
+                        resolved,
+                        *argv[1:],
+                        stdin=asyncio.subprocess.PIPE,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                        env=process_env,
+                        cwd=resolved_cwd,
+                        start_new_session=(os.name == "posix"),
+                    )
             except FileNotFoundError:
                 return self._error_snapshot(request_id, session_id, "executable not found")
             except Exception as exc:  # defensive OS boundary
@@ -219,6 +223,7 @@ class CommandSessionManager:
                 create_time_ms=process_create_time_ms(process.pid),
                 cwd=str(resolved_cwd) if resolved_cwd is not None else None,
                 timeout_s=effective_timeout,
+                stdin_closed=isinstance(process, NativeJobSession),
             )
             self._sessions[session_id] = session
             session.task = asyncio.create_task(self._run(session))
@@ -262,6 +267,9 @@ class CommandSessionManager:
         return None
 
     async def _terminate_process(self, session: _CommandSession) -> None:
+        if isinstance(session.process, NativeJobSession):
+            session.process.terminate()
+            return
         if session.process.returncode is not None:
             return
         try:
@@ -283,7 +291,62 @@ class CommandSessionManager:
                 pass
             await session.process.wait()
 
+    async def _run_native(self, session: _CommandSession, process: NativeJobSession) -> None:
+        decoders = {
+            name: codecs.getincrementaldecoder("utf-8")(errors="replace")
+            for name in ("stdout", "stderr")
+        }
+        offsets = {"stdout": 0, "stderr": 0}
+
+        def progress(stdout: _Capture, stderr: _Capture) -> None:
+            for name, capture in (("stdout", stdout), ("stderr", stderr)):
+                offset = offsets[name]
+                if len(capture.data) > offset:
+                    text = decoders[name].decode(bytes(capture.data[offset:]), final=False)
+                    offsets[name] = len(capture.data)
+                    setattr(session, name, getattr(session, name) + text)
+                    getattr(session, f"{name}_event").set()
+                if capture.truncated and not getattr(session, f"{name}_truncated"):
+                    setattr(session, f"{name}_truncated", True)
+                    getattr(session, f"{name}_event").set()
+
+        state: CommandSessionState = "failed"
+        error: str | None = None
+        try:
+            result = await process.capture(
+                timeout_s=session.timeout_s,
+                max_output_bytes=self.max_output_bytes,
+                progress=progress,
+            )
+            if session.cancel_requested:
+                state, error = "cancelled", "session cancelled"
+            elif result.timed_out:
+                state, error = "timed_out", "session timed out"
+            else:
+                state = "completed"
+        except asyncio.CancelledError:
+            state, error = "cancelled", "session cancelled"
+        except Exception as exc:
+            error = f"native session failed: {type(exc).__name__}"
+        finally:
+            try:
+                process.close()
+            except OSError as exc:
+                state, error = "failed", f"native session cleanup failed: {type(exc).__name__}"
+            for name, decoder in decoders.items():
+                setattr(session, name, getattr(session, name) + decoder.decode(b"", final=True))
+            session.returncode = process.returncode
+            session.stdin_closed = True
+            session.state = state
+            session.error = error
+            session.finished_at = datetime.now(UTC)
+            session.stdout_event.set()
+            session.stderr_event.set()
+
     async def _run(self, session: _CommandSession) -> None:
+        if isinstance(session.process, NativeJobSession):
+            await self._run_native(session, session.process)
+            return
         assert session.process.stdout is not None
         assert session.process.stderr is not None
         stdout_task = asyncio.create_task(
@@ -529,6 +592,13 @@ class CommandSessionManager:
             return SessionSignalResult(
                 request_id=request_id, session_id=session_id, kind="command",
                 signal=requested_signal, rejected=True, error="session not found",
+            )
+        if isinstance(session.process, NativeJobSession):
+            return SessionSignalResult(
+                request_id=request_id, session_id=session_id, kind="command",
+                signal=requested_signal, pid=session.process.pid,
+                create_time_ms=session.create_time_ms, rejected=True,
+                error="native Windows session signals are unavailable; use session cancel",
             )
         if session.state != "running" or session.process.returncode is not None:
             return SessionSignalResult(
