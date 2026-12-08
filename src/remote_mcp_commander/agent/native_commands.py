@@ -10,11 +10,12 @@ WINDOWS_READ_ONLY_COMMANDS = frozenset({"hostname", "whoami"})
 WINDOWS_POWERSHELL_PROFILE = "windows-powershell"
 WINDOWS_STDIN_PROFILE = "windows-stdin-echo"
 _WINDOWS_STDIN_SCRIPT = (
-    "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; "
-    "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
-    "$buffer = New-Object char[] 1024; "
-    "while (($n = [Console]::In.Read($buffer, 0, $buffer.Length)) -gt 0) "
-    "{ [Console]::Out.Write($buffer, 0, $n); [Console]::Out.Flush() }"
+    "$ErrorActionPreference = 'Stop'; "
+    "$source = [Console]::OpenStandardInput(); "
+    "$target = [Console]::OpenStandardOutput(); "
+    "$buffer = [byte[]]::new(4096); "
+    "while (($n = $source.Read($buffer, 0, $buffer.Length)) -gt 0) "
+    "{ $target.Write($buffer, 0, $n); $target.Flush() }"
 )
 _POWERSHELL_QUERIES = {
     "engine-version": "[Console]::WriteLine($PSVersionTable.PSVersion.ToString())",
