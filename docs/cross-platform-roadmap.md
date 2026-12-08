@@ -1069,3 +1069,10 @@ schema permits only recognized service kinds and true-or-unknown observations.
 Status, listing and configuration share the native query lock and deadline.
 The Gateway validates request identity, label and domain; audit records omit
 configuration contents. This is read-only and never opens a reported plist path.
+
+### Native Agent installer planning
+
+The read-only remote-mcp-install plan CLI reports native OS, user scope,
+Python environment and suggested per-user installation paths. It does not
+modify credentials, register autostart or install artifacts. The existing
+Linux release and deployment paths remain unchanged. See native-installer.md.

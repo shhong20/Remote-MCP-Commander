@@ -1,0 +1,168 @@
+"""Read-only native Agent installation planning. No enrollment or activation."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import stat
+import sys
+from dataclasses import asdict, dataclass
+from pathlib import Path
+
+from remote_mcp_commander.agent.platform_adapter import native_adapter
+
+
+@dataclass(frozen=True)
+class InstallPaths:
+    application: str
+    configuration: str
+    credential: str
+    state: str
+    autostart: str
+
+
+@dataclass(frozen=True)
+class InstallCheck:
+    name: str
+    status: str
+    detail: str
+
+
+def native_paths(family: str, home: Path, *, local_app_data: Path | None = None) -> InstallPaths:
+    """Suggested per-user layout; never use these paths to write in this phase."""
+    if not home.is_absolute():
+        raise ValueError("absolute home required")
+    if family == "windows":
+        if local_app_data is None or not local_app_data.is_absolute():
+            raise ValueError("absolute LocalAppData required")
+        if not local_app_data.is_relative_to(home):
+            raise ValueError("LocalAppData outside home is not supported")
+        root = local_app_data / "RemoteMCPCommander"
+        config = root / "config"
+        return InstallPaths(
+            str(root / "runtime"), str(config / "agent.env"),
+            str(config / "agent-token"), str(root / "state"),
+            "Task Scheduler: RemoteMCPCommander Agent (current user)",
+        )
+    if family == "macos":
+        root = home / "Library" / "Application Support" / "RemoteMCPCommander"
+        config = root / "config"
+        return InstallPaths(
+            str(root / "runtime"), str(config / "agent.env"),
+            str(config / "agent-token"), str(root / "state"),
+            str(home / "Library" / "LaunchAgents" / "org.remote-mcp-commander.agent.plist"),
+        )
+    if family == "linux":
+        config = home / ".config" / "remote-mcp-commander"
+        return InstallPaths(
+            str(home / ".local" / "share" / "remote-mcp-commander" / "current"),
+            str(config / "agent.env"), str(config / "agent-token"),
+            str(home / ".local" / "state" / "remote-mcp-commander"),
+            str(home / ".config" / "systemd" / "user" / "remote-mcp-agent.service"),
+        )
+    raise ValueError("unsupported native platform")
+
+
+def _unsafe_component(info: os.stat_result) -> bool:
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    )
+
+
+def inspect_destination(path: Path, *, directory: bool, uid: int | None) -> InstallCheck:
+    """Inspect existing ancestors without creating files or following symlinks."""
+    if not path.is_absolute() or ".." in path.parts:
+        return InstallCheck("destination", "fail", "invalid absolute destination")
+    # On POSIX check ancestors from root downward, avoiding a known link.
+    chain = [*reversed(path.parents), path]
+    for component in chain:
+        try:
+            info = component.lstat()
+        except FileNotFoundError:
+            return InstallCheck("destination", "pass", "new destination; not created")
+        except OSError:
+            return InstallCheck("destination", "fail", "destination metadata unavailable")
+        if _unsafe_component(info):
+            return InstallCheck("destination", "fail", "symlink or reparse point")
+        is_final = component == path
+        if not is_final or directory:
+            if not stat.S_ISDIR(info.st_mode):
+                return InstallCheck("destination", "fail", "directory required")
+        elif not stat.S_ISREG(info.st_mode):
+            return InstallCheck("destination", "fail", "regular file required")
+        if is_final and uid is not None:
+            if info.st_uid != uid or stat.S_IMODE(info.st_mode) & 0o077:
+                return InstallCheck("destination", "fail", "owner-only destination required")
+    return InstallCheck("destination", "warn", "existing destination; no overwrite authorized")
+
+
+def build_plan() -> dict:
+    adapter = native_adapter()
+    family = adapter.family
+    checks = []
+    paths = None
+    if family not in {"linux", "windows", "macos"}:
+        checks.append(InstallCheck("platform", "fail", "unsupported native platform"))
+    else:
+        checks.append(InstallCheck("platform", "pass", family))
+    uid = os.getuid() if os.name != "nt" else None
+    if uid is not None and (uid == 0 or uid != os.geteuid()):
+        checks.append(InstallCheck("identity", "fail", "ordinary non-root user required"))
+    else:
+        checks.append(InstallCheck("identity", "pass", "current-user installation scope"))
+    if sys.version_info < (3, 11):
+        checks.append(InstallCheck("python", "fail", "Python 3.11 or newer required"))
+    elif sys.prefix == sys.base_prefix:
+        checks.append(InstallCheck("python", "warn", "dedicated virtual environment required"))
+    else:
+        checks.append(InstallCheck("python", "pass", "virtual environment detected"))
+    try:
+        home = Path.home()
+        local = os.environ.get("LOCALAPPDATA") if family == "windows" else None
+        paths = native_paths(family, home, local_app_data=Path(local) if local else None)
+    except (OSError, RuntimeError, ValueError):
+        checks.append(InstallCheck("layout", "fail", "native user layout unavailable"))
+    if paths is not None:
+        for name, value, directory in (
+            ("application", paths.application, True),
+            ("configuration", paths.configuration, False),
+            ("credential", paths.credential, False),
+            ("state", paths.state, True),
+        ):
+            item = inspect_destination(Path(value), directory=directory, uid=uid)
+            checks.append(InstallCheck(name, item.status, item.detail))
+        if family != "windows":
+            item = inspect_destination(Path(paths.autostart), directory=False, uid=uid)
+            checks.append(InstallCheck("autostart_path", item.status, item.detail))
+    # These gates intentionally cannot pass in the read-only planning slice.
+    checks.append(InstallCheck(
+        "credential_protection", "warn",
+        "Windows ACL verification required" if family == "windows"
+        else "private parent ownership and permissions must be verified before install",
+    ))
+    checks.append(InstallCheck("artifact_trust", "warn", "signed runtime verification required"))
+    checks.append(InstallCheck("autostart", "warn", "registration is not implemented"))
+    return {
+        "platform": family, "mode": "read_only_plan",
+        "ok": not any(check.status == "fail" for check in checks),
+        "install_ready": False,
+        "paths": asdict(paths) if paths is not None else None,
+        "checks": [asdict(check) for check in checks],
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Plan native user Agent installation (read-only)")
+    parser.add_argument("command", choices=("plan",))
+    parser.parse_args(argv)
+    plan = build_plan()
+    print(json.dumps(plan, ensure_ascii=True, sort_keys=True))
+    return 0 if plan["ok"] else 1
+
+
+def run() -> None:
+    raise SystemExit(main())
+
+
+if __name__ == "__main__":
+    run()
