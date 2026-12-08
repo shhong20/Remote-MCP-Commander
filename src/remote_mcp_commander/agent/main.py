@@ -811,6 +811,7 @@ async def agent_loop() -> None:
                                 request.root,
                                 request.query,
                                 roots=roots,
+                                windows_read_enabled=settings.windows_verified_read_enabled,
                                 mode=request.mode,
                                 file_glob=request.file_glob,
                                 case_sensitive=request.case_sensitive,

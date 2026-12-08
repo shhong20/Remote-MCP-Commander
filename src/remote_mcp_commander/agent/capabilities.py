@@ -26,6 +26,7 @@ _WINDOWS_FILE_REQUEST_PREFIXES = (
 _WINDOWS_VERIFIED_READ_REQUESTS = frozenset({
     "file_read_request", "file_read_many_request", "file_root_list_request",
     "directory_list_request", "file_info_request", "directory_tree_request",
+    "file_search_request",
 })
 
 
@@ -93,6 +94,7 @@ def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
     if roots and adapter.family == "windows" and settings.windows_verified_read_enabled:
         capabilities.update({
             "file.read", "file.read_many", "filesystem.discovery", "filesystem.tree_list",
+            "filesystem.search",
         })
 
     if roots and adapter.family != "windows":

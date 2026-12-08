@@ -309,3 +309,18 @@ results marked truncated; root failures reject. Directory paths can still be
 changed between visits; protected roots are required, and this is not an atomic
 snapshot or a complete confinement guarantee. Search, binary transfer, mutation
 and command cwd remain disabled. No deployment changes.
+
+### Opt-in bounded Windows one-shot search
+
+The verified-read opt-in now enables filesystem.search and FileSearchRequest.
+Filename matching uses verified directory records followed by handle metadata
+verification; content matching uses the verified file snapshot, UTF-8 decoding,
+and literal line matching. Case and glob options are supported. Reparse points
+and multiply linked files are not searched. The same tree limits apply (depth 5,
+2000 returned entries, 256 directory visits), plus 1 MiB per file, 16 MiB total
+read allowance, 200 matches, 300-character previews and a cooperative 10-second
+deadline. Failed content reads charge their reserved allowance. Binary and
+invalid UTF-8 content is skipped; inaccessible or oversized candidates and
+exhausted bounds mark results truncated. This is not an exhaustive index or
+atomic snapshot; protected roots remain necessary. Persistent search sessions
+and filesystem mutations remain disabled. No deployment or permission change.
