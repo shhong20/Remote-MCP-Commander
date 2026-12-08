@@ -10,6 +10,7 @@ from remote_mcp_commander.agent.env_policy import merge_command_env
 from remote_mcp_commander.agent.file_ops import resolve_allowed_directory
 from remote_mcp_commander.agent.native_commands import (
     is_windows,
+    native_launch_args,
     validate_native_options,
 )
 from remote_mcp_commander.agent.windows_job_async import run_job_capture
@@ -105,7 +106,8 @@ async def execute_argv(
         # fall back to a subprocess outside the job if native creation fails.
         try:
             result = await run_job_capture(
-                Path(resolved), argv[1:], timeout_s=timeout_s, max_output_bytes=max_output_bytes
+                Path(resolved), native_launch_args(argv),
+                timeout_s=timeout_s, max_output_bytes=max_output_bytes
             )
             return CommandResult(
                 request_id=request_id,

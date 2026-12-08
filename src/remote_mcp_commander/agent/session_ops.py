@@ -12,6 +12,7 @@ from remote_mcp_commander.agent.env_policy import merge_command_env
 from remote_mcp_commander.agent.file_ops import resolve_allowed_directory
 from remote_mcp_commander.agent.native_commands import (
     is_windows,
+    native_launch_args,
     validate_native_options,
     windows_launch_context,
 )
@@ -194,7 +195,7 @@ class CommandSessionManager:
                 return self._error_snapshot(request_id, session_id, "session already exists")
             try:
                 if is_windows():
-                    process = NativeJobSession(Path(resolved), argv[1:])
+                    process = NativeJobSession(Path(resolved), native_launch_args(argv))
                 else:
                     process = await asyncio.create_subprocess_exec(
                         resolved,

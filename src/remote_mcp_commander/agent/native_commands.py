@@ -5,6 +5,29 @@ import os
 from pathlib import Path
 
 WINDOWS_READ_ONLY_COMMANDS = frozenset({"hostname", "whoami"})
+WINDOWS_POWERSHELL_PROFILE = "windows-powershell"
+_POWERSHELL_QUERIES = {
+    "engine-version": "[Console]::WriteLine($PSVersionTable.PSVersion.ToString())",
+    "os-bitness": "[Console]::WriteLine([System.Environment]::Is64BitOperatingSystem)",
+}
+
+
+def validate_powershell_profile(argv: list[str]) -> str | None:
+    if len(argv) != 2 or argv[1] not in _POWERSHELL_QUERIES:
+        return "windows-powershell requires a fixed query: engine-version or os-bitness"
+    return None
+
+
+def native_launch_args(argv: list[str]) -> list[str]:
+    if argv[0] != WINDOWS_POWERSHELL_PROFILE:
+        return argv[1:]
+    error = validate_powershell_profile(argv)
+    if error:
+        raise ValueError(error)
+    return [
+        "-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+        _POWERSHELL_QUERIES[argv[1]],
+    ]
 
 
 def is_windows() -> bool:
@@ -31,13 +54,16 @@ def windows_directory(*, system: bool) -> Path:
 
 
 def resolve_windows_command(name: str) -> str | None:
-    if name not in WINDOWS_READ_ONLY_COMMANDS:
+    if name not in WINDOWS_READ_ONLY_COMMANDS and name != WINDOWS_POWERSHELL_PROFILE:
         return None
     try:
         directory = windows_directory(system=True).resolve(strict=True)
-        candidate = directory / f"{name}.exe"
+        if name == WINDOWS_POWERSHELL_PROFILE:
+            candidate = directory / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+        else:
+            candidate = directory / f"{name}.exe"
         resolved = candidate.resolve(strict=True)
-        if resolved.parent != directory or not resolved.is_file():
+        if resolved != candidate or not resolved.is_file():
             return None
         return str(resolved)
     except (OSError, RuntimeError, ValueError):
@@ -49,8 +75,12 @@ def validate_native_options(
 ) -> str | None:
     if not is_windows():
         return None
-    if len(argv) != 1 or argv[0] not in WINDOWS_READ_ONLY_COMMANDS:
-        return "Windows native execution currently supports only argument-free hostname and whoami"
+    if argv and argv[0] == WINDOWS_POWERSHELL_PROFILE:
+        error = validate_powershell_profile(argv)
+        if error:
+            return error
+    elif len(argv) != 1 or argv[0] not in WINDOWS_READ_ONLY_COMMANDS:
+        return "Windows native execution requires a supported read-only profile"
     if cwd is not None or env:
         return "Windows native execution does not yet support custom cwd or environment"
     return None

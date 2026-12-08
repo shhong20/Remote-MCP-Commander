@@ -172,3 +172,18 @@ that its continued lifetime does not prevent Job output EOF. This is limited to
 reviewed Agent launch paths; it does not prove that third-party native libraries
 or future alternate launch APIs cannot inherit handles. No new executable
 profiles, permissions, PowerShell support or deployment changes are included.
+
+### Opt-in fixed Windows PowerShell queries
+
+The reserved logical profile `windows-powershell` is available only in Personal
+mode when explicitly configured in the operator allowlists (Gateway and Agent,
+including applicable per-agent policy). It is not a default executable and is
+not resolved on POSIX. It maps exactly one query selector, `engine-version` or
+`os-bitness`, to a fixed internal script. No caller script, PowerShell flags,
+encoded command, arbitrary input, working directory or environment is accepted.
+The built-in system PowerShell executable is resolved by its fixed absolute path,
+not PATH, and invoked via the existing Job-owned engine with no profile loading
+and non-interactive mode. This is not an unrestricted shell or pwsh support.
+Tests exercise policy, injection-shaped rejection, fixed argument translation,
+and actual Windows one-shot and session results. Explicit configuration and
+release gates are still required; no production configuration is changed.
