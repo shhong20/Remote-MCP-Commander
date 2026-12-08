@@ -12,6 +12,7 @@ from remote_mcp_commander.agent.windows_job import WindowsJob
 
 _JOB_LIST = 0x0002000D
 _HANDLE_LIST = 0x00020002
+_PSEUDOCONSOLE = 0x00020016
 _STARTF_USESTDHANDLES = 0x00000100
 _EXTENDED_STARTUPINFO_PRESENT = 0x00080000
 _CREATE_UNICODE_ENVIRONMENT = 0x00000400
@@ -142,6 +143,7 @@ def create_in_job(
     args: list[str],
     *,
     _stdio_handles: tuple[int, int, int] | None = None,
+    _pseudoconsole: int | None = None,
 ) -> CreatedJobProcess:
     """Internal primitive: caller must validate policy before invoking.
 
@@ -150,6 +152,10 @@ def create_in_job(
     """
     if os.name != "nt":
         raise OSError("Windows Job process creation is unavailable")
+    if _stdio_handles is not None and _pseudoconsole is not None:
+        raise ValueError("standard handles and pseudoconsole are mutually exclusive")
+    if _pseudoconsole is not None and not _pseudoconsole:
+        raise ValueError("invalid pseudoconsole handle")
     if not executable.is_absolute():
         raise ValueError("an absolute executable path is required")
     executable = executable.resolve(strict=True)
@@ -166,7 +172,7 @@ def create_in_job(
     command_buffer = ctypes.create_unicode_buffer(command)
     env_block = "\x00".join(f"{k}={v}" for k, v in sorted(env.items(), key=lambda x: x[0].upper()))
     env_buffer = ctypes.create_unicode_buffer(env_block + "\x00")
-    attribute_count = 2 if _stdio_handles is not None else 1
+    attribute_count = 2 if (_stdio_handles is not None or _pseudoconsole is not None) else 1
     size = ctypes.c_size_t()
     if kernel.InitializeProcThreadAttributeList(None, attribute_count, 0, ctypes.byref(size)):
         raise OSError("unexpected attribute list sizing result")
@@ -201,10 +207,17 @@ def create_in_job(
                 startup.StartupInfo.hStdOutput,
                 startup.StartupInfo.hStdError,
             ) = _stdio_handles
+        if _pseudoconsole is not None:
+            # This attribute takes the HPCON value itself, not a pointer to a HANDLE.
+            if not kernel.UpdateProcThreadAttribute(
+                attributes, 0, _PSEUDOCONSOLE, ctypes.c_void_p(_pseudoconsole),
+                ctypes.sizeof(wintypes.HANDLE), None, None,
+            ):
+                raise ctypes.WinError(ctypes.get_last_error())
         process = _ProcessInformation()
-        flags = (
-            _EXTENDED_STARTUPINFO_PRESENT | _CREATE_UNICODE_ENVIRONMENT | _CREATE_NO_WINDOW
-        )
+        flags = _EXTENDED_STARTUPINFO_PRESENT | _CREATE_UNICODE_ENVIRONMENT
+        if _pseudoconsole is None:
+            flags |= _CREATE_NO_WINDOW
         if not kernel.CreateProcessW(
             str(executable), command_buffer, None, None, _stdio_handles is not None, flags,
             ctypes.cast(env_buffer, ctypes.c_void_p), str(cwd),

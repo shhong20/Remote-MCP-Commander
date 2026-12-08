@@ -835,3 +835,23 @@ A crash after claim before the batch journal starts leaves a consumed intent;
 no automatic rearm or replay. Actual mutation remains local-only and
 create-only, not a general remote write facility. Inspect the local journal
 after uncertain results. Protected roots and operator ACLs remain required.
+
+### Windows native pseudoconsole foundation
+
+A local-only ConPTY primitive creates synchronous, non-inheritable pipes
+and attaches the explicitly selected native executable using the
+PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE and JOB_LIST creation attributes.
+The existing minimal environment and fixed system working directory are
+retained; standard handle inheritance and ConPTY are mutually exclusive.
+A dedicated output thread continues draining after the bounded retention
+limit, including during ClosePseudoConsole. The lifetime owner closes the
+kill-on-close Job before closing the pseudoconsole. Raw output includes
+VT sequences and is not yet decoded into the session protocol. The owner
+can resize and wait for the process, but input writes, asynchronous session
+management, policy profiles, capability advertisement and remote dispatch
+are deliberately not enabled. Native subprocess tests bound the test
+lifetime and cover creation, resize, output retention, cancellation and
+failed startup. Older Windows versions can still block on native console
+teardown; runtime deadlines and isolated lifecycle handling need further
+validation before remote use. See Microsoft Learn's Creating a Pseudoconsole
+session and ClosePseudoConsole API documentation.
