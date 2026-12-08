@@ -33,3 +33,17 @@ roots. Only new files up to 16 MiB are accepted; overwrite and expected hashes
 for replacement are denied. Subsequent chunks and finish are tied to the
 session and the approved content SHA-256. No second approval is issued by MCP.
 Existing POSIX upload behavior is unchanged. No operating configuration is changed.
+
+## Windows SCM local control primitive (experimental, not remotely exposed)
+
+The standalone native engine is not registered with Gateway, Agent dispatch, or MCP.
+Its local caller must supply an explicitly authorized operation, a locally configured
+service allowlist and expected stable state. This is not a grant verification mechanism.
+Only standalone Win32 services are eligible; starts and restarts with configured
+dependencies and stops with active dependents are refused. Restart waits for a
+confirmed stopped state before starting; it never retries or performs automatic
+compensation. A polling deadline does not cancel a blocking SCM call. An uncertain
+result requires read-only reconciliation before any further approved operation.
+Remote integration must share the SCM query lock and bind the one-use grant to the
+agent, canonical service name, action and expected state. No live service is changed
+by the mocked unit tests. Native disposable-service E2E remains required.
