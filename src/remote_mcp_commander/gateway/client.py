@@ -70,6 +70,8 @@ from remote_mcp_commander.protocol import (
     PtySessionOutput,
     PtySessionResizeResult,
     PtySessionSnapshot,
+    ReplacementCommitIntentBody,
+    ReplacementCommitIntentResult,
     ReplacementPrepareBody,
     ReplacementPrepareResult,
     ReplacementStatusResult,
@@ -791,6 +793,15 @@ class GatewayClient:
             },
         )
         return BinaryWriteResult.model_validate(payload)
+
+    async def request_file_replacement_commit_intent(
+        self, agent_id: str, body: ReplacementCommitIntentBody,
+    ) -> ReplacementCommitIntentResult:
+        payload = await self._request(
+            "POST", f"/api/v1/agents/{agent_id}/files/replacement/commit-intent",
+            json_body=body.model_dump(), timeout_s=self.settings.transfer_request_timeout_s,
+        )
+        return ReplacementCommitIntentResult.model_validate(payload)
 
     async def get_file_replacement_status(
         self, agent_id: str, transaction_id: str,

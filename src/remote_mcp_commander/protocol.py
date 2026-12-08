@@ -450,6 +450,27 @@ class ReplacementCommitIntentRequest(BaseModel):
     approved_intent: bool = False
 
 
+class ReplacementCommitIntentBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    transaction_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    binding_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    approval_id: str = Field(min_length=8, max_length=256)
+    approval_secret: str = Field(min_length=16, max_length=512)
+
+
+class ReplacementCommitIntentResult(BaseModel):
+    type: Literal["file_replacement_commit_intent_result"] = (
+        "file_replacement_commit_intent_result"
+    )
+    request_id: str
+    transaction_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    binding_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    expires_at: float | None = None
+    recorded: bool = False
+    rejected: bool = False
+    error: str = ""
+
+
 class ReplacementStatusRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     type: Literal["file_replacement_status_request"] = "file_replacement_status_request"

@@ -605,3 +605,17 @@ the existing trusted local maintenance API remains available independently.
 Time expiration uses the local wall clock, and the journal requires operator
 protection. Tests cover immutable bindings, durable single use, expiration,
 separate grants, remote dispatch denial and native local commit.
+
+### Remote commit intent recording (not execution)
+
+The optional file.replacement.commit_intent capability requires the existing
+prepare configuration plus COMMANDER_WINDOWS_COMMIT_INTENT_ENABLED=true.
+Gateway consumes the distinct agent-bound commit approval and writes the
+required audit event before sending a marker without credentials. The Agent
+rechecks current roots, artifact state and binding before recording the
+single-use intent. MCP request_file_replacement_commit_intent returns only
+recording status, binding and expiration. No dispatch path calls
+execute_reviewed_commit or commit_local_replacement. Actual execution still
+requires a trusted local operator and external maintenance isolation.
+Timeout is an uncertain recording outcome, never a reason to retry
+automatically. Tests cover opt-in, replay denial and original preservation.

@@ -65,7 +65,7 @@ class CommitIntentStore:
     def record_approved_intent(
         self, request: ReplacementCommitIntentRequest, *, enabled: bool = False,
     ) -> CommitIntent:
-        """Only a trusted approved request may stage intent; no remote dispatcher yet."""
+        """Only a trusted approved request may stage intent; never execute it here."""
         if not enabled or not request.approved_intent:
             raise PermissionError("commit intent is not enabled or approved")
         record = self.journal.get(request.transaction_id)

@@ -149,3 +149,47 @@ def test_local_commit_requires_intent_and_preserves_backups(tmp_path: Path) -> N
     assert observed.original == "replacement"
     assert original.read_bytes() == b"replacement"
     assert record.backup.read_bytes() == b"original"
+
+
+def test_intent_dispatch_requires_own_opt_in_and_never_allows_execute() -> None:
+    for family in ("windows", "linux", "darwin"):
+        assert native_file_request_allowed(
+            "file_replacement_commit_intent_request", family=family,
+            verified_read_enabled=True, replacement_prepare_enabled=True,
+            commit_intent_enabled=True,
+        ) == (family == "windows")
+        assert not native_file_request_allowed(
+            "file_replacement_commit_request", family=family,
+            verified_read_enabled=True, replacement_prepare_enabled=True,
+            commit_intent_enabled=True,
+        )
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows native intent preparation")
+def test_remote_intent_records_only_and_rejects_replay(tmp_path: Path) -> None:
+    from remote_mcp_commander.agent.windows_remote_prepare import record_remote_commit_intent
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    original = root / "original.txt"
+    original.write_bytes(b"original")
+    journal = RecoveryJournal(tmp_path / "journal.sqlite")
+    record = prepare_journaled_replacement(
+        journal, str(original), root,
+        expected_sha256=hashlib.sha256(b"original").hexdigest(), data=b"replacement",
+    )
+    store = CommitIntentStore(journal)
+    request = _request(record)
+    assert record_remote_commit_intent(request, roots=[root], store=store).rejected
+    assert record_remote_commit_intent(
+        request, roots=[], store=store, enabled=True,
+    ).rejected
+    result = record_remote_commit_intent(request, roots=[root], store=store, enabled=True)
+    assert result.recorded and not result.rejected
+    assert result.binding_sha256 == request.binding_sha256
+    assert record_remote_commit_intent(
+        request, roots=[root], store=store, enabled=True,
+    ).rejected
+    assert journal.get(record.transaction_id) == record
+    assert original.read_bytes() == record.backup.read_bytes() == b"original"
+    assert record.candidate.read_bytes() == b"replacement"

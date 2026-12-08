@@ -90,6 +90,8 @@ from remote_mcp_commander.protocol import (
     PtySessionOutput,
     PtySessionResizeResult,
     PtySessionSnapshot,
+    ReplacementCommitIntentBody,
+    ReplacementCommitIntentResult,
     ReplacementPrepareBody,
     ReplacementPrepareResult,
     ReplacementStatusResult,
@@ -1070,6 +1072,23 @@ def build_mcp(settings: Settings) -> MCPServer:
             data_base64,
             overwrite=overwrite,
             expected_sha256=expected_sha256,
+        )
+
+    @server.tool()
+    async def request_file_replacement_commit_intent(
+        agent_id: str,
+        transaction_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")],
+        binding_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")],
+        approval_id: str,
+        approval_secret: str,
+    ) -> ReplacementCommitIntentResult:
+        """Record approved intent only. Actual replacement requires a local operator."""
+        body = ReplacementCommitIntentBody(
+            transaction_id=transaction_id, binding_sha256=binding_sha256,
+            approval_id=approval_id, approval_secret=approval_secret,
+        )
+        return await GatewayClient(settings).request_file_replacement_commit_intent(
+            agent_id, body,
         )
 
     @server.tool()

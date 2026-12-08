@@ -10,7 +10,10 @@ import sqlite3
 from pathlib import Path
 
 from remote_mcp_commander.agent.file_ops import resolve_windows_read_root
-from remote_mcp_commander.agent.windows_commit_intent import commit_binding_sha256
+from remote_mcp_commander.agent.windows_commit_intent import (
+    CommitIntentStore,
+    commit_binding_sha256,
+)
 from remote_mcp_commander.agent.windows_paths import (
     parse_local_windows_path,
     resolve_existing_windows_path,
@@ -25,6 +28,8 @@ from remote_mcp_commander.agent.windows_replace_commit import (
     inspect_replacement,
 )
 from remote_mcp_commander.protocol import (
+    ReplacementCommitIntentRequest,
+    ReplacementCommitIntentResult,
     ReplacementPrepareRequest,
     ReplacementPrepareResult,
     ReplacementStatusRequest,
@@ -150,6 +155,42 @@ def inspect_approved_replacement(
             sha256=record.candidate_sha256, candidate_size=record.candidate_size,
             ready_for_review=ready,
             commit_binding_sha256=commit_binding_sha256(record) if ready else None,
+        )
+    except (KeyError, OSError, ValueError, RuntimeError, sqlite3.Error):
+        return reject()
+
+
+def record_remote_commit_intent(
+    request: ReplacementCommitIntentRequest,
+    *,
+    roots: list[Path],
+    store: CommitIntentStore | None,
+    enabled: bool = False,
+) -> ReplacementCommitIntentResult:
+    """Persist a separately approved intent; never execute local commit."""
+    def reject() -> ReplacementCommitIntentResult:
+        return ReplacementCommitIntentResult(
+            request_id=request.request_id, transaction_id=request.transaction_id,
+            rejected=True, error="commit intent rejected; inspect local journal",
+        )
+
+    if not enabled or store is None or not request.approved_intent or os.name != "nt":
+        return reject()
+    try:
+        status = inspect_approved_replacement(
+            ReplacementStatusRequest(
+                request_id=request.request_id, transaction_id=request.transaction_id,
+            ),
+            roots=roots, journal=store.journal, enabled=True,
+        )
+        if not status.ready_for_review or status.commit_binding_sha256 is None:
+            return reject()
+        if not secrets.compare_digest(status.commit_binding_sha256, request.binding_sha256):
+            return reject()
+        intent = store.record_approved_intent(request, enabled=True)
+        return ReplacementCommitIntentResult(
+            request_id=request.request_id, transaction_id=request.transaction_id,
+            binding_sha256=intent.binding_sha256, expires_at=intent.expires_at, recorded=True,
         )
     except (KeyError, OSError, ValueError, RuntimeError, sqlite3.Error):
         return reject()

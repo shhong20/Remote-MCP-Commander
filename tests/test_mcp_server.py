@@ -84,6 +84,7 @@ async def test_mcp_exposes_minimal_remote_tools() -> None:
         "write_file",
         "write_binary",
         "prepare_file_replacement",
+        "request_file_replacement_commit_intent",
         "get_file_replacement_status",
         "start_file_upload",
         "upload_file_chunk",
@@ -1198,6 +1199,7 @@ async def test_replacement_tool_contract_is_prepare_and_read_only() -> None:
     schemas = {tool.name: tool.input_schema for tool in result.tools}
     assert {name for name in schemas if "replacement" in name} == {
         "prepare_file_replacement", "get_file_replacement_status",
+        "request_file_replacement_commit_intent",
     }
     prepare = schemas["prepare_file_replacement"]
     assert set(prepare["required"]) == {

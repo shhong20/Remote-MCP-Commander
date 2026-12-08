@@ -60,11 +60,13 @@ from remote_mcp_commander.agent.system_ops import (
 )
 from remote_mcp_commander.agent.transfer_ops import FileTransferManager
 from remote_mcp_commander.agent.tree_ops import inspect_tree, mutate_tree
+from remote_mcp_commander.agent.windows_commit_intent import CommitIntentStore
 from remote_mcp_commander.agent.windows_recovery_journal import RecoveryJournal
 from remote_mcp_commander.agent.windows_remote_prepare import (
     configured_recovery_journal_path,
     inspect_approved_replacement,
     prepare_approved_replacement,
+    record_remote_commit_intent,
 )
 from remote_mcp_commander.config import get_settings
 from remote_mcp_commander.protocol import (
@@ -128,6 +130,7 @@ from remote_mcp_commander.protocol import (
     PtySessionResizeRequest,
     PtySessionStartRequest,
     PtySessionStatusRequest,
+    ReplacementCommitIntentRequest,
     ReplacementPrepareRequest,
     ReplacementStatusRequest,
     ServiceActionRequest,
@@ -162,6 +165,7 @@ async def agent_loop() -> None:
     headers = {"Authorization": f"Bearer {token}"}
     roots = allowed_roots(settings.allowed_roots)
     recovery_journal = None
+    commit_intent_store = None
     if settings.personal_mode and settings.windows_verified_read_enabled and (
         settings.windows_replacement_prepare_enabled
     ):
@@ -171,6 +175,12 @@ async def agent_loop() -> None:
                 recovery_journal = RecoveryJournal(database)
             except (OSError, ValueError, sqlite3.Error):
                 recovery_journal = None
+
+    if recovery_journal is not None and settings.windows_commit_intent_enabled:
+        try:
+            commit_intent_store = CommitIntentStore(recovery_journal)
+        except (OSError, ValueError, sqlite3.Error):
+            commit_intent_store = None
 
     while True:
         try:
@@ -237,6 +247,10 @@ async def agent_loop() -> None:
                     capabilities = [
                         cap for cap in capabilities if not cap.startswith("file.replacement.")
                     ]
+                if commit_intent_store is None:
+                    capabilities = [
+                        cap for cap in capabilities if cap != "file.replacement.commit_intent"
+                    ]
                 hello = AgentHello(
                     agent_id=settings.agent_id,
                     hostname=socket.gethostname(),
@@ -258,6 +272,7 @@ async def agent_loop() -> None:
                             family=platform.system().lower(),
                             verified_read_enabled=settings.windows_verified_read_enabled,
                             replacement_prepare_enabled=(recovery_journal is not None),
+                            commit_intent_enabled=(commit_intent_store is not None),
                             approved_upload_enabled=(
                                 settings.windows_approved_upload_enabled and settings.personal_mode
                             ),
@@ -601,6 +616,15 @@ async def agent_loop() -> None:
                                 overwrite=request.overwrite,
                                 expected_sha256=request.expected_sha256,
                                 max_file_bytes=settings.file_max_bytes,
+                            )
+                            await websocket.send(result.model_dump_json())
+                            continue
+
+                        if message_type == "file_replacement_commit_intent_request":
+                            request = ReplacementCommitIntentRequest.model_validate(payload)
+                            result = await asyncio.to_thread(
+                                record_remote_commit_intent, request, roots=roots,
+                                store=commit_intent_store, enabled=commit_intent_store is not None,
                             )
                             await websocket.send(result.model_dump_json())
                             continue

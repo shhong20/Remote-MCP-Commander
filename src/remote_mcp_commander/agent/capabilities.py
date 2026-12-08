@@ -43,13 +43,20 @@ def native_file_request_allowed(
     message_type: str, *, family: str, verified_read_enabled: bool,
     approved_upload_enabled: bool = False,
     replacement_prepare_enabled: bool = False,
+    commit_intent_enabled: bool = False,
 ) -> bool:
     if message_type.startswith("file_replacement_"):
         return (
             family == "windows" and verified_read_enabled and replacement_prepare_enabled
-            and message_type in {
-                "file_replacement_prepare_request", "file_replacement_status_request",
-            }
+            and (
+                message_type in {
+                    "file_replacement_prepare_request", "file_replacement_status_request",
+                }
+                or (
+                    commit_intent_enabled
+                    and message_type == "file_replacement_commit_intent_request"
+                )
+            )
         )
     if family != "windows" or not message_type.startswith(_WINDOWS_FILE_REQUEST_PREFIXES):
         return True
@@ -132,6 +139,8 @@ def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
         is not None
     ):
         capabilities.update({"file.replacement.prepare", "file.replacement.status"})
+        if settings.windows_commit_intent_enabled:
+            capabilities.add("file.replacement.commit_intent")
 
     if roots and adapter.family != "windows":
         capabilities.update(
