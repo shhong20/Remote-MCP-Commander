@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from remote_mcp_commander.agent.windows_job import WindowsJob
+from remote_mcp_commander.agent.windows_job_input import NativeInputResult, NativeInputWriter
 from remote_mcp_commander.agent.windows_job_pipes import JobProcessPipes, create_in_job_with_pipes
 
 _POLL_SECONDS = 0.01
@@ -81,13 +82,19 @@ class NativeJobSession:
 
     stdin = None  # Only argument-free read-only profiles are supported for now.
 
-    def __init__(self, executable: Path, args: list[str]) -> None:
+    def __init__(
+        self, executable: Path, args: list[str], *, interactive: bool = False
+    ) -> None:
         if os.name != "nt":
             raise OSError("Windows Job capture is unavailable")
         self.job = WindowsJob()
+        self._input: NativeInputWriter | None = None
         try:
             self.pipes: JobProcessPipes = create_in_job_with_pipes(self.job, executable, args)
-            self.pipes.stdin.close()
+            if interactive:
+                self._input = NativeInputWriter(self.pipes.stdin)
+            else:
+                self.pipes.stdin.close()
         except BaseException:
             try:
                 self.job.close()
@@ -98,8 +105,24 @@ class NativeJobSession:
         self.pid = self.pipes.process.pid
         self.returncode: int | None = None
 
+    async def write_input(self, data: bytes, *, timeout_s: float) -> NativeInputResult:
+        if self._input is None:
+            return NativeInputResult(0, closed=True)
+        try:
+            return await self._input.write(data, timeout_s=timeout_s)
+        except asyncio.CancelledError:
+            # A cancelled partial write must not leave a live command consuming input.
+            self.terminate()
+            raise
+
+    def close_input(self) -> None:
+        self.pipes.stdin.close()
+
     def terminate(self) -> None:
-        self.job.close()
+        try:
+            self.job.close()
+        finally:
+            self.close_input()
 
     def close(self) -> None:
         try:

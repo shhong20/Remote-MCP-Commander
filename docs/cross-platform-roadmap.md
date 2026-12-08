@@ -187,3 +187,18 @@ and non-interactive mode. This is not an unrestricted shell or pwsh support.
 Tests exercise policy, injection-shaped rejection, fixed argument translation,
 and actual Windows one-shot and session results. Explicit configuration and
 release gates are still required; no production configuration is changed.
+
+### Isolated native stdin writer
+
+An opt-in internal Job session now keeps its stdin open and enables
+`PIPE_NOWAIT` using `SetNamedPipeHandleState` on the existing anonymous write
+handle. The writer polls bounded `WriteFile` chunks, serializes requests,
+returns the exact accepted byte count on backpressure timeout or closure, and
+rejects oversize input. It fails if nonblocking mode cannot be enabled, never
+falling back to a blocking write. Cancellation terminates the owning Job.
+This is a polling compatibility-mode prototype, not overlapped Windows I/O.
+Microsoft recommends overlapped I/O for general asynchronous named pipes.
+Tests exercise binary round-trip, EOF, backpressure, event-loop responsiveness
+and default stdin denial. Remote session input and capabilities remain disabled;
+no remote profiles opt into the writer. Native CI verification is required.
+Reference: https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-setnamedpipehandlestate
