@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import getpass
 import os
+import warnings
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -106,7 +107,12 @@ def run() -> None:
     if settings.native_credential_storage_enabled:
         if args.code is not None or settings.agent_token:
             parser.error("native enrollment requires an interactive code and file-only storage")
-        code = getpass.getpass("One-time pairing code: ")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            try:
+                code = getpass.getpass("One-time pairing code: ")
+            except (getpass.GetPassWarning, EOFError):
+                parser.error("a secure interactive terminal is required")
     else:
         code = args.code
 
