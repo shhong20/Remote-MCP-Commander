@@ -88,3 +88,16 @@ The existing restricted Windows command engine is unchanged by this slice.
 
 References: https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects
 and https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute.
+
+### Creation-time Job association (isolated launcher)
+
+The native launcher now constructs a `STARTUPINFOEXW` attribute list and passes
+`PROC_THREAD_ATTRIBUTE_JOB_LIST` to `CreateProcessW`. It supplies an absolute
+EXE path, a minimal explicit Unicode environment, no inherited handles, and no
+shell or uncontained fallback. It owns the returned process handle separately
+from the kill-on-close job and uses bounded waits. Native tests exercise normal
+exit, immediate descendant creation without an assignment gate, and invalid or
+closed inputs. This is still an internal primitive: the existing MCP command
+engine does not call it, and stdin/stdout/stderr, cancellation and disconnect
+integration are not implemented by this slice. Do not expand remote command
+profiles until these gates pass.
