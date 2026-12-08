@@ -4,10 +4,10 @@ import asyncio
 import os
 import shutil
 from datetime import UTC, datetime
-from pathlib import Path
 
 import psutil
 
+from remote_mcp_commander.agent.platform_adapter import native_adapter, native_system_disk_root
 from remote_mcp_commander.agent.system_ops import SERVICE_UNIT_RE
 from remote_mcp_commander.protocol import (
     PortListener,
@@ -21,13 +21,7 @@ _MAX_PORT_LISTENERS = 50
 
 
 def system_disk_root() -> str:
-    """Use the native system volume, not the current drive-relative Windows root."""
-    if os.name == "nt":
-        system_root = Path(os.environ.get("SystemRoot", ""))
-        if system_root.is_absolute() and system_root.anchor:
-            return system_root.anchor
-        return Path.home().anchor
-    return "/"
+    return native_system_disk_root()
 
 
 def _system_health_sync(request_id: str) -> SystemHealthResult:
@@ -60,7 +54,7 @@ def _system_health_sync(request_id: str) -> SystemHealthResult:
             disk_free=disk.free,
             disk_percent=disk.percent,
         )
-    except (OSError, RuntimeError) as exc:
+    except (OSError, RuntimeError, ValueError) as exc:
         return SystemHealthResult(request_id=request_id, rejected=True, error=str(exc))
 
 
@@ -139,7 +133,11 @@ async def service_logs(
             rejected=True,
             error="invalid service unit name",
         )
-    journalctl = shutil.which("journalctl", path=TRUSTED_SYSTEM_PATH)
+    journalctl = (
+        shutil.which("journalctl", path=TRUSTED_SYSTEM_PATH)
+        if native_adapter().supports_systemd
+        else None
+    )
     if journalctl is None:
         return ServiceLogsResult(
             request_id=request_id,

@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from remote_mcp_commander.agent import capabilities
+from remote_mcp_commander.agent.platform_adapter import adapter_for
 from remote_mcp_commander.config import Settings
 from remote_mcp_commander.protocol import AgentHello
 
@@ -115,7 +116,9 @@ def test_git_capability_requires_allowed_root(monkeypatch) -> None:
 
 
 def test_pty_capability_requires_dedicated_allowlist_and_posix(monkeypatch) -> None:
-    monkeypatch.setattr(capabilities.os, "name", "posix")
+    monkeypatch.setattr(
+        capabilities, "native_adapter", lambda: adapter_for("Linux", "posix")
+    )
     monkeypatch.setattr(
         capabilities,
         "resolve_pty_executable",

@@ -48,3 +48,13 @@ Use the native system-volume root for health metrics and tolerate platforms with
 SIGKILL in signal lookup. Add native smoke tests. This is not Windows command,
 filesystem security, PTY, service-management or installation support. Keep the
 existing deployment in place until the end-to-end gates pass.
+
+## Phase 2: shared native platform adapter (initial slice)
+
+`agent/platform_adapter.py` selects Linux, macOS, Windows or other using native
+runtime identity and centralizes system volume semantics and platform support
+for the existing POSIX PTY and systemd implementations. The systemd status,
+action and log dispatch paths reject non-Linux hosts, even if a similarly named
+executable happens to exist. No new command, service, or mutation permissions
+are granted. Windows ConPTY, SCM, filesystem conformance and native executable
+resolution remain separate implementation gates.

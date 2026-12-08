@@ -6,6 +6,7 @@ from pathlib import Path
 
 from remote_mcp_commander.agent.diagnostics import TRUSTED_SYSTEM_PATH
 from remote_mcp_commander.agent.git_ops import TRUSTED_GIT_PATH
+from remote_mcp_commander.agent.platform_adapter import native_adapter
 from remote_mcp_commander.agent.pty_ops import resolve_pty_executable
 from remote_mcp_commander.config import Settings
 from remote_mcp_commander.policy import (
@@ -45,11 +46,16 @@ def _pdf_rewrite_available() -> bool:
 def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
     capabilities = set(BASE_CAPABILITIES)
 
-    systemctl = shutil.which("systemctl", path=TRUSTED_SYSTEM_PATH)
+    adapter = native_adapter()
+    systemctl = (
+        shutil.which("systemctl", path=TRUSTED_SYSTEM_PATH) if adapter.supports_systemd else None
+    )
     if systemctl is not None:
         capabilities.update({"service.status", "service.action"})
 
-    journalctl = shutil.which("journalctl", path=TRUSTED_SYSTEM_PATH)
+    journalctl = (
+        shutil.which("journalctl", path=TRUSTED_SYSTEM_PATH) if adapter.supports_systemd else None
+    )
     if journalctl is not None:
         capabilities.add("service.logs")
 
@@ -114,7 +120,7 @@ def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
             }
         )
 
-    if os.name == "posix" and any(
+    if adapter.supports_posix_pty and any(
         resolve_pty_executable(name, search_path=settings.command_search_path) is not None
         for name in settings.pty_executable_allowlist
     ):
@@ -149,13 +155,14 @@ def discover_commands(settings: Settings, request_id: str) -> CommandDiscoveryRe
         target = resolve_generic_executable(name, search_path=settings.command_search_path)
         (generic_available if target is not None else generic_unavailable).append(name)
 
+    adapter = native_adapter()
     pty_profiles = sorted(settings.pty_executable_allowlist)
     pty_available: list[str] = []
     pty_unavailable: list[str] = []
     for name in pty_profiles:
         target = (
             resolve_pty_executable(name, search_path=settings.command_search_path)
-            if os.name == "posix"
+            if adapter.supports_posix_pty
             else None
         )
         (pty_available if target is not None else pty_unavailable).append(name)

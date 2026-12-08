@@ -8,6 +8,7 @@ import signal as signal_module
 
 import psutil
 
+from remote_mcp_commander.agent.platform_adapter import native_adapter
 from remote_mcp_commander.protocol import (
     ProcessInfo,
     ProcessInfoResult,
@@ -124,7 +125,7 @@ async def service_status(request_id: str, unit: str, timeout_s: float) -> Servic
             error="invalid service unit name",
         )
 
-    systemctl = shutil.which("systemctl")
+    systemctl = shutil.which("systemctl") if native_adapter().supports_systemd else None
     if systemctl is None:
         return ServiceStatusResult(
             request_id=request_id,
@@ -337,7 +338,7 @@ async def service_action(
             error="invalid service unit name",
         )
 
-    systemctl = shutil.which("systemctl")
+    systemctl = shutil.which("systemctl") if native_adapter().supports_systemd else None
     if systemctl is None:
         return ServiceActionResult(
             request_id=request_id,
