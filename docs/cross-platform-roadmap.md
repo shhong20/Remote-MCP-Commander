@@ -69,3 +69,22 @@ directories and environment overrides are not used. The existing dual policy
 checks remain mandatory. Native shell/interpreter support and Job Object process
 tree lifecycle are intentionally deferred until their security and cancellation
 contracts are verified. No new privileges are introduced.
+
+### Windows process lifecycle — isolated Job Object primitive
+
+The native job owner uses an unnamed, non-inheritable handle and
+`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`. The Windows CI fixture starts a local
+parent that cannot create its descendant before job assignment, then verifies
+both terminate after the job closes. No remote execution path uses the
+post-launch assignment helper.
+
+Before expanding remote command profiles, implement creation-time association
+using `STARTUPINFOEXW` and `PROC_THREAD_ATTRIBUTE_JOB_LIST` (Windows 10 /
+Server 2016 or newer), or a verified equivalent that cannot run user code
+before containment. Test nested-job restrictions, failed creation, handle
+cleanup, pipe draining, cancellation, normal exit and disconnect. Fail closed
+when association fails; never silently fall back to uncontained execution.
+The existing restricted Windows command engine is unchanged by this slice.
+
+References: https://learn.microsoft.com/en-us/windows/win32/procthread/job-objects
+and https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-updateprocthreadattribute.
