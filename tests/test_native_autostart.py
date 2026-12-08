@@ -24,7 +24,8 @@ def test_windows_definition_disabled_and_interactive():
         r"C:\Agent & Test\runtime\venv\Scripts\python.exe"
     )
     assert root.findtext("t:Actions/t:Exec/t:Arguments", namespaces=_NS) == (
-        "-I -m remote_mcp_commander.agent.main"
+        '-I -m remote_mcp_commander.native_agent_launch --check-config '
+        '"C:\\Agent & Test\\config\\agent.json"'
     )
     assert not result["registered"] and not result["activated"]
     assert result["definition_sha256"] == hashlib.sha256(result["definition"].encode()).hexdigest()
@@ -39,7 +40,8 @@ def test_macos_definition_has_no_shell_or_autostart():
     assert payload["Disabled"] and not payload["RunAtLoad"] and not payload["KeepAlive"]
     assert payload["ProgramArguments"] == [
         "/Users/test/Library/Application Support/runtime/venv/bin/python",
-        "-I", "-m", "remote_mcp_commander.agent.main",
+        "-I", "-m", "remote_mcp_commander.native_agent_launch", "--check-config",
+        "/Users/test/Library/Application Support/config/agent.json",
     ]
     assert "EnvironmentVariables" not in payload
     assert not result["activation_ready"]

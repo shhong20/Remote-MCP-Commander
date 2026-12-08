@@ -212,3 +212,18 @@ or activated. These are not installation-ready service definitions. The
 current Agent can read ambient settings and .env; a dedicated isolated
 configuration launch contract and native parser/registration qualification
 are required before enabling any definition.
+
+## Native Agent configuration check (no activation)
+
+Disabled autostart previews now reference native_agent_launch --check-config
+with a fixed agent.json in the configuration directory, not the running Agent.
+The checker accepts only schema_version=1, agent_id and gateway_ws. Native
+handle checks require a private regular configuration file (0600 under a 0700
+POSIX parent, or protected current-user Windows DACL); the sibling agent-token
+uses existing native credential validation. It rejects duplicate/unknown
+fields, inline credentials and insecure Gateway addresses. The Settings
+subclass reads only constructor values and defaults, never .env, ambient
+COMMANDER settings, secrets directories or operator overrides. It uses hardened
+mode with empty command and file-root allowlists. This is settings-source
+isolation, not a full process-environment sandbox. No connection, actual Agent
+loop, service registration, or activation is implemented by the entry point.

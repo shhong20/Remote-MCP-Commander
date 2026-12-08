@@ -24,6 +24,7 @@ from remote_mcp_commander import package, package_signing, runtime_lock, runtime
 from remote_mcp_commander.agent import windows_credentials
 from remote_mcp_commander.agent.windows_credential_acl import current_user_sid
 from remote_mcp_commander.agent.windows_file_handles import _kernel32
+from remote_mcp_commander.native_agent_launch import check_config
 from remote_mcp_commander.native_candidate import install_runtime_candidate
 from remote_mcp_commander.native_candidate_audit import _inventory, audit_candidate
 from remote_mcp_commander.native_stage import stage_runtime
@@ -272,3 +273,20 @@ def test_native_windows_candidate_full_audit(signed_inputs):
     )
     with pytest.raises(runtime_lock.RuntimeLockError, match="signed installed payload"):
         audit_candidate(**options)
+
+
+def test_native_windows_protected_launch_configuration(signed_inputs):
+    directory = signed_inputs["runtime_bundle"].parent / "config"
+    windows_credentials.create_private_directory(directory)
+    config = directory / "agent.json"
+    _write_private(config, json.dumps({
+        "schema_version": 1, "agent_id": "fixture",
+        "gateway_ws": "wss://example.invalid/ws/agent/fixture",
+    }).encode())
+    windows_credentials.create_windows_token(
+        directory / "agent-token", "fixture-credential-not-real",
+    )
+    result = check_config(config)
+    assert result["ok"] and not result["activated"]
+    os.link(config, directory / "hardlink")
+    assert not check_config(config)["ok"]

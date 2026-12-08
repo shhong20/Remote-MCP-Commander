@@ -12,7 +12,7 @@ from xml.etree import ElementTree as ET
 
 from remote_mcp_commander.agent.windows_credential_acl import current_user_sid
 
-_MODULE = "remote_mcp_commander.agent.main"
+_MODULE = "remote_mcp_commander.native_agent_launch"
 _TASK_NAME = "RemoteMCPCommander Agent"
 _LABEL = "org.remote-mcp-commander.agent"
 _UNIT = "remote-mcp-agent.service"
@@ -28,8 +28,9 @@ def _absolute_path(raw: str, family: str):
             not re.fullmatch(r"[A-Za-z]:", path.drive)
             or not path.is_absolute()
             or any(
-                part.endswith((".", " ")) or part.is_reserved()
+                part.endswith((".", " ")) or PureWindowsPath(part).is_reserved()
                 or any(char in '<>:"|?*' for char in part)
+                or "%" in part
                 for part in path.parts[1:]
             )
             or ".." in path.parts
@@ -86,8 +87,8 @@ def render_autostart_preview(
     """Pure renderer: no path creation, process execution or service mutation.
 
     These disabled definitions are review material, not registration-ready.
-    The Agent currently loads .env and ambient settings. A dedicated,
-    validated launch contract is required before any definition is enabled.
+    The fixed entry point checks the protected configuration and exits.
+    It cannot start the Agent; activation remains a separate gate.
     """
     if family not in {"windows", "macos", "linux"}:
         raise ValueError("unsupported native autostart platform")
@@ -99,7 +100,7 @@ def render_autostart_preview(
         raise ValueError("candidate and configuration must be separate")
     python = root / "venv" / ("Scripts" if family == "windows" else "bin")
     python /= "python.exe" if family == "windows" else "python"
-    argv = [str(python), "-I", "-m", _MODULE]
+    argv = [str(python), "-I", "-m", _MODULE, "--check-config", str(config / "agent.json")]
     cwd = str(config)
     if family == "windows":
         if user_sid is None:
@@ -132,7 +133,7 @@ def render_autostart_preview(
         "ok": True, "status": "autostart_preview", "platform": family,
         "name": name, "format": format_name, "definition": content,
         "definition_sha256": hashlib.sha256(content.encode("utf-8")).hexdigest(),
-        "expected_config": str(config / ".env"),
+        "expected_config": str(config / "agent.json"),
         "registered": False, "activated": False, "activation_ready": False,
     }
 
