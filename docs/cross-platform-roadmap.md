@@ -1029,3 +1029,13 @@ One worker at a time holds the launchd query lock through native completion;
 queued workers cannot start after their deadline. Results use a bounded state
 and PID schema, with fixed error codes and identity validation at Gateway.
 No service action, listing, configuration or log permission is introduced.
+
+### macOS launchd bounded domain listing (internal)
+
+Use fixed launchctl print domain-target with the same local UID restriction.
+Interpret only the direct services table, return valid labels and observed PIDs,
+and never claim that a zero/missing PID proves a stopped service. Return at most
+500 sorted unique entries, with separate truncation and unparsed-row indicators.
+Reject missing, ambiguous or oversized tables; native output is capped at 1 MiB.
+The diagnostic format is not a stable API and listing is not a complete inventory.
+No remote list endpoint or additional capabilities are enabled in this slice.

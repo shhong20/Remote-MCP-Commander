@@ -46,15 +46,19 @@ def validate_label(label: str) -> None:
         raise ValueError("invalid launchd service label")
 
 
-def _target(label: str, domain: LaunchdDomain, *, uid: int | None = None) -> str:
-    validate_label(label)
+def _domain_target(domain: LaunchdDomain, *, uid: int | None = None) -> str:
     if domain == "system":
-        return f"system/{label}"
+        return "system"
     if domain not in {"user", "gui"}:
         raise ValueError("invalid launchd domain")
     if uid is None or type(uid) is not int or not 0 < uid <= 0xFFFFFFFF:
         raise ValueError("non-root local user required for launchd user domain")
-    return f"{domain}/{uid}/{label}"
+    return f"{domain}/{uid}"
+
+
+def _target(label: str, domain: LaunchdDomain, *, uid: int | None = None) -> str:
+    validate_label(label)
+    return f"{_domain_target(domain, uid=uid)}/{label}"
 
 
 def _parse(raw: bytes, target: str, label: str, domain: LaunchdDomain) -> LaunchdObservation:
@@ -136,13 +140,95 @@ def query_service(
     validate_label(label)
     if not math.isfinite(timeout) or not 0.1 <= timeout <= 15:
         raise ValueError("invalid launchd query timeout")
+    target = _target(label, domain, uid=_local_uid())
+    raw = _capture(["/bin/launchctl", "print", target], timeout)
+    return _parse(raw, target, label, domain)
+
+
+def _local_uid() -> int:
     if sys.platform != "darwin":
         raise LaunchdQueryError("launchd unavailable on this platform")
-    # No caller-supplied UID or arbitrary domain/command. Refuse a root
-    # user-domain lookup rather than implicitly selecting another login.
     uid = os.getuid()
     if uid != os.geteuid():
         raise LaunchdQueryError("launchd identity mismatch")
-    target = _target(label, domain, uid=uid)
-    raw = _capture(["/bin/launchctl", "print", target], timeout)
-    return _parse(raw, target, label, domain)
+    return uid
+
+
+@dataclass(frozen=True)
+class LaunchdListEntry:
+    label: str
+    pid: int | None
+
+
+@dataclass(frozen=True)
+class LaunchdEnumeration:
+    services: tuple[LaunchdListEntry, ...]
+    truncated: bool
+    unparsed: bool
+
+
+_LIST_MAX_OUTPUT = 1024 * 1024
+_ROW = re.compile(r"(?:\t{2}| {8})[ \t]*([0-9]{1,10}|-)[ \t]+"
+                  r"(-|[+-]?[0-9]{1,10}|\(pe\))[ \t]+([^ \t]+)[ \t]*")
+
+
+def _parse_services(raw: bytes, target: str, limit: int) -> LaunchdEnumeration:
+    if len(raw) > _LIST_MAX_OUTPUT:
+        raise LaunchdQueryError("launchd list unavailable")
+    try:
+        lines = raw.decode("utf-8", errors="strict").splitlines()
+    except UnicodeError:
+        raise LaunchdQueryError("launchd list unavailable") from None
+    while lines and not lines[-1].strip():
+        lines.pop()
+    # launchctl may print the canonical domain identity instead of its alias.
+    # Only the single first-level services block is interpreted.
+    if len(lines) < 2 or not lines[0].endswith(" = {") or lines[-1] != "}":
+        raise LaunchdQueryError("launchd list unavailable")
+    header = lines[0][:-4]
+    if header != target and not header.startswith("com.apple.xpc.launchd.domain."):
+        raise LaunchdQueryError("launchd list unavailable")
+    starts = [i for i, line in enumerate(lines) if line in ("\tservices = {", "    services = {")]
+    if len(starts) != 1:
+        raise LaunchdQueryError("launchd list unavailable")
+    start = starts[0]
+    closing = "\t}" if lines[start].startswith("\t") else "    }"
+    entries: dict[str, LaunchdListEntry] = {}
+    duplicate: set[str] = set()
+    unparsed = False
+    for line in lines[start + 1:-1]:
+        if line == closing:
+            break
+        if not line.strip():
+            continue
+        match = _ROW.fullmatch(line)
+        if match is None or _LABEL.fullmatch(match[3]) is None:
+            unparsed = True
+            continue
+        label = match[3]
+        pid = int(match[1]) if match[1] != "-" else 0
+        if pid > 0x7FFFFFFF:
+            unparsed = True
+            continue
+        if label in entries or label in duplicate:
+            entries.pop(label, None)
+            duplicate.add(label)
+            unparsed = True
+            continue
+        entries[label] = LaunchdListEntry(label, pid or None)
+    else:
+        raise LaunchdQueryError("launchd list unavailable")
+    ordered = sorted(entries.values(), key=lambda item: item.label)
+    return LaunchdEnumeration(tuple(ordered[:limit]), len(ordered) > limit, unparsed)
+
+
+def enumerate_services(
+    domain: LaunchdDomain = "system", *, limit: int = 100, timeout: float = 5,
+) -> LaunchdEnumeration:
+    if type(limit) is not int or not 1 <= limit <= 500:
+        raise ValueError("invalid launchd list limit")
+    if not math.isfinite(timeout) or not 0.1 <= timeout <= 15:
+        raise ValueError("invalid launchd query timeout")
+    target = _domain_target(domain, uid=_local_uid())
+    raw = _capture(["/bin/launchctl", "print", target], timeout, limit=_LIST_MAX_OUTPUT)
+    return _parse_services(raw, target, limit)
