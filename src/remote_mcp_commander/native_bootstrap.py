@@ -8,6 +8,14 @@ import stat
 import sys
 from pathlib import Path
 
+from remote_mcp_commander.agent.windows_file_handles import (
+    _final_path,
+    _identity,
+    _kernel32,
+    _open_handle,
+    _read_prefix,
+)
+from remote_mcp_commander.agent.windows_paths import resolve_existing_windows_path
 from remote_mcp_commander.native_candidate import _venv_layout
 from remote_mcp_commander.runtime_lock import RuntimeLockError
 
@@ -15,8 +23,40 @@ _DIGEST = re.compile(r"[a-f0-9]{64}")
 _MAX_EXECUTABLE = 128 * 1024**2
 
 
+def _windows_file_sha256(path: Path) -> str:
+    canonical = resolve_existing_windows_path(str(path))
+    if canonical.parts != path.parts:
+        raise RuntimeLockError("bootstrap executable path rejected")
+    kernel = _kernel32()
+    with _open_handle(kernel, canonical, directory=False) as handle:
+        before = _identity(kernel, handle)
+        if (
+            before.attributes & stat.FILE_ATTRIBUTE_DIRECTORY
+            or not 0 < before.size <= _MAX_EXECUTABLE
+            or _final_path(kernel, handle).parts != canonical.parts
+        ):
+            raise RuntimeLockError("bootstrap executable metadata rejected")
+        digest = hashlib.sha256()
+        size = 0
+        while size < before.size:
+            data = _read_prefix(kernel, handle, min(1024**2, before.size - size))
+            if not data:
+                raise RuntimeLockError("bootstrap executable read incomplete")
+            size += len(data)
+            digest.update(data)
+        if (
+            _read_prefix(kernel, handle, 1)
+            or _identity(kernel, handle) != before
+            or _final_path(kernel, handle).parts != canonical.parts
+        ):
+            raise RuntimeLockError("bootstrap executable changed")
+        return digest.hexdigest()
+
+
 def _file_sha256(path: Path) -> str:
     """Bounded hash of a regular file with identity checks around the read."""
+    if os.name == "nt":
+        return _windows_file_sha256(path)
     named = path.lstat()
     if (
         not stat.S_ISREG(named.st_mode)
