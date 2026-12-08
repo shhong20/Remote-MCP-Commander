@@ -116,3 +116,18 @@ close the job before abandoning blocked I/O. The remaining gates include a
 bounded asynchronous reader/writer adapter, cancellation and timeout integration,
 and review of temporary inheritable handles against concurrent process creation
 elsewhere in the Agent. Existing restricted command profiles are unchanged.
+
+### Async native one-shot capture (isolated adapter)
+
+`windows_job_async.py` polls both output pipes using `PeekNamedPipe` and reads
+only available bytes with one reader per channel. It drains excess output while
+retaining a bounded prefix, closes stdin for one-shot capture, and closes the
+job on normal exit, timeout, exception or coroutine cancellation. A bounded
+post-exit drain detects incomplete cleanup instead of waiting forever for EOF.
+The Windows tests cover large output, timeout, and cancellation of a parent
+and descendant. The capture buffer also has a platform-independent unit test.
+
+This is not a full interactive session or remote streaming adapter: process
+creation is synchronous, input streaming is not yet implemented, and MCP
+command dispatch still uses the existing restricted engine. Validate actual
+Windows CI and concurrent handle inheritance before connecting this path.
