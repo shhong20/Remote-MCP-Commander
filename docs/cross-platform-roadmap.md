@@ -1003,3 +1003,18 @@ windows_scm_config_enabled plus existing read opt-in and Personal mode
 are required at both Gateway and Agent. The new windows_service_config
 MCP tool shares the process-wide single-flight lock with list/status.
 No config change, service action or process identity guarantee.
+
+
+### macOS launchd isolated read-only observation
+
+The internal adapter uses the fixed native /bin/launchctl print service-target
+command, never a shell or caller-controlled UID, argv or environment. The system
+scope and the Agent's own non-root user/gui scopes are separate; a GUI domain
+may be absent in headless sessions. The diagnostic output is not a stable API,
+so only recognized state and PID fields are projected. Unknown layouts return
+unknown rather than implying a stopped service. Raw output, command arguments,
+environment and native error strings are never exposed. Output is capped at
+256 KiB and the child process is killed on timeout or output overflow.
+Native CI observes an existing Apple service without changing it. Remote API,
+service listing, configuration and mutation remain separate gates. No production
+configuration or deployment is changed.
