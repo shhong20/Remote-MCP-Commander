@@ -402,3 +402,23 @@ hash verification; overwrites are denied. Legacy upload capability is not
 advertised on Windows. Tests cover rejection, binding, replay, stage lifecycle
 and capability separation. Protected roots remain required and crash cleanup,
 stronger ancestor confinement and real-device validation remain pending.
+
+### Non-destructive Windows replacement preparation
+
+The local replacement preparation prototype requires the original SHA-256,
+verifies it from a bounded native handle and keeps that handle open without
+write/delete sharing while staging a candidate with the existing create-only
+upload engine. Original and candidate are each bounded at 16 MiB. Finish
+publishes a separately named candidate, records original identity and both
+hashes, and leaves the original untouched. No overwrite, delete, or remote
+replacement capability is added. The original handle's directory metadata
+comparison can opt out of timestamp/size changes caused by local staging,
+while preserving directory volume, file index, attributes and normalized path
+checks. The original file identity remains fully checked.
+
+A successful candidate does not authorize later replacement: atomic compare
+and replace, security descriptor/ACL and alternate-stream preservation,
+recovery, final approval and crash consistency remain separate gates. A
+candidate can remain if a post-publication check fails or the process exits.
+Protected roots remain required. Tests exercise original pinning, stale hash,
+candidate integrity, cancellation and hardlink denial.

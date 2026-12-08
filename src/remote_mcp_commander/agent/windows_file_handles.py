@@ -177,8 +177,12 @@ def read_verified_download_snapshot(
 
 
 @contextmanager
-def open_verified_file(raw: str, root: Path):
-    """Own both checked handles until the caller exits."""
+def open_verified_file(raw: str, root: Path, *, allow_root_metadata_changes: bool = False):
+    """Own both checked handles until the caller exits.
+
+    Local staging may change directory timestamps. Only that caller may opt out
+    of the root metadata comparison; root identity and path remain checked.
+    """
     kernel = _kernel32()
     base = resolve_existing_windows_path(str(root))
     candidate = resolve_existing_windows_path(raw)
@@ -206,9 +210,15 @@ def open_verified_file(raw: str, root: Path):
                 raise PermissionError("file handle is outside the verified single-link scope")
             def revalidate() -> None:
                 after = _identity(kernel, file_handle)
+                current_root = _identity(kernel, root_handle)
+                root_changed = current_root != root_info
+                if allow_root_metadata_changes:
+                    root_changed = (
+                        current_root.volume, current_root.index, current_root.attributes,
+                    ) != (root_info.volume, root_info.index, root_info.attributes)
                 if (
                     after != before or _final_path(kernel, file_handle).parts != path.parts
-                    or _identity(kernel, root_handle) != root_info
+                    or root_changed
                     or _final_path(kernel, root_handle).parts != root_path.parts
                 ):
                     raise PermissionError("file or root changed during read")
