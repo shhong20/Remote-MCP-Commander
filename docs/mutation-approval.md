@@ -62,3 +62,21 @@ It builds a minimal service fixture, registers two random test-only names,
 checks the real MCP/HTTP/WebSocket route, rejection and single-use approval,
 then removes both fixtures in reverse dependency order even on test failure.
 It is skipped by default on developer machines and self-hosted runners.
+
+## macOS launchd restricted control primitive (internal only)
+
+Only start and restart of an existing LaunchAgent in the Agent's own non-root
+user/gui domain are implemented. The exact (domain, label) must be locally
+allowlisted; com.apple.* labels, system scope and unregistered jobs are denied.
+Start requires an observed waiting/not_running state; restart requires running
+and an observed PID. Restart uses kickstart -k, which terminates the prior
+instance rather than guaranteeing a graceful shutdown. Stop, bootstrap,
+bootout, enable and disable are intentionally unsupported. The preflight and
+postcondition use the same fixed launchctl observation; a successful restart
+requires a different observed PID. Failure after dispatch is uncertain, with
+no retry or compensation. This is not an atomic compare-and-swap and cannot
+exclude external service replacement or PID reuse; operator-protected service
+configuration and native disposable-job verification remain necessary.
+The local approved boolean is not an approval token. Gateway/Agent integration,
+one-use approval binding and a common lock with read operations are future gates.
+No actual service mutation is performed by these mocked tests.
