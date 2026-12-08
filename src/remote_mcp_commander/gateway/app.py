@@ -277,6 +277,9 @@ from remote_mcp_commander.protocol import (
     WindowsDirectoryPlanBody,
     WindowsDirectoryPlanRequest,
     WindowsDirectoryPlanResult,
+    WindowsServiceConfigBody,
+    WindowsServiceConfigRequest,
+    WindowsServiceConfigResult,
     WindowsServiceListBody,
     WindowsServiceListRequest,
     WindowsServiceListResult,
@@ -331,6 +334,7 @@ AgentReply = (
     | ProcessInfoResult
     | ServiceStatusResult
     | WindowsServiceListResult
+    | WindowsServiceConfigResult
     | ProcessTerminateResult
     | ProcessSignalResult
     | ServiceActionResult
@@ -3735,6 +3739,46 @@ async def get_process_info(
 
 
 @app.post(
+    "/api/v1/agents/{agent_id}/services/windows/config",
+    dependencies=[Depends(require_control_token)],
+)
+async def get_windows_service_config(
+    agent_id: str, body: WindowsServiceConfigBody, settings: SettingsDep,
+) -> WindowsServiceConfigResult:
+    connection = connections.get(agent_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="agent not connected")
+    if not (
+        settings.personal_mode and settings.windows_scm_read_enabled
+        and settings.windows_scm_config_enabled
+    ):
+        raise HTTPException(status_code=403, detail="Windows SCM configuration disabled")
+    require_agent_capability(connection, "service.config_windows_scm")
+    if not (connection.platform or "").lower().startswith("windows"):
+        raise HTTPException(status_code=409, detail="Windows SCM requires a Windows Agent")
+    request_id = uuid.uuid4().hex
+    future = pending_request(connection, request_id)
+    try:
+        request = WindowsServiceConfigRequest(request_id=request_id, name=body.name)
+        await connection.websocket.send_text(request.model_dump_json())
+        reply = await asyncio.wait_for(future, timeout=settings.request_timeout_s)
+        if (
+            not isinstance(reply, WindowsServiceConfigResult)
+            or reply.request_id != request_id or reply.name != body.name
+            or (reply.configuration is not None and reply.configuration.name != body.name)
+        ):
+            raise HTTPException(status_code=502, detail="unexpected agent SCM config response")
+        audit("windows_service_config_read", agent_id=agent_id, rejected=reply.rejected)
+        return reply
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="agent SCM config timed out") from exc
+    except ConnectionError as exc:
+        raise HTTPException(status_code=503, detail="agent disconnected") from exc
+    finally:
+        connection.pending.pop(request_id, None)
+
+
+@app.post(
     "/api/v1/agents/{agent_id}/services/windows/list",
     dependencies=[Depends(require_control_token)],
 )
@@ -4231,6 +4275,8 @@ async def agent_socket(websocket: WebSocket, agent_id: str) -> None:
                 reply = ProcessListResult.model_validate(payload)
             elif message_type == "process_info_result":
                 reply = ProcessInfoResult.model_validate(payload)
+            elif message_type == "windows_service_config_result":
+                reply = WindowsServiceConfigResult.model_validate(payload)
             elif message_type == "windows_service_list_result":
                 reply = WindowsServiceListResult.model_validate(payload)
             elif message_type == "service_status_result":

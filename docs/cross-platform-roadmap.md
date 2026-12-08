@@ -987,3 +987,19 @@ pagination or complete inventory claim. List and status share the same
 process-wide single-flight guard, including after RPC timeouts. No
 service mutation is introduced. The Windows loopback E2E also exercises
 the list and status requests through real transport and MCP.
+
+### Sanitized Windows SCM configuration
+
+QueryServiceConfigW uses SERVICE_QUERY_CONFIG on a local service and a
+bounded 8 KiB buffer; pointers and UTF-16 dependency lists are checked
+within the returned allocation. QueryServiceConfig2W optionally supplies
+delayed automatic start; unavailable optional metadata is null. Only
+Win32 service configuration is projected. The remote response includes
+start type, error control, service type, dependency names (including
+group markers), account category and whether a binary is configured.
+Raw executable paths, command lines, actual account names, credentials,
+and registry data are intentionally not returned. Separate default-off
+windows_scm_config_enabled plus existing read opt-in and Personal mode
+are required at both Gateway and Agent. The new windows_service_config
+MCP tool shares the process-wide single-flight lock with list/status.
+No config change, service action or process identity guarantee.

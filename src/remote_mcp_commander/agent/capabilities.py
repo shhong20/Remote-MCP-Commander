@@ -134,6 +134,8 @@ def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
         capabilities.update({
             "service.status", "service.status_windows_scm", "service.list_windows_scm",
         })
+        if settings.windows_scm_config_enabled:
+            capabilities.add("service.config_windows_scm")
 
     journalctl = (
         shutil.which("journalctl", path=TRUSTED_SYSTEM_PATH) if adapter.supports_systemd else None

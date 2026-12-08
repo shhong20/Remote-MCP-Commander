@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     windows_verified_read_enabled: bool = False
     windows_conpty_enabled: bool = False
     windows_scm_read_enabled: bool = False
+    windows_scm_config_enabled: bool = False
     windows_directory_plan_enabled: bool = False
     windows_directory_intent_enabled: bool = False
     windows_approved_upload_enabled: bool = False

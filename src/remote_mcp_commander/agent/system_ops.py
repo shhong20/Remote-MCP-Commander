@@ -10,7 +10,11 @@ from threading import Lock
 import psutil
 
 from remote_mcp_commander.agent.platform_adapter import native_adapter
-from remote_mcp_commander.agent.windows_scm import enumerate_services, query_service
+from remote_mcp_commander.agent.windows_scm import (
+    enumerate_services,
+    query_service,
+    query_service_configuration,
+)
 from remote_mcp_commander.protocol import (
     ProcessInfo,
     ProcessInfoResult,
@@ -21,6 +25,8 @@ from remote_mcp_commander.protocol import (
     ServiceAction,
     ServiceActionResult,
     ServiceStatusResult,
+    WindowsServiceConfigResult,
+    WindowsServiceConfiguration,
     WindowsServiceInfo,
     WindowsServiceListResult,
 )
@@ -132,6 +138,36 @@ def _scm_once(operation, *args, **kwargs):
         return operation(*args, **kwargs)
     finally:
         _SCM_QUERY_LOCK.release()
+
+
+async def windows_service_config(
+    request_id: str, name: str, timeout_s: float, *, enabled: bool = False,
+) -> WindowsServiceConfigResult:
+    if native_adapter().family != "windows" or not enabled:
+        return WindowsServiceConfigResult(
+            request_id=request_id, name=name, rejected=True, error="SCM configuration disabled",
+        )
+    try:
+        item = await asyncio.wait_for(
+            asyncio.to_thread(_scm_once, query_service_configuration, name), timeout=timeout_s,
+        )
+        config = WindowsServiceConfiguration(
+            name=item.name, service_type=item.service_type, start_type=item.start_type,
+            delayed_auto_start=item.delayed_auto_start, error_control=item.error_control,
+            account_type=item.account_type, dependencies=list(item.dependencies),
+            binary_configured=item.binary_configured,
+        )
+        return WindowsServiceConfigResult(request_id=request_id, name=name, configuration=config)
+    except TimeoutError:
+        error = "Windows SCM query timed out"
+    except RuntimeError:
+        error = "Windows SCM query already active"
+    except (OSError, ValueError) as exc:
+        code = getattr(exc, "winerror", None)
+        error = f"Windows SCM config failed ({code})" if code else "Windows SCM config failed"
+    return WindowsServiceConfigResult(
+        request_id=request_id, name=name, rejected=True, error=error,
+    )
 
 
 async def list_windows_services(

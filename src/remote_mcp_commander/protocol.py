@@ -1703,6 +1703,40 @@ class ProcessListBody(BaseModel):
     limit: int = Field(default=100, ge=1, le=500)
 
 
+class WindowsServiceConfigBody(BaseModel):
+    name: str = Field(min_length=1, max_length=256)
+
+
+class WindowsServiceConfigRequest(WindowsServiceConfigBody):
+    type: Literal["windows_service_config_request"] = "windows_service_config_request"
+    request_id: str
+
+
+class WindowsServiceConfiguration(BaseModel):
+    name: str = Field(min_length=1, max_length=256)
+    service_type: int = Field(ge=0, le=0xffffffff)
+    start_type: Literal["boot", "system", "automatic", "manual", "disabled", "unknown"]
+    delayed_auto_start: bool | None = None
+    error_control: int = Field(ge=0, le=0xffffffff)
+    account_type: Literal[
+        "local_system", "local_service", "network_service", "virtual_service",
+        "custom", "unspecified",
+    ]
+    dependencies: list[Annotated[str, Field(min_length=1, max_length=256)]] = Field(
+        default_factory=list, max_length=128,
+    )
+    binary_configured: bool
+
+
+class WindowsServiceConfigResult(BaseModel):
+    type: Literal["windows_service_config_result"] = "windows_service_config_result"
+    request_id: str
+    name: str = Field(min_length=1, max_length=256)
+    configuration: WindowsServiceConfiguration | None = None
+    rejected: bool = False
+    error: str | None = None
+
+
 class WindowsServiceInfo(BaseModel):
     name: str = Field(min_length=1, max_length=256)
     display_name: str | None = Field(default=None, max_length=256)

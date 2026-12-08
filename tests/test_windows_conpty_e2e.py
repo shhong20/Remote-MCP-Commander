@@ -74,6 +74,10 @@ async def _exercise(settings: Settings) -> None:
     assert "command.pty_output_lines" in info.capabilities
     assert "command.session_signal" not in info.capabilities
     assert "service.list_windows_scm" in info.capabilities
+    assert "service.config_windows_scm" in info.capabilities
+    configuration = await client.windows_service_config(_AGENT, "EventLog")
+    assert not configuration.rejected and configuration.configuration is not None, configuration
+    assert configuration.configuration.binary_configured
     assert "service.action" not in info.capabilities
     page = await client.list_windows_services(_AGENT, limit=1)
     assert not page.rejected and len(page.services) == 1 and page.truncated
@@ -192,6 +196,7 @@ async def _run(root: Path) -> None:
             operation_mode="personal",
             windows_conpty_enabled=True,
             windows_scm_read_enabled=True,
+            windows_scm_config_enabled=True,
             pty_allowed_executables=_PROFILE,
             pty_agent_policies_json='{"conpty-ci":["windows-terminal-echo"]}',
             pty_timeout_s=90,

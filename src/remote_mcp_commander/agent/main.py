@@ -58,6 +58,7 @@ from remote_mcp_commander.agent.system_ops import (
     service_status,
     signal_process,
     terminate_process,
+    windows_service_config,
 )
 from remote_mcp_commander.agent.transfer_ops import FileTransferManager
 from remote_mcp_commander.agent.tree_ops import inspect_tree, mutate_tree
@@ -157,6 +158,7 @@ from remote_mcp_commander.protocol import (
     UploadStartRequest,
     WindowsDirectoryIntentRequest,
     WindowsDirectoryPlanRequest,
+    WindowsServiceConfigRequest,
     WindowsServiceListRequest,
     XlsxRangeEditRequest,
 )
@@ -1072,6 +1074,18 @@ async def agent_loop() -> None:
                         if message_type == "process_info_request":
                             request = ProcessInfoRequest.model_validate(payload)
                             result = await process_info(request.request_id, request.pid)
+                            await websocket.send(result.model_dump_json())
+                            continue
+
+                        if message_type == "windows_service_config_request":
+                            request = WindowsServiceConfigRequest.model_validate(payload)
+                            result = await windows_service_config(
+                                request.request_id, request.name, settings.exec_timeout_s,
+                                enabled=(
+                                    settings.personal_mode and settings.windows_scm_read_enabled
+                                    and settings.windows_scm_config_enabled
+                                ),
+                            )
                             await websocket.send(result.model_dump_json())
                             continue
 
