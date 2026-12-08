@@ -157,6 +157,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "command", choices=(
             "plan", "prepare-credentials", "stage-runtime", "install-candidate", "audit-candidate",
+            "activation-preflight",
         ),
     )
     parser.add_argument("--directory", type=Path)
@@ -165,22 +166,41 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--trusted-package-keys", type=Path)
     parser.add_argument("--trusted-runtime-keys", type=Path)
     parser.add_argument("--expected-inventory-sha256")
+    parser.add_argument("--credential", type=Path)
+    parser.add_argument("--agent-id")
+    parser.add_argument("--gateway-ws")
     args = parser.parse_args(argv)
-    if args.expected_inventory_sha256 is not None and args.command != "audit-candidate":
-        parser.error("expected inventory digest requires audit-candidate")
+    activation = (args.credential, args.agent_id, args.gateway_ws)
+    if args.command != "activation-preflight" and any(item is not None for item in activation):
+        parser.error("activation arguments require activation-preflight")
+    if args.expected_inventory_sha256 is not None and args.command not in {
+        "audit-candidate", "activation-preflight",
+    }:
+        parser.error("expected inventory digest requires audit or preflight")
     inputs = {
         "runtime_bundle": args.runtime_bundle, "package_bundle": args.package_bundle,
         "trusted_package_keys": args.trusted_package_keys,
         "trusted_runtime_keys": args.trusted_runtime_keys,
     }
-    if args.command in {"stage-runtime", "install-candidate", "audit-candidate"}:
+    if args.command in {
+        "stage-runtime", "install-candidate", "audit-candidate", "activation-preflight",
+    }:
+        from remote_mcp_commander.native_activation import activation_preflight_cli
         from remote_mcp_commander.native_candidate import install_candidate_cli
         from remote_mcp_commander.native_candidate_audit import audit_candidate_cli
         from remote_mcp_commander.native_stage import stage_runtime_cli
 
         if args.directory is None or any(value is None for value in inputs.values()):
             parser.error("runtime command requires a destination and four explicit input paths")
-        if args.command == "audit-candidate":
+        if args.command == "activation-preflight":
+            if args.expected_inventory_sha256 is None or any(item is None for item in activation):
+                parser.error("activation-preflight requires digest, credential, Agent ID and Gateway")
+            result = activation_preflight_cli(
+                destination=args.directory, **inputs,
+                expected_inventory_sha256=args.expected_inventory_sha256,
+                credential=args.credential, agent_id=args.agent_id, gateway_ws=args.gateway_ws,
+            )
+        elif args.command == "audit-candidate":
             result = audit_candidate_cli(
                 destination=args.directory, **inputs,
                 expected_inventory_sha256=args.expected_inventory_sha256,

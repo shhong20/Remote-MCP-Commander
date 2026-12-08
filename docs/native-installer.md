@@ -161,3 +161,16 @@ no-follow handles before and after wheel installation. Only owner bits are
 retained; special bits, hardlinks, unexpected links and cross-device objects
 are rejected. This is limited to the newly created private candidate and is
 not a migration or a repair command for existing deployments.
+
+## Read-only activation preflight
+
+The activation-preflight command takes the same candidate and four explicit
+signed-input paths, plus --expected-inventory-sha256, --credential, --agent-id
+and --gateway-ws. Require an independently retained inventory baseline, native
+credential storage outside the candidate and trust inputs, and an explicit wss
+Gateway path bound to the exact Agent ID. The result includes a descriptive
+binding hash, never an authorization. No inline secret, network access, service
+registration, candidate execution or existing installation change occurs.
+Interpreter provenance, Gateway connectivity and service registration remain
+separate unverified gates; activation_ready remains false. Do not treat the
+binding or the operator-supplied digest as a signed approval.
