@@ -227,3 +227,15 @@ COMMANDER settings, secrets directories or operator overrides. It uses hardened
 mode with empty command and file-root allowlists. This is settings-source
 isolation, not a full process-environment sandbox. No connection, actual Agent
 loop, service registration, or activation is implemented by the entry point.
+
+## Native autostart qualification (hosted CI only)
+
+A dedicated opt-in hosted runner test checks Linux systemd unit syntax with
+systemd-analyze verify, macOS plist syntax with plutil and a randomly named
+inert LaunchAgent registered without starting it, and Windows Task Scheduler
+COM parsing plus create-only registration of a randomly named disabled inert
+task. The Windows and macOS registration fixtures replace the generated Agent
+action with a harmless local exit command and remove only their own fixture.
+These tests do not register the generated production definition, run an Agent,
+configure login persistence, or establish activation readiness. Linux performs
+parser verification only. No production registration engine is enabled.
