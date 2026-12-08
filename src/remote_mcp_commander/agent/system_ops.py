@@ -33,7 +33,7 @@ def process_create_time_ms(pid: int) -> int | None:
 def process_signal_value(requested_signal: ProcessSignal) -> int | None:
     return {
         "term": signal_module.SIGTERM,
-        "kill": signal_module.SIGKILL,
+        "kill": getattr(signal_module, "SIGKILL", None),
         "int": signal_module.SIGINT,
         "hup": getattr(signal_module, "SIGHUP", None),
     }[requested_signal]

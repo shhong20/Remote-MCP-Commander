@@ -20,3 +20,17 @@ jobs:
       - run: pytest -q
       - run: remote-mcp-package build --repo . --commit HEAD --output /tmp/remote-mcp-package
       - run: remote-mcp-package verify --bundle /tmp/remote-mcp-package
+
+  native-smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -e ".[dev]"
+      - run: python -m pytest -q tests/test_native_platform_smoke.py

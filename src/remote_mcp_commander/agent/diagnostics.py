@@ -4,6 +4,7 @@ import asyncio
 import os
 import shutil
 from datetime import UTC, datetime
+from pathlib import Path
 
 import psutil
 
@@ -19,13 +20,23 @@ TRUSTED_SYSTEM_PATH = "/usr/bin:/bin"
 _MAX_PORT_LISTENERS = 50
 
 
+def system_disk_root() -> str:
+    """Use the native system volume, not the current drive-relative Windows root."""
+    if os.name == "nt":
+        system_root = Path(os.environ.get("SystemRoot", ""))
+        if system_root.is_absolute() and system_root.anchor:
+            return system_root.anchor
+        return Path.home().anchor
+    return "/"
+
+
 def _system_health_sync(request_id: str) -> SystemHealthResult:
     try:
         boot_timestamp = psutil.boot_time()
         now = datetime.now(UTC)
         memory = psutil.virtual_memory()
         swap = psutil.swap_memory()
-        disk = psutil.disk_usage("/")
+        disk = psutil.disk_usage(system_disk_root())
         try:
             load_1m, load_5m, load_15m = os.getloadavg()
         except (AttributeError, OSError):
