@@ -67,8 +67,9 @@ def test_windows_filesystem_capabilities_are_explicit(tmp_path: Path) -> None:
     caps = detect_capabilities(enabled, [tmp_path])
     assert {
         "file.read", "file.read_many", "filesystem.search", "filesystem.search_session",
+        "file.binary_read", "file.transfer_download",
     } <= set(caps)
     assert not {
-        "file.write", "file.binary_read", "filesystem.mutate", "file.binary_write",
+        "file.write", "filesystem.mutate", "file.binary_write",
         "file.transfer_upload", "file.edit",
     }.intersection(caps)

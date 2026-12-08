@@ -338,3 +338,19 @@ One-shot search remains capped at 200 matches. Sessions are connection-local,
 not durable disk indexes; later pages may describe files that have changed.
 No production configuration changes. Native tests verify over-200 pagination;
 portable tests verify cancellation, duplicate IDs and no late publication.
+
+### Opt-in Windows binary reads and snapshot downloads
+
+The verified-read opt-in adds file.binary_read and file.transfer_download.
+Small binary reads preserve the existing 1 MiB file / 256 KiB page protocol,
+with SHA-256 computed from the same validated handle snapshot. Downloads capture
+an immutable, verified in-memory snapshot at start (up to 16 MiB per file and
+64 MiB total retained per connection, also respecting the configured transfer
+limit). Later chunk requests return that snapshot, even if the source changes;
+this intentionally differs from the legacy live-file download behavior. Pages
+are at most 256 KiB. Existing expiry, status and close semantics apply. Windows
+upload start remains denied and the dispatch guard blocks write requests.
+Larger streaming downloads require a separate native handle lifecycle design.
+The same protected-root and non-atomic traversal limitations remain. No release
+or configuration changes. Tests cover byte integrity, source replacement after
+capture, chunking, close, scope, hardlinks and oversized files.

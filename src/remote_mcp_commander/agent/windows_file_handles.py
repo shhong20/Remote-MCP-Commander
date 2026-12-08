@@ -25,6 +25,7 @@ _BACKUP_SEMANTICS = 0x02000000
 _INVALID_HANDLE = ctypes.c_void_p(-1).value
 _FILE_TYPE_DISK = 1
 _MAX_READ = 1048576
+MAX_DOWNLOAD_SNAPSHOT_BYTES = 16 * _MAX_READ
 
 
 class _FileInformation(ctypes.Structure):
@@ -160,6 +161,24 @@ def read_verified_windows_file(
     """
     if not 1 <= max_bytes <= _MAX_READ or not 1 <= max_file_bytes <= _MAX_READ or offset < 0:
         raise ValueError("invalid native read limit")
+    return _read_verified(raw, root, max_bytes=max_bytes, max_file_bytes=max_file_bytes,
+                          offset=offset)
+
+
+def read_verified_download_snapshot(
+    raw: str, root: Path, *, max_file_bytes: int,
+) -> VerifiedRead:
+    """Return a bounded immutable download snapshot, separate from small reads."""
+    if not 1 <= max_file_bytes <= MAX_DOWNLOAD_SNAPSHOT_BYTES:
+        raise ValueError("invalid native download size limit")
+    return _read_verified(
+        raw, root, max_bytes=max_file_bytes, max_file_bytes=max_file_bytes, offset=0,
+    )
+
+
+def _read_verified(
+    raw: str, root: Path, *, max_bytes: int, max_file_bytes: int, offset: int,
+) -> VerifiedRead:
     kernel = _kernel32()
     base = resolve_existing_windows_path(str(root))
     candidate = resolve_existing_windows_path(raw)

@@ -12,7 +12,15 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
-from remote_mcp_commander.agent.file_ops import resolve_allowed_path, secrets_match
+from remote_mcp_commander.agent.file_ops import (
+    resolve_allowed_path,
+    resolve_windows_read_root,
+    secrets_match,
+)
+from remote_mcp_commander.agent.windows_file_handles import (
+    MAX_DOWNLOAD_SNAPSHOT_BYTES,
+    read_verified_download_snapshot,
+)
 from remote_mcp_commander.protocol import (
     DownloadChunkResult,
     DownloadStartResult,
@@ -24,6 +32,7 @@ from remote_mcp_commander.protocol import (
 )
 
 TRANSFER_CHUNK_BYTES = 262_144
+_WINDOWS_SNAPSHOT_BUDGET = 64 * 1024 * 1024
 
 
 @dataclass
@@ -57,6 +66,24 @@ class _DownloadSession:
     served: int
     deadline: float
     expires_at: datetime
+
+
+@dataclass
+class _WindowsDownloadSession:
+    session_id: str
+    path: Path
+    data: bytes
+    size: int
+    sha256: str
+    served: int
+    deadline: float
+    expires_at: datetime
+
+
+def _prepare_windows_download(raw: str, roots: list[Path], max_bytes: int):
+    return read_verified_download_snapshot(
+        raw, resolve_windows_read_root(raw, roots), max_file_bytes=max_bytes,
+    )
 
 
 def _fingerprint(info: os.stat_result) -> tuple[int, int, int, int, int]:
@@ -312,18 +339,25 @@ class FileTransferManager:
         max_bytes: int,
         ttl_s: int,
         max_active: int,
+        windows_read_enabled: bool = False,
     ) -> None:
         self.roots = roots
         self.max_bytes = max_bytes
         self.ttl_s = ttl_s
         self.max_active = max_active
-        self._sessions: dict[str, _UploadSession | _DownloadSession] = {}
+        self.windows_read_enabled = windows_read_enabled
+        self._sessions: dict[str, _UploadSession | _DownloadSession | _WindowsDownloadSession] = {}
         self._lock = asyncio.Lock()
 
-    def _touch(self, session: _UploadSession | _DownloadSession) -> None:
+    def _touch(self, session: _UploadSession | _DownloadSession | _WindowsDownloadSession) -> None:
         session.deadline, session.expires_at = _expiry(self.ttl_s)
 
-    def _close_session(self, session: _UploadSession | _DownloadSession) -> None:
+    def _close_session(
+        self, session: _UploadSession | _DownloadSession | _WindowsDownloadSession,
+    ) -> None:
+        if isinstance(session, _WindowsDownloadSession):
+            session.data = b""
+            return
         if session.fd >= 0:
             try:
                 os.close(session.fd)
@@ -368,6 +402,11 @@ class FileTransferManager:
         overwrite: bool,
         expected_sha256: str | None,
     ) -> UploadStartResult:
+        if os.name == "nt":
+            return UploadStartResult(
+                request_id=request_id, session_id=session_id, rejected=True,
+                error="Windows uploads are not enabled",
+            )
         async with self._lock:
             self._reap_locked()
             if session_id in self._sessions:
@@ -534,6 +573,37 @@ class FileTransferManager:
                     error="too many active transfer sessions",
                 )
             try:
+                if os.name == "nt":
+                    if not self.windows_read_enabled:
+                        raise PermissionError("Windows verified downloads are disabled")
+                    used = sum(
+                        item.size for item in self._sessions.values()
+                        if isinstance(item, _WindowsDownloadSession)
+                    )
+                    allowance = min(
+                        self.max_bytes, MAX_DOWNLOAD_SNAPSHOT_BYTES,
+                        _WINDOWS_SNAPSHOT_BUDGET - used,
+                    )
+                    if allowance <= 0:
+                        raise ValueError("Windows download snapshot budget exhausted")
+                    snapshot = await asyncio.to_thread(
+                        _prepare_windows_download, path, self.roots, allowance,
+                    )
+                    if not snapshot.eof:
+                        raise ValueError("incomplete native download snapshot")
+                    deadline, expires_at = _expiry(self.ttl_s)
+                    native = _WindowsDownloadSession(
+                        session_id=session_id, path=Path(snapshot.path),
+                        data=snapshot.data, size=snapshot.identity.size,
+                        sha256=snapshot.sha256, served=0,
+                        deadline=deadline, expires_at=expires_at,
+                    )
+                    self._sessions[session_id] = native
+                    return DownloadStartResult(
+                        request_id=request_id, session_id=session_id, path=snapshot.path,
+                        size=native.size, sha256=native.sha256, expires_at=expires_at,
+                        chunk_size=TRANSFER_CHUNK_BYTES,
+                    )
                 target, fd, info, sha256, chunk_hashes = await asyncio.to_thread(
                     _prepare_download, path, roots=self.roots, max_bytes=self.max_bytes
                 )
@@ -576,7 +646,7 @@ class FileTransferManager:
         async with self._lock:
             self._reap_locked()
             session = self._sessions.get(session_id)
-            if not isinstance(session, _DownloadSession):
+            if not isinstance(session, (_DownloadSession, _WindowsDownloadSession)):
                 return DownloadChunkResult(
                     request_id=request_id, session_id=session_id, rejected=True,
                     error="download session not found",
@@ -584,12 +654,15 @@ class FileTransferManager:
             try:
                 if offset > session.size:
                     raise ValueError("offset exceeds file size")
-                data = await asyncio.to_thread(
-                    _verified_download_read,
-                    session,
-                    offset,
-                    min(max_bytes, TRANSFER_CHUNK_BYTES, session.size - offset),
-                )
+                length = min(max_bytes, TRANSFER_CHUNK_BYTES, session.size - offset)
+                if isinstance(session, _WindowsDownloadSession):
+                    if offset < 0 or max_bytes < 1:
+                        raise ValueError("invalid native download chunk bounds")
+                    data = session.data[offset:offset + length]
+                else:
+                    data = await asyncio.to_thread(
+                        _verified_download_read, session, offset, length,
+                    )
                 next_offset = offset + len(data)
                 session.served = max(session.served, next_offset)
                 self._touch(session)

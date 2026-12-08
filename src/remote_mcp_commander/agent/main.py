@@ -208,6 +208,7 @@ async def agent_loop() -> None:
                     max_bytes=settings.transfer_max_bytes,
                     ttl_s=settings.transfer_session_ttl_s,
                     max_active=settings.transfer_max_active,
+                    windows_read_enabled=settings.windows_verified_read_enabled,
                 )
                 hello = AgentHello(
                     agent_id=settings.agent_id,
@@ -554,6 +555,7 @@ async def agent_loop() -> None:
                                 offset=request.offset,
                                 max_bytes=request.max_bytes,
                                 max_file_bytes=settings.file_max_bytes,
+                                windows_read_enabled=settings.windows_verified_read_enabled,
                             )
                             await websocket.send(result.model_dump_json())
                             continue

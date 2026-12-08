@@ -28,7 +28,8 @@ _WINDOWS_VERIFIED_READ_REQUESTS = frozenset({
     "directory_list_request", "file_info_request", "directory_tree_request",
     "file_search_request", "file_search_session_start_request",
     "file_search_session_more_request", "file_search_session_list_request",
-    "file_search_session_stop_request",
+    "file_search_session_stop_request", "binary_read_request", "download_start_request",
+    "download_chunk_request", "transfer_status_request", "transfer_close_request",
 })
 
 
@@ -97,6 +98,7 @@ def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
         capabilities.update({
             "file.read", "file.read_many", "filesystem.discovery", "filesystem.tree_list",
             "filesystem.search", "filesystem.search_session",
+            "file.binary_read", "file.transfer_download",
         })
 
     if roots and adapter.family != "windows":

@@ -4,9 +4,9 @@ from remote_mcp_commander.agent.capabilities import native_file_request_allowed
 
 
 @pytest.mark.parametrize("message_type", [
-    "file_write_request", "binary_read_request", "file_tail_request",
+    "file_write_request", "binary_write_request", "file_tail_request",
     "upload_start_request",
-    "download_start_request", "transfer_close_request", "document_preview_request",
+    "document_preview_request",
     "docx_text_replace_request", "xlsx_range_edit_request", "pdf_render_request",
     "image_preview_request", "path_mutation_request", "archive_extract_request",
     "tree_mutation_request", "git_status_request",
@@ -28,7 +28,8 @@ def test_unverified_windows_filesystem_dispatch_is_denied(message_type: str) -> 
     "directory_list_request", "file_info_request", "directory_tree_request",
     "file_search_request", "file_search_session_start_request",
     "file_search_session_more_request", "file_search_session_list_request",
-    "file_search_session_stop_request",
+    "file_search_session_stop_request", "binary_read_request", "download_start_request",
+    "download_chunk_request", "transfer_status_request", "transfer_close_request",
 ])
 def test_verified_read_requires_opt_in(message_type: str) -> None:
     assert native_file_request_allowed(

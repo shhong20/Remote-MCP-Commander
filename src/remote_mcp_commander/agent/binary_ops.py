@@ -9,7 +9,12 @@ import stat
 import tempfile
 from pathlib import Path
 
-from remote_mcp_commander.agent.file_ops import resolve_allowed_path, secrets_match
+from remote_mcp_commander.agent.file_ops import (
+    resolve_allowed_path,
+    resolve_windows_read_root,
+    secrets_match,
+)
+from remote_mcp_commander.agent.windows_file_handles import read_verified_windows_file
 from remote_mcp_commander.protocol import BinaryReadResult, BinaryWriteResult
 
 
@@ -50,8 +55,23 @@ def _read_binary_file_sync(
     offset: int,
     max_bytes: int,
     max_file_bytes: int,
+    windows_read_enabled: bool = False,
 ) -> BinaryReadResult:
     try:
+        if os.name == "nt":
+            if not windows_read_enabled:
+                raise PermissionError("Windows verified binary reads are disabled")
+            snapshot = read_verified_windows_file(
+                raw_path, resolve_windows_read_root(raw_path, roots),
+                max_bytes=max_bytes, max_file_bytes=max_file_bytes, offset=offset,
+            )
+            return BinaryReadResult(
+                request_id=request_id, path=snapshot.path,
+                data_base64=base64.b64encode(snapshot.data).decode("ascii"),
+                size=snapshot.identity.size, offset=offset,
+                next_offset=offset + len(snapshot.data), eof=snapshot.eof,
+                sha256=snapshot.sha256,
+            )
         requested = Path(raw_path).expanduser()
         if not requested.is_absolute():
             raise PermissionError("binary file path must be absolute")
@@ -173,6 +193,7 @@ async def read_binary_file(
     offset: int,
     max_bytes: int,
     max_file_bytes: int,
+    windows_read_enabled: bool = False,
 ) -> BinaryReadResult:
     return await asyncio.to_thread(
         _read_binary_file_sync,
@@ -182,6 +203,7 @@ async def read_binary_file(
         offset=offset,
         max_bytes=max_bytes,
         max_file_bytes=max_file_bytes,
+        windows_read_enabled=windows_read_enabled,
     )
 
 

@@ -73,20 +73,24 @@ def file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _windows_read_page(
-    raw_path: str, roots: list[Path], offset: int, max_bytes: int, max_file_bytes: int,
-):
+def resolve_windows_read_root(raw_path: str, roots: list[Path]) -> Path:
     lexical = parse_local_windows_path(raw_path)
     # Select a configured root before opening any requested file. The handle
     # verifier independently checks normalized paths and exact components.
     for root in roots:
         canonical = resolve_existing_windows_path(str(root))
         if lexical.parts[:len(canonical.parts)] == canonical.parts:
-            return read_verified_windows_file(
-                raw_path, canonical, max_bytes=max_bytes,
-                max_file_bytes=max_file_bytes, offset=offset,
-            )
+            return canonical
     raise PermissionError("file path is outside configured allowed roots")
+
+
+def _windows_read_page(
+    raw_path: str, roots: list[Path], offset: int, max_bytes: int, max_file_bytes: int,
+):
+    return read_verified_windows_file(
+        raw_path, resolve_windows_read_root(raw_path, roots),
+        max_bytes=max_bytes, max_file_bytes=max_file_bytes, offset=offset,
+    )
 
 
 def _read_text_file_sync(
