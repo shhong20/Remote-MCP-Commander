@@ -539,3 +539,19 @@ replacement review. Native subprocess tests terminate using os._exit after
 the first or second actual rename, reopen SQLite, inspect artifacts and
 exercise the explicit review/restore boundary. This tests abrupt process exit,
 not a machine power failure. Remote overwrite remains disabled.
+
+### Isolated remote replacement preparation contract
+
+A strict bounded prepare proposal carries the original path, expected old hash,
+new hash, declared size and base64 data (initial limit 256 KiB). The distinct
+file.replacement.prepare approval target binds both hashes, path and size to
+the existing agent-specific single-use approval store. No commit or overwrite
+field is accepted. The isolated native preparation handler defaults to denial,
+validates approved content before filesystem access, confines the target to
+configured roots, and returns only the prepared transaction ID. It does not
+call any commit or restore function. No Gateway endpoint, MCP tool, Agent
+dispatch registration, settings switch or capability advertisement is added
+in this phase. Operator approval issuance validation recognizes the distinct
+target format, but no remotely callable consumer exists yet. The local
+journal must be operator-controlled. Tests cover strict protocol, one-use
+binding, default denial, dispatch denial and Windows original preservation.

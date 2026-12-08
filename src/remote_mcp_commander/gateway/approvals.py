@@ -28,6 +28,15 @@ def upload_create_approval_target(path: str, size: int, sha256: str) -> str:
     return "upload-sha256:" + hashlib.sha256(canonical.encode()).hexdigest()
 
 
+def replacement_prepare_approval_target(
+    path: str, expected_sha256: str, sha256: str, size: int,
+) -> str:
+    canonical = json.dumps(
+        [path, expected_sha256, sha256, size], ensure_ascii=True, separators=(",", ":"),
+    )
+    return "replacement-prepare-sha256:" + hashlib.sha256(canonical.encode()).hexdigest()
+
+
 class ApprovalError(ValueError):
     pass
 

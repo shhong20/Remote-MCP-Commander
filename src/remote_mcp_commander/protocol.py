@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, StrictFloat, StrictInt, model_validator
+from pydantic import ConfigDict, BaseModel, Field, StrictFloat, StrictInt, model_validator
 
 PROTOCOL_MIN_SUPPORTED = 1
 PROTOCOL_MAX_SUPPORTED = 1
@@ -401,6 +401,37 @@ class TransferCloseResult(BaseModel):
     closed: bool = False
     rejected: bool = False
     error: str | None = None
+
+
+class ReplacementPrepareSpec(BaseModel):
+    """A bounded full-content replacement proposal, never a commit command."""
+
+    model_config = ConfigDict(extra="forbid")
+    path: str = Field(min_length=1, max_length=4096)
+    expected_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    size: int = Field(ge=0, le=262144)
+    data_base64: str = Field(max_length=349528)
+
+
+class ReplacementPrepareBody(ReplacementPrepareSpec):
+    approval_id: str = Field(min_length=8, max_length=256)
+    approval_secret: str = Field(min_length=16, max_length=512)
+
+
+class ReplacementPrepareRequest(ReplacementPrepareSpec):
+    type: Literal["file_replacement_prepare_request"] = "file_replacement_prepare_request"
+    request_id: str
+    approved_prepare: bool = False
+
+
+class ReplacementPrepareResult(BaseModel):
+    type: Literal["file_replacement_prepare_result"] = "file_replacement_prepare_result"
+    request_id: str
+    transaction_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    state: Literal["prepared"] | None = None
+    rejected: bool = False
+    error: str = ""
 
 
 class UploadStartBody(BaseModel):
@@ -1678,6 +1709,7 @@ class GitStatusBody(BaseModel):
 
 MutationOperation = Literal[
     "file.upload.create",
+    "file.replacement.prepare",
     "process.terminate",
     "process.signal.term",
     "process.signal.kill",
