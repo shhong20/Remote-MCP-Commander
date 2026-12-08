@@ -653,3 +653,21 @@ are not preserved). Cross-root copy, recursive directories, move, delete,
 remote approval/dispatch and real device deployment are not included.
 Native tests cover Unicode, binary and empty content, stale hash, existing
 and late destinations, root confinement and ACL mismatch.
+
+### Verified same-directory Windows move
+
+The initial move primitive uses a single verified read/delete source handle
+and FileRenameInfo without ReplaceIfExists. It pins the configured root
+through the source parent, checks the original digest, identity, single-link
+scope, default stream and ordinary attributes, then verifies the same file
+identity and owner/group/DACL at the new name. Existing or late destinations
+are never overwritten; no copy/delete fallback is used. The initial scope is
+same-directory only, avoiding cross-directory inheritance changes, and the
+16 MiB source verification limit is retained. External exclusive maintenance
+and protected roots are required. A failure after rename may mean the move
+already happened; no automatic rollback or retry is attempted. No remote
+dispatch or permanent deletion is enabled. Tests exercise Unicode/binary
+files, identity and ACL preservation, stale hashes, outside roots, hardlinks
+and late destination collisions. The preceding binary copy fixture now uses
+short explicit pytest IDs to avoid the Windows environment-variable limit
+without reducing the tested data size.

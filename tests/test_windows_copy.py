@@ -28,7 +28,7 @@ def test_copy_contract_rejects_aliases_and_internal_names() -> None:
 
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows verified native copy")
-@pytest.mark.parametrize("data", [b"", b"\x00\xff" * 150000])
+@pytest.mark.parametrize("data", [b"", b"\x00\xff" * 150000], ids=["empty", "binary-300k"])
 def test_copy_preserves_source_and_verifies_content(tmp_path: Path, data: bytes) -> None:
     root = tmp_path / "workspace"
     root.mkdir()
