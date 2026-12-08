@@ -38,10 +38,10 @@ async def test_native_hostname_session() -> None:
         allowlist={"hostname"}, timeout_s=5, max_output_bytes=1024,
     )
     try:
-        result = await manager.start("native-start", "native-session", ["hostname"])
+        result = await manager.start("native-start", "a" * 32, ["hostname"])
         assert not result.rejected, result.error
         for _ in range(100):
-            result = await manager.status("native-status", "native-session")
+            result = await manager.status("native-status", "a" * 32)
             if result.state != "running":
                 break
             await asyncio.sleep(0.05)
@@ -85,5 +85,5 @@ async def test_windows_personal_mode_cannot_bypass_native_restrictions(tmp_path:
     manager = CommandSessionManager(
         allowlist={"hostname"}, timeout_s=5, max_output_bytes=1024, policy_mode="personal",
     )
-    rejected = await manager.start("native-denied", "denied", ["hostname"], cwd=str(tmp_path))
+    rejected = await manager.start("native-denied", "b" * 32, ["hostname"], cwd=str(tmp_path))
     assert rejected.rejected
