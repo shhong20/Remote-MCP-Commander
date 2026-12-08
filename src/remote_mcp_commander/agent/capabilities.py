@@ -9,6 +9,7 @@ from remote_mcp_commander.agent.git_ops import TRUSTED_GIT_PATH
 from remote_mcp_commander.agent.native_commands import WINDOWS_STDIN_PROFILE
 from remote_mcp_commander.agent.platform_adapter import native_adapter
 from remote_mcp_commander.agent.pty_ops import resolve_pty_executable
+from remote_mcp_commander.agent.windows_devtools import VERSION_PROFILES
 from remote_mcp_commander.config import Settings
 from remote_mcp_commander.policy import (
     generic_executables_for_mode,
@@ -42,6 +43,15 @@ def _pdf_render_available() -> bool:
 
 def _pdf_rewrite_available() -> bool:
     return all(path.is_file() and os.access(path, os.X_OK) for path in PDF_REWRITE_PATHS)
+
+
+def _resolve_configured_command(name: str, settings: Settings) -> str | None:
+    if name in VERSION_PROFILES:
+        return resolve_generic_executable(
+            name, search_path=settings.command_search_path,
+            windows_tool_registry_json=settings.windows_tool_registry_json,
+        )
+    return resolve_generic_executable(name, search_path=settings.command_search_path)
 
 
 def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
@@ -109,10 +119,7 @@ def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
     if not settings.personal_mode:
         configured = configured.intersection(generic_executables_for_mode(settings.operation_mode))
     if any(
-        resolve_generic_executable(
-            name, search_path=settings.command_search_path,
-            windows_tool_registry_json=settings.windows_tool_registry_json,
-        ) is not None
+        _resolve_configured_command(name, settings) is not None
         for name in configured
     ):
         capabilities.update(
@@ -168,10 +175,7 @@ def discover_commands(settings: Settings, request_id: str) -> CommandDiscoveryRe
     generic_available: list[str] = []
     generic_unavailable: list[str] = []
     for name in generic_profiles:
-        target = resolve_generic_executable(
-            name, search_path=settings.command_search_path,
-            windows_tool_registry_json=settings.windows_tool_registry_json,
-        )
+        target = _resolve_configured_command(name, settings)
         (generic_available if target is not None else generic_unavailable).append(name)
 
     adapter = native_adapter()
