@@ -892,3 +892,18 @@ rejects new starts after shutdown. No remote capability or shell profile
 is enabled. Tests cover slow cleanup, startup failure, timeout, cancelled
 input and real Windows interactive execution. Correct the prior Ruff E501
 in the native input test without dropping coverage.
+
+### ConPTY retained UTF-8 output and PTY protocol projection
+
+The native owner now publishes a coherent raw-byte and decoded-text
+snapshot. A single incremental UTF-8 decoder consumes only new retained
+bytes; incomplete code points are held until more bytes arrive or the
+stream is finalized. Invalid UTF-8 and incomplete final sequences use
+the existing replacement-character convention. Raw CR/LF and VT escape
+sequences remain intact, not interpreted as a rendered terminal screen.
+Existing PTY character offsets and LF line pagination can be used through
+a local read-only projection. Starting and closing map to running in
+the legacy response schema; line EOF is not asserted while cleanup
+is active. Waiting uses bounded caller-side polling of coherent snapshots
+and stops early on truncation, completion or available lines. These
+helpers do not register an Agent handler, remote capability or shell.

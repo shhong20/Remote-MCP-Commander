@@ -11,6 +11,7 @@ from threading import Event, Lock, Thread
 from typing import Literal
 
 from remote_mcp_commander.agent.windows_conpty import LocalConPty, open_local_conpty
+from remote_mcp_commander.agent.windows_conpty_text import RetainedUtf8Output
 from remote_mcp_commander.agent.windows_job_input import NativeInputResult
 
 _POLL = 0.02
@@ -28,6 +29,7 @@ class ConPtySnapshot:
     truncated: bool = False
     returncode: int | None = None
     error: str | None = None
+    text: str = ""
 
 
 @dataclass
@@ -59,6 +61,7 @@ class LocalAsyncConPty:
         self._max_output_bytes = max_output_bytes
         self._max_input_bytes = max_input_bytes
         self._snapshot = ConPtySnapshot(columns=columns, rows=rows)
+        self._decoder = RetainedUtf8Output(max_output_bytes)
         self._lock = Lock()
         self._stop = Event()
         self._mailbox: Queue[_Request] = Queue(maxsize=1)
@@ -77,6 +80,10 @@ class LocalAsyncConPty:
     def _update(self, **changes) -> None:
         with self._lock:
             self._snapshot = replace(self._snapshot, **changes)
+
+    def _publish_output(self, data: bytes, truncated: bool, *, final: bool = False) -> None:
+        text = self._decoder.update(data, final=final)
+        self._update(output=data, text=text, truncated=truncated)
 
     def request_stop(self) -> None:
         self._stop.set()
@@ -161,7 +168,7 @@ class LocalAsyncConPty:
         try:
             while True:
                 data, truncated = console.output()
-                self._update(output=data, truncated=truncated)
+                self._publish_output(data, truncated)
                 code = console.wait(0)
                 if task is not None and task.done():
                     assert pending is not None
@@ -217,8 +224,11 @@ class LocalAsyncConPty:
                 self._update(state="running", pid=console.pid)
                 state, code = await self._drive(console)
             data, truncated = console.output()
-            self._update(state=state, returncode=code, output=data, truncated=truncated)
+            self._publish_output(data, truncated, final=True)
+            self._update(state=state, returncode=code)
         except Exception as exc:
+            current = self.snapshot()
+            self._publish_output(current.output, current.truncated, final=True)
             self._update(state="failed", error=type(exc).__name__)
         finally:
             if self.snapshot().state not in _TERMINAL:
