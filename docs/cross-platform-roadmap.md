@@ -1018,3 +1018,14 @@ environment and native error strings are never exposed. Output is capped at
 Native CI observes an existing Apple service without changing it. Remote API,
 service listing, configuration and mutation remain separate gates. No production
 configuration or deployment is changed.
+
+### macOS launchd status API integration
+
+The separate launchd_service_status MCP tool and /services/macos/status route
+require Personal mode, macos_launchd_read_enabled on both Gateway and Agent,
+macOS platform identity and service.status_macos_launchd capability. The Agent
+queries only the requested service target and its own UID in user/gui scopes.
+One worker at a time holds the launchd query lock through native completion;
+queued workers cannot start after their deadline. Results use a bounded state
+and PID schema, with fixed error codes and identity validation at Gateway.
+No service action, listing, configuration or log permission is introduced.

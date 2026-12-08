@@ -10,6 +10,8 @@ from threading import Lock
 
 import psutil
 
+from remote_mcp_commander.agent.macos_launchd import LaunchdQueryError
+from remote_mcp_commander.agent.macos_launchd import query_service as query_launchd_service
 from remote_mcp_commander.agent.platform_adapter import native_adapter
 from remote_mcp_commander.agent.windows_scm import (
     enumerate_services,
@@ -19,6 +21,8 @@ from remote_mcp_commander.agent.windows_scm import (
 from remote_mcp_commander.agent.windows_scm_control import ControlRejected, control_service
 from remote_mcp_commander.config import Settings
 from remote_mcp_commander.protocol import (
+    LaunchdStatusRequest,
+    LaunchdStatusResult,
     ProcessInfo,
     ProcessInfoResult,
     ProcessListResult,
@@ -129,6 +133,49 @@ def _process_info_sync(request_id: str, pid: int) -> ProcessInfoResult:
 
 async def process_info(request_id: str, pid: int) -> ProcessInfoResult:
     return await asyncio.to_thread(_process_info_sync, request_id, pid)
+
+
+_LAUNCHD_QUERY_LOCK = Lock()
+
+
+def _launchd_once(label, domain, deadline):
+    if not _LAUNCHD_QUERY_LOCK.acquire(blocking=False):
+        raise RuntimeError("launchd query busy")
+    try:
+        remaining = deadline - time.monotonic()
+        if remaining < 0.1:
+            raise TimeoutError
+        return query_launchd_service(label, domain, timeout=remaining)
+    finally:
+        _LAUNCHD_QUERY_LOCK.release()
+
+
+async def launchd_service_status(
+    request: LaunchdStatusRequest, settings: Settings,
+) -> LaunchdStatusResult:
+    identity = dict(
+        request_id=request.request_id, label=request.label, domain=request.domain,
+    )
+    if not (
+        native_adapter().family == "macos" and settings.personal_mode
+        and settings.macos_launchd_read_enabled
+    ):
+        return LaunchdStatusResult(**identity, rejected=True, error="disabled")
+    timeout = min(settings.exec_timeout_s, 15.0)
+    try:
+        item = await asyncio.wait_for(
+            asyncio.to_thread(
+                _launchd_once, request.label, request.domain, time.monotonic() + timeout,
+            ), timeout=timeout,
+        )
+        return LaunchdStatusResult(**identity, state=item.state, pid=item.pid)
+    except TimeoutError:
+        error = "timed_out"
+    except (LaunchdQueryError, OSError, ValueError):
+        error = "unavailable"
+    except RuntimeError:
+        error = "busy"
+    return LaunchdStatusResult(**identity, rejected=True, error=error)
 
 
 _SCM_QUERY_LOCK = Lock()

@@ -173,6 +173,9 @@ from remote_mcp_commander.protocol import (
     ImagePreviewBody,
     ImagePreviewRequest,
     ImagePreviewResult,
+    LaunchdStatusBody,
+    LaunchdStatusRequest,
+    LaunchdStatusResult,
     OperatorConfigSetBody,
     OperatorConfigSnapshot,
     OperatorConfigUpdateResult,
@@ -339,6 +342,7 @@ AgentReply = (
     | ServiceStatusResult
     | WindowsServiceListResult
     | WindowsServiceConfigResult
+    | LaunchdStatusResult
     | WindowsServiceControlResult
     | ProcessTerminateResult
     | ProcessSignalResult
@@ -3746,6 +3750,48 @@ async def get_process_info(
 
 
 @app.post(
+    "/api/v1/agents/{agent_id}/services/macos/status",
+    dependencies=[Depends(require_control_token)],
+)
+async def get_launchd_service_status(
+    agent_id: str, body: LaunchdStatusBody, settings: SettingsDep,
+) -> LaunchdStatusResult:
+    connection = connections.get(agent_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="agent not connected")
+    if not (settings.personal_mode and settings.macos_launchd_read_enabled):
+        raise HTTPException(status_code=403, detail="macOS launchd inspection disabled")
+    if not (connection.platform or "").lower().startswith(("macos-", "darwin-")):
+        raise HTTPException(status_code=409, detail="launchd requires a macOS Agent")
+    require_agent_capability(connection, "service.status_macos_launchd")
+    request_id = uuid.uuid4().hex
+    future = pending_request(connection, request_id)
+    try:
+        request = LaunchdStatusRequest(
+            request_id=request_id, label=body.label, domain=body.domain,
+        )
+        await connection.websocket.send_text(request.model_dump_json())
+        reply = await asyncio.wait_for(future, timeout=settings.request_timeout_s)
+        if (
+            not isinstance(reply, LaunchdStatusResult)
+            or reply.request_id != request_id or reply.label != body.label
+            or reply.domain != body.domain
+        ):
+            raise HTTPException(status_code=502, detail="unexpected launchd response")
+        audit(
+            "launchd_status_read", agent_id=agent_id, domain=body.domain,
+            rejected=reply.rejected,
+        )
+        return reply
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="agent launchd query timed out") from exc
+    except ConnectionError as exc:
+        raise HTTPException(status_code=503, detail="agent disconnected") from exc
+    finally:
+        connection.pending.pop(request_id, None)
+
+
+@app.post(
     "/api/v1/agents/{agent_id}/services/windows/config",
     dependencies=[Depends(require_control_token)],
 )
@@ -4354,6 +4400,8 @@ async def agent_socket(websocket: WebSocket, agent_id: str) -> None:
                 reply = ProcessInfoResult.model_validate(payload)
             elif message_type == "windows_service_control_result":
                 reply = WindowsServiceControlResult.model_validate(payload)
+            elif message_type == "launchd_status_result":
+                reply = LaunchdStatusResult.model_validate(payload)
             elif message_type == "windows_service_config_result":
                 reply = WindowsServiceConfigResult.model_validate(payload)
             elif message_type == "windows_service_list_result":

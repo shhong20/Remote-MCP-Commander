@@ -67,6 +67,8 @@ from remote_mcp_commander.protocol import (
     FileWriteResult,
     GitStatusResult,
     ImagePreviewResult,
+    LaunchdDomain,
+    LaunchdStatusResult,
     MultiFileReadSpec,
     OperatorConfigKey,
     OperatorConfigSnapshot,
@@ -1440,6 +1442,13 @@ def build_mcp(settings: Settings) -> MCPServer:
     async def process_info(agent_id: str, pid: int) -> ProcessInfoResult:
         """Read metadata for one PID without exposing command-line arguments or environments."""
         return await GatewayClient(settings).process_info(agent_id, pid)
+
+    @server.tool()
+    async def launchd_service_status(
+        agent_id: str, label: str, domain: LaunchdDomain = "system",
+    ) -> LaunchdStatusResult:
+        """Inspect one opt-in macOS launchd service; user/gui mean the Agent's own UID."""
+        return await GatewayClient(settings).launchd_service_status(agent_id, label, domain)
 
     @server.tool()
     async def windows_service_config(agent_id: str, name: str) -> WindowsServiceConfigResult:

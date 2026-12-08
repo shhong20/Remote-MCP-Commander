@@ -1703,6 +1703,41 @@ class ProcessListBody(BaseModel):
     limit: int = Field(default=100, ge=1, le=500)
 
 
+LaunchdDomain = Literal["system", "user", "gui"]
+LaunchdState = Literal[
+    "running", "not_running", "waiting", "spawn_scheduled",
+    "starting", "stopping", "exited", "unknown",
+]
+
+
+class LaunchdStatusBody(BaseModel):
+    label: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,255}$")
+    domain: LaunchdDomain = "system"
+
+
+class LaunchdStatusRequest(LaunchdStatusBody):
+    type: Literal["launchd_status_request"] = "launchd_status_request"
+    request_id: str
+
+
+class LaunchdStatusResult(LaunchdStatusBody):
+    type: Literal["launchd_status_result"] = "launchd_status_result"
+    request_id: str
+    state: LaunchdState = "unknown"
+    pid: int | None = Field(default=None, gt=0, le=0x7fffffff)
+    rejected: bool = False
+    error: Literal["disabled", "busy", "unavailable", "timed_out"] | None = None
+
+    @model_validator(mode="after")
+    def validate_observation(self):
+        if self.rejected:
+            if self.state != "unknown" or self.pid is not None or self.error is None:
+                raise ValueError("invalid rejected launchd observation")
+        elif self.error is not None or (self.state == "running") != (self.pid is not None):
+            raise ValueError("invalid launchd observation")
+        return self
+
+
 class WindowsServiceConfigBody(BaseModel):
     name: str = Field(min_length=1, max_length=256)
 

@@ -55,6 +55,7 @@ class Settings(BaseSettings):
     windows_tool_registry_json: str = "{}"
     windows_verified_read_enabled: bool = False
     windows_conpty_enabled: bool = False
+    macos_launchd_read_enabled: bool = False
     windows_scm_read_enabled: bool = False
     windows_scm_config_enabled: bool = False
     windows_scm_control_enabled: bool = False

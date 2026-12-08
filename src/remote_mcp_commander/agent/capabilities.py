@@ -143,6 +143,12 @@ def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
             except ValueError:
                 pass  # Fail closed on malformed local configuration.
 
+    if (
+        adapter.family == "macos" and settings.personal_mode
+        and settings.macos_launchd_read_enabled and os.access("/bin/launchctl", os.X_OK)
+    ):
+        capabilities.add("service.status_macos_launchd")
+
     journalctl = (
         shutil.which("journalctl", path=TRUSTED_SYSTEM_PATH) if adapter.supports_systemd else None
     )

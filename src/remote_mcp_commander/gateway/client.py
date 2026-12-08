@@ -47,6 +47,8 @@ from remote_mcp_commander.protocol import (
     FileWriteResult,
     GitStatusResult,
     ImagePreviewResult,
+    LaunchdDomain,
+    LaunchdStatusResult,
     OperatorConfigSnapshot,
     OperatorConfigUpdateResult,
     PathMutationResult,
@@ -1206,6 +1208,15 @@ class GatewayClient:
             json_body={"pid": pid},
         )
         return ProcessInfoResult.model_validate(payload)
+
+    async def launchd_service_status(
+        self, agent_id: str, label: str, domain: LaunchdDomain = "system",
+    ) -> LaunchdStatusResult:
+        payload = await self._request(
+            "POST", f"/api/v1/agents/{agent_id}/services/macos/status",
+            json_body={"label": label, "domain": domain},
+        )
+        return LaunchdStatusResult.model_validate(payload)
 
     async def windows_service_config(
         self, agent_id: str, name: str,
