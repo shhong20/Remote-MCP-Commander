@@ -8,6 +8,7 @@ from pathlib import Path
 
 from remote_mcp_commander.agent.native_commands import (
     WINDOWS_POWERSHELL_PROFILE,
+    WINDOWS_STDIN_PROFILE,
     is_windows,
     resolve_windows_command,
     validate_powershell_profile,
@@ -154,6 +155,8 @@ def validate_generic_argv(
         if mode == "hardened":
             return f"executable has no safe generic profile: {executable}"
         return f"executable has no personal generic profile: {executable}"
+    if executable == WINDOWS_STDIN_PROFILE and len(argv) != 1:
+        return "windows-stdin-echo takes no arguments"
     if executable == WINDOWS_POWERSHELL_PROFILE:
         return validate_powershell_profile(argv)
     if mode == "hardened" and executable in NO_ARGUMENT_EXECUTABLES and len(argv) != 1:
@@ -197,6 +200,6 @@ def resolve_generic_executable(
         return None
     if is_windows():
         return resolve_windows_command(executable)
-    if executable == WINDOWS_POWERSHELL_PROFILE:
+    if executable in {WINDOWS_POWERSHELL_PROFILE, WINDOWS_STDIN_PROFILE}:
         return None
     return shutil.which(executable, path=search_path)

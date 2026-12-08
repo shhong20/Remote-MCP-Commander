@@ -11,6 +11,7 @@ from pathlib import Path
 from remote_mcp_commander.agent.env_policy import merge_command_env
 from remote_mcp_commander.agent.file_ops import resolve_allowed_directory
 from remote_mcp_commander.agent.native_commands import (
+    WINDOWS_STDIN_PROFILE,
     is_windows,
     native_launch_args,
     validate_native_options,
@@ -195,7 +196,12 @@ class CommandSessionManager:
                 return self._error_snapshot(request_id, session_id, "session already exists")
             try:
                 if is_windows():
-                    process = NativeJobSession(Path(resolved), native_launch_args(argv))
+                    if executable == WINDOWS_STDIN_PROFILE:
+                        process = NativeJobSession(
+                            Path(resolved), native_launch_args(argv), interactive=True,
+                        )
+                    else:
+                        process = NativeJobSession(Path(resolved), native_launch_args(argv))
                 else:
                     process = await asyncio.create_subprocess_exec(
                         resolved,
@@ -225,7 +231,9 @@ class CommandSessionManager:
                 create_time_ms=process_create_time_ms(process.pid),
                 cwd=str(resolved_cwd) if resolved_cwd is not None else None,
                 timeout_s=effective_timeout,
-                stdin_closed=isinstance(process, NativeJobSession),
+                stdin_closed=(
+                    isinstance(process, NativeJobSession) and executable != WINDOWS_STDIN_PROFILE
+                ),
             )
             self._sessions[session_id] = session
             session.task = asyncio.create_task(self._run(session))
@@ -419,6 +427,37 @@ class CommandSessionManager:
                 request_id=request_id, session_id=session_id, rejected=True,
                 error="input exceeds size limit",
             )
+        if isinstance(session.process, NativeJobSession):
+            if (
+                session.executable != WINDOWS_STDIN_PROFILE
+                or session.stdin_closed or session.state != "running"
+            ):
+                return CommandSessionInputResult(
+                    request_id=request_id, session_id=session_id, rejected=True,
+                    error="session stdin is not writable",
+                )
+            if len(encoded) > 16384:
+                return CommandSessionInputResult(
+                    request_id=request_id, session_id=session_id, rejected=True,
+                    error="input exceeds native size limit",
+                )
+            try:
+                result = await session.process.write_input(encoded, timeout_s=1.0)
+            except (OSError, RuntimeError, ValueError) as exc:
+                return CommandSessionInputResult(
+                    request_id=request_id, session_id=session_id, rejected=True,
+                    error=f"native stdin failed: {type(exc).__name__}",
+                )
+            if result.closed:
+                session.stdin_closed = True
+            error = (
+                "native stdin timed out; retry only unaccepted bytes" if result.timed_out
+                else "session stdin is closed" if result.closed else None
+            )
+            return CommandSessionInputResult(
+                request_id=request_id, session_id=session_id,
+                accepted_bytes=result.accepted_bytes, rejected=error is not None, error=error,
+            )
         writer = session.process.stdin
         if session.state != "running" or writer is None or session.stdin_closed:
             return CommandSessionInputResult(
@@ -450,6 +489,18 @@ class CommandSessionManager:
         if session.stdin_closed:
             return CommandSessionStdinCloseResult(
                 request_id=request_id, session_id=session_id, closed=True
+            )
+        if isinstance(session.process, NativeJobSession):
+            try:
+                session.process.close_input()
+            except OSError:
+                return CommandSessionStdinCloseResult(
+                    request_id=request_id, session_id=session_id, rejected=True,
+                    error="native stdin close failed",
+                )
+            session.stdin_closed = True
+            return CommandSessionStdinCloseResult(
+                request_id=request_id, session_id=session_id, closed=True,
             )
         writer = session.process.stdin
         if writer is None:

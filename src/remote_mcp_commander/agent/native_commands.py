@@ -6,6 +6,14 @@ from pathlib import Path
 
 WINDOWS_READ_ONLY_COMMANDS = frozenset({"hostname", "whoami"})
 WINDOWS_POWERSHELL_PROFILE = "windows-powershell"
+WINDOWS_STDIN_PROFILE = "windows-stdin-echo"
+_WINDOWS_STDIN_SCRIPT = (
+    "[Console]::InputEncoding = [System.Text.Encoding]::UTF8; "
+    "[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false); "
+    "$buffer = New-Object char[] 1024; "
+    "while (($n = [Console]::In.Read($buffer, 0, $buffer.Length)) -gt 0) "
+    "{ [Console]::Out.Write($buffer, 0, $n); [Console]::Out.Flush() }"
+)
 _POWERSHELL_QUERIES = {
     "engine-version": "[Console]::WriteLine($PSVersionTable.PSVersion.ToString())",
     "os-bitness": "[Console]::WriteLine([System.Environment]::Is64BitOperatingSystem)",
@@ -19,6 +27,10 @@ def validate_powershell_profile(argv: list[str]) -> str | None:
 
 
 def native_launch_args(argv: list[str]) -> list[str]:
+    if argv[0] == WINDOWS_STDIN_PROFILE:
+        if len(argv) != 1:
+            raise ValueError("windows-stdin-echo takes no arguments")
+        return ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", _WINDOWS_STDIN_SCRIPT]
     if argv[0] != WINDOWS_POWERSHELL_PROFILE:
         return argv[1:]
     error = validate_powershell_profile(argv)
@@ -54,11 +66,13 @@ def windows_directory(*, system: bool) -> Path:
 
 
 def resolve_windows_command(name: str) -> str | None:
-    if name not in WINDOWS_READ_ONLY_COMMANDS and name != WINDOWS_POWERSHELL_PROFILE:
+    if name not in WINDOWS_READ_ONLY_COMMANDS and name not in {
+        WINDOWS_POWERSHELL_PROFILE, WINDOWS_STDIN_PROFILE,
+    }:
         return None
     try:
         directory = windows_directory(system=True).resolve(strict=True)
-        if name == WINDOWS_POWERSHELL_PROFILE:
+        if name in {WINDOWS_POWERSHELL_PROFILE, WINDOWS_STDIN_PROFILE}:
             candidate = directory / "WindowsPowerShell" / "v1.0" / "powershell.exe"
         else:
             candidate = directory / f"{name}.exe"
@@ -75,7 +89,10 @@ def validate_native_options(
 ) -> str | None:
     if not is_windows():
         return None
-    if argv and argv[0] == WINDOWS_POWERSHELL_PROFILE:
+    if argv and argv[0] == WINDOWS_STDIN_PROFILE:
+        if len(argv) != 1:
+            return "windows-stdin-echo takes no arguments"
+    elif argv and argv[0] == WINDOWS_POWERSHELL_PROFILE:
         error = validate_powershell_profile(argv)
         if error:
             return error

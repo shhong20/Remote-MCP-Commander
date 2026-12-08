@@ -9,6 +9,7 @@ from pathlib import Path
 from remote_mcp_commander.agent.env_policy import merge_command_env
 from remote_mcp_commander.agent.file_ops import resolve_allowed_directory
 from remote_mcp_commander.agent.native_commands import (
+    WINDOWS_STDIN_PROFILE,
     is_windows,
     native_launch_args,
     validate_native_options,
@@ -100,6 +101,10 @@ async def execute_argv(
             request_id=request_id,
             rejected=True,
             error=f"executable not found in trusted path: {executable}",
+        )
+    if executable == WINDOWS_STDIN_PROFILE:
+        return CommandResult(
+            request_id=request_id, rejected=True, error="use a command session for stdin",
         )
     if is_windows():
         # Only validated native read-only profiles reach this branch. Never

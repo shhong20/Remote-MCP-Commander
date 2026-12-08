@@ -6,6 +6,7 @@ from pathlib import Path
 
 from remote_mcp_commander.agent.diagnostics import TRUSTED_SYSTEM_PATH
 from remote_mcp_commander.agent.git_ops import TRUSTED_GIT_PATH
+from remote_mcp_commander.agent.native_commands import WINDOWS_STDIN_PROFILE
 from remote_mcp_commander.agent.platform_adapter import native_adapter
 from remote_mcp_commander.agent.pty_ops import resolve_pty_executable
 from remote_mcp_commander.config import Settings
@@ -120,7 +121,15 @@ def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
             }
         )
 
-    if "command.session" in capabilities and adapter.family != "windows":
+    if "command.session" in capabilities and (
+        adapter.family != "windows"
+        or (
+            settings.personal_mode and WINDOWS_STDIN_PROFILE in configured
+            and resolve_generic_executable(
+                WINDOWS_STDIN_PROFILE, search_path=settings.command_search_path,
+            ) is not None
+        )
+    ):
         capabilities.add("command.stdin")
 
     if adapter.supports_posix_pty and any(

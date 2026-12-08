@@ -202,3 +202,18 @@ Tests exercise binary round-trip, EOF, backpressure, event-loop responsiveness
 and default stdin denial. Remote session input and capabilities remain disabled;
 no remote profiles opt into the writer. Native CI verification is required.
 Reference: https://learn.microsoft.com/en-us/windows/win32/api/namedpipeapi/nf-namedpipeapi-setnamedpipehandlestate
+
+### Opt-in remote stdin session profile
+
+The separate logical profile `windows-stdin-echo` is explicitly opt-in in Personal
+mode and accepts no argv or caller script. It resolves to the trusted system
+PowerShell executable and a fixed text echo loop, not a command interpreter for
+stdin. The one-shot endpoint rejects it. The existing session input and close
+methods expose the native writer only for this profile; other Windows sessions
+still reject input. The capability is advertised only when this profile is
+configured and resolvable. Each write is bounded to 16 KiB and one second,
+reports accepted bytes even on partial failure, and uses the existing audit and
+session protocol. A client must not blindly retry an entire partial write.
+Native integration tests cover opt-in capability, Unicode text, literal command
+text, EOF, and denial on other sessions. This is a limited integration test
+profile, not a general shell, development tool or production release.
