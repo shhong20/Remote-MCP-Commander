@@ -95,6 +95,7 @@ from remote_mcp_commander.protocol import (
     WindowsDirectoryIntentResult,
     WindowsDirectoryPlanBody,
     WindowsDirectoryPlanResult,
+    WindowsServiceListResult,
     XlsxRangeEditBody,
 )
 
@@ -1203,6 +1204,15 @@ class GatewayClient:
             json_body={"pid": pid},
         )
         return ProcessInfoResult.model_validate(payload)
+
+    async def list_windows_services(
+        self, agent_id: str, *, limit: int = 100,
+    ) -> WindowsServiceListResult:
+        payload = await self._request(
+            "POST", f"/api/v1/agents/{agent_id}/services/windows/list",
+            json_body={"limit": limit},
+        )
+        return WindowsServiceListResult.model_validate(payload)
 
     async def service_status(self, agent_id: str, unit: str) -> ServiceStatusResult:
         payload = await self._request(

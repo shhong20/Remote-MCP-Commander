@@ -1703,6 +1703,35 @@ class ProcessListBody(BaseModel):
     limit: int = Field(default=100, ge=1, le=500)
 
 
+class WindowsServiceInfo(BaseModel):
+    name: str = Field(min_length=1, max_length=256)
+    display_name: str | None = Field(default=None, max_length=256)
+    state: Literal[
+        "stopped", "start_pending", "stop_pending", "running",
+        "continue_pending", "pause_pending", "paused", "unknown",
+    ]
+    pid: int | None = Field(default=None, gt=0)
+    service_type: int = Field(ge=0, le=0xffffffff)
+
+
+class WindowsServiceListBody(BaseModel):
+    limit: int = Field(default=100, ge=1, le=500)
+
+
+class WindowsServiceListRequest(WindowsServiceListBody):
+    type: Literal["windows_service_list_request"] = "windows_service_list_request"
+    request_id: str
+
+
+class WindowsServiceListResult(BaseModel):
+    type: Literal["windows_service_list_result"] = "windows_service_list_result"
+    request_id: str
+    services: list[WindowsServiceInfo] = Field(default_factory=list, max_length=500)
+    truncated: bool = False
+    rejected: bool = False
+    error: str | None = None
+
+
 class ServiceStatusRequest(BaseModel):
     type: Literal["service_status_request"] = "service_status_request"
     request_id: str

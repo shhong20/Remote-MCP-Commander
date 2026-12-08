@@ -973,3 +973,17 @@ drivers enumeration, event logs, action or installer is implemented.
 An SCM query timeout does not forcibly interrupt the OS RPC; a process-wide
 single-flight lock rejects overlapping queries until the native call returns.
 No service mutation is performed. Native CI queries EventLog and an absent name.
+
+### Windows SCM service inventory API
+
+The new list_windows_services MCP tool uses a capability-gated HTTP
+endpoint and the existing Agent WebSocket. Both Gateway and Agent
+require personal mode and windows_scm_read_enabled. Only a Windows
+Agent advertising service.list_windows_scm can receive the request.
+The bounded response includes internal name, display name, native state,
+observed PID and numeric service type; no executable path or account.
+The first native page is explicitly truncated if incomplete; no stable
+pagination or complete inventory claim. List and status share the same
+process-wide single-flight guard, including after RPC timeouts. No
+service mutation is introduced. The Windows loopback E2E also exercises
+the list and status requests through real transport and MCP.

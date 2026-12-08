@@ -114,3 +114,26 @@ async def test_timed_out_native_query_retains_single_flight(monkeypatch) -> None
             while system_ops._SCM_QUERY_LOCK.locked():
                 await asyncio.sleep(0.01)
         await task
+
+
+@pytest.mark.asyncio
+async def test_remote_list_route_bounded_and_opt_in(monkeypatch) -> None:
+    monkeypatch.setattr(system_ops, "native_adapter", lambda: adapter_for("Windows", "nt"))
+    calls = []
+
+    def fake(*, limit):
+        calls.append(limit)
+        return windows_scm.ServiceEnumeration(
+            (windows_scm.ServiceObservation("Example", "running", 123, 32, "Example"),),
+            True,
+        )
+
+    monkeypatch.setattr(system_ops, "enumerate_services", fake)
+    assert (await system_ops.list_windows_services("r", 1, 1)).rejected
+    assert not calls
+    assert (await system_ops.list_windows_services(
+        "r", 501, 1, windows_scm_enabled=True,
+    )).rejected
+    result = await system_ops.list_windows_services("r", 1, 1, windows_scm_enabled=True)
+    assert not result.rejected and result.truncated and len(result.services) == 1
+    assert result.services[0].pid == 123 and calls == [1]

@@ -10,7 +10,7 @@ from threading import Lock
 import psutil
 
 from remote_mcp_commander.agent.platform_adapter import native_adapter
-from remote_mcp_commander.agent.windows_scm import query_service
+from remote_mcp_commander.agent.windows_scm import enumerate_services, query_service
 from remote_mcp_commander.protocol import (
     ProcessInfo,
     ProcessInfoResult,
@@ -21,6 +21,8 @@ from remote_mcp_commander.protocol import (
     ServiceAction,
     ServiceActionResult,
     ServiceStatusResult,
+    WindowsServiceInfo,
+    WindowsServiceListResult,
 )
 
 SERVICE_UNIT_RE = re.compile(r"^[A-Za-z0-9_.@:-]{1,256}$")
@@ -121,15 +123,55 @@ async def process_info(request_id: str, pid: int) -> ProcessInfoResult:
 _SCM_QUERY_LOCK = Lock()
 
 
-def _query_scm_once(unit: str):
+def _scm_once(operation, *args, **kwargs):
     # A caller timeout cannot cancel a blocking native SCM RPC. Reject
     # overlapping requests until the original worker has actually returned.
     if not _SCM_QUERY_LOCK.acquire(blocking=False):
         raise RuntimeError("Windows SCM query already active")
     try:
-        return query_service(unit)
+        return operation(*args, **kwargs)
     finally:
         _SCM_QUERY_LOCK.release()
+
+
+async def list_windows_services(
+    request_id: str, limit: int, timeout_s: float, *, windows_scm_enabled: bool = False,
+) -> WindowsServiceListResult:
+    if native_adapter().family != "windows" or not windows_scm_enabled:
+        return WindowsServiceListResult(
+            request_id=request_id, rejected=True, error="Windows SCM inspection disabled",
+        )
+    if not 1 <= limit <= 500:
+        return WindowsServiceListResult(
+            request_id=request_id, rejected=True, error="invalid Windows service list limit",
+        )
+    try:
+        page = await asyncio.wait_for(
+            asyncio.to_thread(_scm_once, enumerate_services, limit=limit), timeout=timeout_s,
+        )
+        return WindowsServiceListResult(
+            request_id=request_id,
+            services=[
+                WindowsServiceInfo(
+                    name=item.name, display_name=item.display_name, state=item.state,
+                    pid=item.pid, service_type=item.service_type,
+                )
+                for item in page.services
+            ],
+            truncated=page.truncated,
+        )
+    except TimeoutError:
+        return WindowsServiceListResult(
+            request_id=request_id, error="Windows SCM query timed out",
+        )
+    except RuntimeError:
+        return WindowsServiceListResult(
+            request_id=request_id, rejected=True, error="Windows SCM query already active",
+        )
+    except (OSError, ValueError) as exc:
+        code = getattr(exc, "winerror", None)
+        error = f"Windows SCM list failed ({code})" if code else "Windows SCM list failed"
+        return WindowsServiceListResult(request_id=request_id, rejected=True, error=error)
 
 
 async def service_status(
@@ -138,7 +180,7 @@ async def service_status(
     if native_adapter().family == "windows" and windows_scm_enabled:
         try:
             service = await asyncio.wait_for(
-                asyncio.to_thread(_query_scm_once, unit), timeout=timeout_s,
+                asyncio.to_thread(_scm_once, query_service, unit), timeout=timeout_s,
             )
         except TimeoutError:
             return ServiceStatusResult(

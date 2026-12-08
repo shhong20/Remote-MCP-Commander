@@ -277,6 +277,9 @@ from remote_mcp_commander.protocol import (
     WindowsDirectoryPlanBody,
     WindowsDirectoryPlanRequest,
     WindowsDirectoryPlanResult,
+    WindowsServiceListBody,
+    WindowsServiceListRequest,
+    WindowsServiceListResult,
     XlsxRangeEditBody,
     XlsxRangeEditRequest,
 )
@@ -327,6 +330,7 @@ AgentReply = (
     | ProcessListResult
     | ProcessInfoResult
     | ServiceStatusResult
+    | WindowsServiceListResult
     | ProcessTerminateResult
     | ProcessSignalResult
     | ServiceActionResult
@@ -3731,6 +3735,45 @@ async def get_process_info(
 
 
 @app.post(
+    "/api/v1/agents/{agent_id}/services/windows/list",
+    dependencies=[Depends(require_control_token)],
+)
+async def get_windows_services(
+    agent_id: str, body: WindowsServiceListBody, settings: SettingsDep,
+) -> WindowsServiceListResult:
+    connection = connections.get(agent_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="agent not connected")
+    if not settings.personal_mode or not settings.windows_scm_read_enabled:
+        raise HTTPException(status_code=403, detail="Windows SCM inspection disabled by Gateway")
+    require_agent_capability(connection, "service.list_windows_scm")
+    if not (connection.platform or "").lower().startswith("windows"):
+        raise HTTPException(status_code=409, detail="Windows SCM requires a Windows Agent")
+    request_id = uuid.uuid4().hex
+    future = pending_request(connection, request_id)
+    try:
+        request = WindowsServiceListRequest(request_id=request_id, limit=body.limit)
+        await connection.websocket.send_text(request.model_dump_json())
+        reply = await asyncio.wait_for(future, timeout=settings.request_timeout_s)
+        if (
+            not isinstance(reply, WindowsServiceListResult)
+            or reply.request_id != request_id or len(reply.services) > body.limit
+        ):
+            raise HTTPException(status_code=502, detail="unexpected agent service list response")
+        audit(
+            "windows_services_listed", agent_id=agent_id, count=len(reply.services),
+            truncated=reply.truncated, rejected=reply.rejected,
+        )
+        return reply
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="agent SCM list timed out") from exc
+    except ConnectionError as exc:
+        raise HTTPException(status_code=503, detail="agent disconnected") from exc
+    finally:
+        connection.pending.pop(request_id, None)
+
+
+@app.post(
     "/api/v1/agents/{agent_id}/services/status",
     dependencies=[Depends(require_control_token)],
 )
@@ -4188,6 +4231,8 @@ async def agent_socket(websocket: WebSocket, agent_id: str) -> None:
                 reply = ProcessListResult.model_validate(payload)
             elif message_type == "process_info_result":
                 reply = ProcessInfoResult.model_validate(payload)
+            elif message_type == "windows_service_list_result":
+                reply = WindowsServiceListResult.model_validate(payload)
             elif message_type == "service_status_result":
                 reply = ServiceStatusResult.model_validate(payload)
             elif message_type == "process_terminate_result":

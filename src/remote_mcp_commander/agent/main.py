@@ -52,6 +52,7 @@ from remote_mcp_commander.agent.search_session_ops import (
 from remote_mcp_commander.agent.session_ops import CommandSessionManager
 from remote_mcp_commander.agent.system_ops import (
     list_processes,
+    list_windows_services,
     process_info,
     service_action,
     service_status,
@@ -156,6 +157,7 @@ from remote_mcp_commander.protocol import (
     UploadStartRequest,
     WindowsDirectoryIntentRequest,
     WindowsDirectoryPlanRequest,
+    WindowsServiceListRequest,
     XlsxRangeEditRequest,
 )
 
@@ -1070,6 +1072,17 @@ async def agent_loop() -> None:
                         if message_type == "process_info_request":
                             request = ProcessInfoRequest.model_validate(payload)
                             result = await process_info(request.request_id, request.pid)
+                            await websocket.send(result.model_dump_json())
+                            continue
+
+                        if message_type == "windows_service_list_request":
+                            request = WindowsServiceListRequest.model_validate(payload)
+                            result = await list_windows_services(
+                                request.request_id, request.limit, settings.exec_timeout_s,
+                                windows_scm_enabled=(
+                                    settings.personal_mode and settings.windows_scm_read_enabled
+                                ),
+                            )
                             await websocket.send(result.model_dump_json())
                             continue
 

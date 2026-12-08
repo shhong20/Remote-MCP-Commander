@@ -118,6 +118,7 @@ from remote_mcp_commander.protocol import (
     WindowsDirectoryIntentResult,
     WindowsDirectoryPlanBody,
     WindowsDirectoryPlanResult,
+    WindowsServiceListResult,
 )
 
 
@@ -1436,6 +1437,11 @@ def build_mcp(settings: Settings) -> MCPServer:
     async def process_info(agent_id: str, pid: int) -> ProcessInfoResult:
         """Read metadata for one PID without exposing command-line arguments or environments."""
         return await GatewayClient(settings).process_info(agent_id, pid)
+
+    @server.tool()
+    async def list_windows_services(agent_id: str, limit: int = 100) -> WindowsServiceListResult:
+        """Read a bounded first page of opt-in Windows SCM services. No service actions."""
+        return await GatewayClient(settings).list_windows_services(agent_id, limit=limit)
 
     @server.tool()
     async def service_status(agent_id: str, unit: str) -> ServiceStatusResult:

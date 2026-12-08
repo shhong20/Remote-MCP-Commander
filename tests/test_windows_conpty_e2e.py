@@ -73,6 +73,15 @@ async def _exercise(settings: Settings) -> None:
     assert "command.pty_windows_fixed" in info.capabilities
     assert "command.pty_output_lines" in info.capabilities
     assert "command.session_signal" not in info.capabilities
+    assert "service.list_windows_scm" in info.capabilities
+    assert "service.action" not in info.capabilities
+    page = await client.list_windows_services(_AGENT, limit=1)
+    assert not page.rejected and len(page.services) == 1 and page.truncated
+    status = await client.service_status(_AGENT, "EventLog")
+    assert not status.rejected and status.id == "EventLog"
+    async with Client(build_mcp(settings)) as mcp:
+        result = await mcp.call_tool("list_windows_services", {"agent_id": _AGENT, "limit": 1})
+        assert not result.is_error, "MCP SCM list failed"
     async with httpx.AsyncClient(
         base_url=settings.gateway_http,
         headers={"Authorization": f"Bearer {settings.control_token}"},
@@ -182,6 +191,7 @@ async def _run(root: Path) -> None:
             approval_admin_token=secrets.token_hex(32),
             operation_mode="personal",
             windows_conpty_enabled=True,
+            windows_scm_read_enabled=True,
             pty_allowed_executables=_PROFILE,
             pty_agent_policies_json='{"conpty-ci":["windows-terminal-echo"]}',
             pty_timeout_s=90,
