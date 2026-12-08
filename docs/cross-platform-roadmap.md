@@ -525,3 +525,17 @@ roots are still prerequisites; full metadata preservation is not claimed.
 Remote replacement stays disabled. Tests assert original backup file identity
 and reject a late arrival between the two actual native renames.
 Reference: https://learn.microsoft.com/en-us/windows/win32/api/winbase/ns-winbase-file_rename_info.
+
+### Abrupt process interruption and operator review
+
+Local recovery inspection distinguishes an absent original with a verified
+backup, a seemingly completed replacement, a preserved original, and other
+uncertain states. An operator may acknowledge a stopped worker in an
+externally quiesced workspace; only the journal advances from an in-progress
+state to its review-required state. No file mutation, replay, automatic
+success classification or restoration occurs during acknowledgment. A
+separate create-only restore remains available for a missing original after
+replacement review. Native subprocess tests terminate using os._exit after
+the first or second actual rename, reopen SQLite, inspect artifacts and
+exercise the explicit review/restore boundary. This tests abrupt process exit,
+not a machine power failure. Remote overwrite remains disabled.
