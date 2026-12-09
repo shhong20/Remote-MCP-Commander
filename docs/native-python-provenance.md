@@ -1,0 +1,74 @@
+# Native Python provenance release gate
+
+Status: design contract, not a production attestation. The native installer
+continues to return activation_ready=false and interpreter_provenance=false.
+
+## Distinguish evidence
+
+- Hosted CI fixture hashes demonstrate repeatable installed-file integrity and
+  TLS E2E behavior. They do not authenticate a Python publisher.
+- An independently retained manifest digest authenticates the exact selected
+  file map; exact-prefix mode also checks regular-file coverage of a dedicated
+  prefix. It does not prove that the prefix was built from a trusted artifact.
+- Publisher verification, protected installation, and external loader/dependency
+  trust are additional requirements. Do not infer these from a local hash.
+
+## Acquisition policy
+
+Retain the existing qualified CPython 3.11 target until a version change has
+its own compatibility qualification. Do not silently select a new version,
+download a runtime on an end-user device, or enroll the running installation
+as its own trust baseline.
+
+| Platform | Proposed release evidence | Qualification still needed |
+| --- | --- | --- |
+| Windows | Exact official CPython full installer, SHA-256, publisher Authenticode and applicable Sigstore verification | Dedicated prefix layout, launcher and DLL closure, protected installation |
+| macOS | Exact official CPython installer, SHA-256, Developer ID Installer and applicable Sigstore verification | Framework/symlink layout, code signature and native dependency closure |
+| Linux | Exact signed CPython source archive, or independently approved signed distributor package set | Controlled build or package provenance, dedicated prefix, ELF loader and dependencies |
+
+The Windows embeddable ZIP is not a drop-in replacement for the current
+venv/pip workflow. Shared system prefixes and linked layouts are not accepted
+by the current exact-prefix verifier. A macOS framework layout may need a
+separately qualified approach, not an exception that follows arbitrary links.
+
+Official references:
+- https://www.python.org/downloads/metadata/sigstore/
+- https://www.python.org/downloads/
+- https://docs.python.org/3.11/using/windows.html
+
+## Independent reference record
+
+For each exact version, OS, and architecture, a trusted release operator must
+retain the following outside the installation under review:
+
+1. Publisher artifact identifier, retrieval origin and SHA-256.
+2. Verified signature evidence, trusted publisher identity, verification
+   policy/version and verifier result. The trusted identity must not be
+   inferred from the downloaded artifact itself.
+3. Reference provisioning method, build/package inputs, and isolated
+   environment identity. Capture a baseline from the independently verified
+   reference, not from the candidate being approved.
+4. Canonical schema-version-1 file manifest, its independently retained
+   SHA-256, expected base executable and candidate launcher hashes.
+5. Platform-specific native library and OS loader trust evidence; explicit
+   coverage and unresolved exceptions.
+
+The current implementation consumes item 4, but does not verify the publisher
+evidence chain or item 5. Never set a full-provenance flag from this record
+merely because a field asserts a successful verification.
+
+## Release qualification
+
+- Verify publisher evidence using a trusted verifier and independently
+  configured identity/trust roots.
+- Provision the isolated reference, then compare the installed runtime against
+  its approved manifest using the existing exact-prefix gate where supported.
+- Reject missing, additional, changed or ambiguous files and policy downgrade.
+- Verify installed package closure and the existing loopback TLS tests.
+- Repeat integrity checks after the test. Never use CI fixture keys or hashes
+  as release authority.
+
+A failure or unavailable evidence leaves activation blocked. Real registration,
+launch authorization and rollback remain separate gates. No production
+artifact, publisher signature verification result or full provenance claim
+is supplied by this document.
