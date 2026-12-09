@@ -94,6 +94,8 @@ def test_review_binds_manifest_for_service_revalidation(tmp_path, monkeypatch):
         if digest is not None:
             checks.update(payload_manifest_matched=True, payload_manifest_sha256=digest,
                           payload_files_checked=1)
+        if kwargs["require_exact_bootstrap_prefix"]:
+            checks.update(prefix_file_coverage_matched=True, prefix_files_checked=1)
         return {
             "ok": True, "inventory_sha256": options["expected_inventory_sha256"],
             "binding_sha256": digest or "e" * 64, "checks": checks,
@@ -129,3 +131,23 @@ def test_review_binds_manifest_for_service_revalidation(tmp_path, monkeypatch):
         service._definition(**kwargs, **dict(
             manifest_options, expected_payload_manifest_sha256="0" * 64,
         ))
+    exact_options = dict(manifest_options, require_exact_bootstrap_prefix=True)
+    exact = review._review_payload(**options, **exact_options)
+    exact_data = json.loads(exact)
+    assert exact_data["require_exact_bootstrap_prefix"]
+    assert exact_data["prefix_files_checked"] == 1
+    assert not exact_data["full_distribution_verified"]
+    assert not exact_data["activation_ready"]
+    assert exact != approved
+
+    def verify_exact_evidence(directory, payload):
+        assert directory == options["state_directory"]
+        if payload != exact:
+            raise RuntimeLockError("review evidence mismatch")
+        return hashlib.sha256(exact).hexdigest()
+
+    monkeypatch.setattr(service, "_verify_evidence", verify_exact_evidence)
+    exact_kwargs = dict(kwargs, expected_review_sha256=hashlib.sha256(exact).hexdigest())
+    assert service._definition(**exact_kwargs, **exact_options)[1] == content
+    with pytest.raises(RuntimeLockError, match="evidence mismatch"):
+        service._definition(**exact_kwargs, **manifest_options)
