@@ -203,6 +203,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--expected-launcher-sha256")
     parser.add_argument("--bootstrap-payload-manifest", type=Path)
     parser.add_argument("--expected-payload-manifest-sha256")
+    parser.add_argument("--require-exact-bootstrap-prefix", action="store_true")
     parser.add_argument("--config-directory")
     parser.add_argument("--state-directory", type=Path)
     parser.add_argument("--expected-review-sha256")
@@ -211,6 +212,8 @@ def main(argv: list[str] | None = None) -> int:
     service_commands = {"prepare-service", "verify-service"}
     review_commands = {"prepare-review", "verify-review"} | service_commands
     manifest_options = {}
+    if args.require_exact_bootstrap_prefix and args.bootstrap_payload_manifest is None:
+        parser.error("exact bootstrap prefix coverage requires a manifest")
     if (args.bootstrap_payload_manifest is None) != (
         args.expected_payload_manifest_sha256 is None
     ):
@@ -227,6 +230,8 @@ def main(argv: list[str] | None = None) -> int:
                 ),
                 "expected_payload_manifest_sha256": args.expected_payload_manifest_sha256,
             }
+            if args.require_exact_bootstrap_prefix:
+                manifest_options["require_exact_bootstrap_prefix"] = True
         except (OSError, ValueError, RecursionError):
             parser.error("bootstrap payload manifest rejected")
     if args.command in review_commands:
