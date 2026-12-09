@@ -6,6 +6,9 @@ on:
       - '.github/workflows/python314-compatibility.yml'
       - 'src/remote_mcp_commander/native_bootstrap.py'
       - 'tests/test_native_bootstrap.py'
+      - 'tests/test_runtime_release_policy.py'
+      - 'src/remote_mcp_commander/package.py'
+      - 'src/remote_mcp_commander/runtime_lock.py'
   workflow_dispatch:
     inputs:
       python_version:
@@ -52,4 +55,5 @@ jobs:
           python -m pytest -q tests/test_native_install.py tests/test_native_install_review.py tests/test_native_activation.py tests/test_native_runtime_targets.py
       - name: Preserve existing release target restrictions
         run: |
+          python -m pytest -q tests/test_runtime_release_policy.py
           python -I -B -c "from remote_mcp_commander.package import BUILDER_PYTHON_MINOR; from remote_mcp_commander.runtime_lock import SUPPORTED_PYTHON; assert BUILDER_PYTHON_MINOR == SUPPORTED_PYTHON == '3.11'; print('PY314_PROBE_ONLY_RELEASE_TARGET_UNCHANGED')"
