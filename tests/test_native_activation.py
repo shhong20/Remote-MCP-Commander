@@ -78,3 +78,79 @@ def test_bad_digest_rejected_before_credential_read(monkeypatch):
             expected_inventory_sha256="wrong", credential=Path("token"),
             agent_id="test", gateway_ws="wss://example.invalid/ws/agent/test",
         )
+
+
+def test_preflight_binds_manifest_without_authorizing_activation(tmp_path, monkeypatch):
+    paths = {name: tmp_path / name for name in (
+        "destination", "runtime_bundle", "package_bundle",
+        "trusted_package_keys", "trusted_runtime_keys",
+    )}
+    for path in paths.values():
+        path.mkdir()
+    monkeypatch.setattr(activation, "read_token", lambda path: "fixture-credential-only")
+    monkeypatch.setattr(activation, "audit_candidate", lambda **kwargs: {
+        "ok": True, "baseline_matched": True,
+        "inventory_sha256": "a" * 64, "lock_sha256": "b" * 64,
+    })
+    monkeypatch.setattr(activation, "verify_bootstrap", lambda *args, **kwargs: {
+        "base_executable_matched": True, "candidate_launcher_matched": True,
+        "bootstrap_home_matched": True, "interpreter_provenance": False,
+    })
+    options = dict(
+        **paths, credential=tmp_path / "credential", expected_inventory_sha256="a" * 64,
+        agent_id="test", gateway_ws="wss://example.invalid/ws/agent/test",
+        expected_base_sha256="c" * 64, expected_launcher_sha256="d" * 64,
+    )
+    baseline = activation.activation_preflight(**options)
+    assert not baseline["checks"]["payload_manifest_matched"]
+    entries = {"Lib/fixture.py": "e" * 64}
+    calls = []
+
+    def verify(**kwargs):
+        calls.append(kwargs)
+        return {
+            "payload_manifest_matched": True, "payload_files_checked": 1,
+            "payload_manifest_sha256": kwargs["expected_manifest_sha256"],
+            "interpreter_provenance": False, "full_distribution_verified": False,
+        }
+
+    monkeypatch.setattr(activation, "verify_bootstrap_payloads", verify)
+    reviewed = activation.activation_preflight(
+        **options, bootstrap_payload_manifest=entries,
+        expected_payload_manifest_sha256="f" * 64,
+    )
+    assert calls == [{"manifest": entries, "expected_manifest_sha256": "f" * 64}]
+    assert reviewed["binding_sha256"] != baseline["binding_sha256"]
+    assert reviewed["checks"]["payload_manifest_matched"]
+    assert not reviewed["checks"]["full_distribution_verified"]
+    assert not reviewed["checks"]["interpreter_provenance"]
+    assert not reviewed["activation_ready"] and not reviewed["activated"]
+
+    def reject(**kwargs):
+        raise activation.RuntimeLockError("payload mismatch")
+
+    monkeypatch.setattr(activation, "verify_bootstrap_payloads", reject)
+    assert not activation.activation_preflight_cli(
+        **options, bootstrap_payload_manifest=entries,
+        expected_payload_manifest_sha256="f" * 64,
+    )["ok"]
+
+
+@pytest.mark.parametrize("extra", [
+    {"bootstrap_payload_manifest": {"fixture": "e" * 64}},
+    {"expected_payload_manifest_sha256": "f" * 64},
+    {"bootstrap_payload_manifest": {"fixture": "e" * 64},
+     "expected_payload_manifest_sha256": "f" * 64},
+])
+def test_incomplete_payload_inputs_rejected_before_token_read(monkeypatch, extra):
+    def unexpected(*args):
+        pytest.fail("credential must not be read")
+
+    monkeypatch.setattr(activation, "read_token", unexpected)
+    with pytest.raises(ValueError, match="required"):
+        activation.activation_preflight(
+            destination=Path("candidate"), runtime_bundle=Path("r"), package_bundle=Path("p"),
+            trusted_package_keys=Path("pk"), trusted_runtime_keys=Path("rk"),
+            expected_inventory_sha256="a" * 64, credential=Path("token"),
+            agent_id="test", gateway_ws="wss://example.invalid/ws/agent/test", **extra,
+        )
