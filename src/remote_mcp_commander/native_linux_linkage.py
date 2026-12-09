@@ -55,3 +55,34 @@ def parse_elf_linkage(output: str) -> dict:
         "external_dependency_trust_verified": False,
         "interpreter_provenance": False,
     }
+
+
+def parse_ldconfig_candidates(output: str, *, libraries: list[str]) -> dict[str, list[str]]:
+    """Return cache candidates, not the dynamic loader's actual resolution."""
+    if not isinstance(output, str) or len(output) > 2 * 1024**2:
+        raise RuntimeLockError("loader cache metadata bound exceeded")
+    if len(libraries) > 512 or any(
+        not isinstance(name, str) or not _LIBRARY.fullmatch(name)
+        or name in {".", ".."} for name in libraries
+    ):
+        raise RuntimeLockError("invalid requested library names")
+    matches = {name: set() for name in libraries}
+    count = 0
+    for line in output.splitlines():
+        if "=>" not in line:
+            continue
+        declaration, path = (part.strip() for part in line.split("=>", 1))
+        name = declaration.split(" ", 1)[0]
+        if name not in matches:
+            continue
+        if (
+            not path.startswith("/") or len(path) > 1024
+            or any(part in {"", ".", ".."} for part in path[1:].split("/"))
+            or any(ord(char) < 33 or ord(char) >= 127 for char in path)
+        ):
+            raise RuntimeLockError("unsupported loader cache candidate path")
+        matches[name].add(path)
+        count += 1
+        if count > 2048 or len(matches[name]) > 32:
+            raise RuntimeLockError("loader cache candidate bound exceeded")
+    return {name: sorted(paths) for name, paths in sorted(matches.items())}
