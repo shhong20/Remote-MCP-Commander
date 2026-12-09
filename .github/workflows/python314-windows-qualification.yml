@@ -1,0 +1,67 @@
+name: Exact CPython 3.14.11 Windows compatibility
+on:
+  push:
+    branches: [feat/cross-platform-foundation]
+    paths:
+      - '.github/workflows/python314-windows-qualification.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  exact-windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify fixed official installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $dir = Join-Path $env:RUNNER_TEMP 'python314-input'
+          New-Item -ItemType Directory -Path $dir | Out-Null
+          $artifact = Join-Path $dir 'python-3.14.11-amd64.exe'
+          $base = 'https://www.python.org/ftp/python/3.14.11'
+          curl.exe --fail --silent --show-error --proto '=https' --max-time 120 --max-filesize 134217728 -o $artifact "$base/python-3.14.11-amd64.exe"
+          curl.exe --fail --silent --show-error --proto '=https' --max-time 30 --max-filesize 4194304 -o "$artifact.sigstore" "$base/python-3.14.11-amd64.exe.sigstore"
+          if ((Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant() -ne '6151191bc5710e215e92edd214056313415330105e563c8028b78054539dabae') { throw 'Installer digest mismatch' }
+          python -m pip install --disable-pip-version-check --no-input --index-url https://pypi.org/simple 'sigstore==4.6.0'
+          python -m sigstore verify identity --offline --bundle "$artifact.sigstore" --cert-identity hugo@python.org --cert-oidc-issuer https://github.com/login/oauth $artifact
+          $signature = Get-AuthenticodeSignature -LiteralPath $artifact
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -ne 'Python Software Foundation') { throw 'Unexpected installer signature' }
+          Write-Output 'PY31411_WINDOWS_SIGNATURE_PASS'
+      - name: Provision disposable hosted CI interpreter only
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Hosted CI only' }
+          $artifact = Join-Path $env:RUNNER_TEMP 'python314-input\python-3.14.11-amd64.exe'
+          $prefix = Join-Path $env:RUNNER_TEMP 'python314-reference'
+          if (Test-Path -LiteralPath $prefix) { throw 'Reference prefix exists' }
+          if ((Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash.ToLowerInvariant() -ne '6151191bc5710e215e92edd214056313415330105e563c8028b78054539dabae') { throw 'Installer digest mismatch' }
+          $arguments = @('/quiet', 'InstallAllUsers=0', "TargetDir=""$prefix""", 'Include_launcher=0', 'AssociateFiles=0', 'Shortcuts=0', 'PrependPath=0', 'AppendPath=0', 'Include_pip=1', 'Include_test=0')
+          $process = Start-Process -FilePath $artifact -ArgumentList $arguments -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "Installer exit $($process.ExitCode)" }
+          $reference = Join-Path $prefix 'python.exe'
+          & $reference -I -B -c "import sys, ssl, sqlite3, pathlib; assert sys.version_info[:3] == (3, 14, 11); assert pathlib.Path(sys.base_prefix).resolve() == pathlib.Path(sys.executable).resolve().parent; print('PY31411_WINDOWS_STDLIB_PASS', sys.version)"
+          & $reference -I -B -m venv (Join-Path $env:RUNNER_TEMP 'python314-probe')
+      - name: Read-only exact-version project compatibility
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $candidate = Join-Path $env:RUNNER_TEMP 'python314-probe\Scripts\python.exe'
+          & $candidate -I -B -c "import sys; assert sys.version_info[:3] == (3, 14, 11)"
+          & $candidate -m pip install --disable-pip-version-check --no-input --index-url https://pypi.org/simple ".[dev,packaging]"
+          & $candidate -m pip check
+          & $candidate -m compileall -q src
+          & $candidate -I -B -c "import ssl, sqlite3, cryptography, pydantic, psutil, fastapi, mcp, websockets; import remote_mcp_commander.native_bootstrap, remote_mcp_commander.native_install"
+          & $candidate -m pytest -q -W error::DeprecationWarning:remote_mcp_commander.native_bootstrap tests/test_native_bootstrap.py tests/test_native_python_publisher.py tests/test_native_linux_linkage.py tests/test_native_install.py tests/test_native_install_review.py tests/test_native_activation.py tests/test_native_runtime_targets.py tests/test_runtime_release_policy.py
+          & $candidate -I -B -c "from remote_mcp_commander.package import BUILDER_PYTHON_MINOR; from remote_mcp_commander.runtime_lock import SUPPORTED_PYTHON; assert BUILDER_PYTHON_MINOR == SUPPORTED_PYTHON == '3.11'"
+          Write-Output 'PY31411_WINDOWS_EXACT_PROBE_PASS'
