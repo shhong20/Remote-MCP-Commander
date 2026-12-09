@@ -5,6 +5,7 @@ keys are ephemeral fixture keys, never distributed or used for release.
 """
 from __future__ import annotations
 
+import _ssl
 import base64
 import hashlib
 import json
@@ -13,6 +14,7 @@ import secrets
 import socket
 import subprocess
 import sys
+import sysconfig
 import tempfile
 from pathlib import Path
 
@@ -22,6 +24,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from remote_mcp_commander import package, package_signing, runtime_lock, runtime_signing
 from remote_mcp_commander.agent.credential_store import create_private_directory, create_token
+from remote_mcp_commander.native_activation import activation_preflight
+from remote_mcp_commander.native_bootstrap import verify_bootstrap_payloads
 from remote_mcp_commander.native_candidate import _venv_layout, install_runtime_candidate
 from remote_mcp_commander.native_candidate_audit import audit_candidate
 from remote_mcp_commander.offline_runtime import _isolated_env
@@ -273,7 +277,36 @@ def _exercise_installed_tls(root, config, launcher, port):
     print(result.stdout.strip(), flush=True)
 
 
+def _fixture_bootstrap_manifest():
+    """Capture actual hosted runner files, never production trust evidence."""
+    prefix = Path(sys.base_prefix).resolve(strict=True)
+    base = Path(sys._base_executable).resolve(strict=True)
+    stdlib = Path(sysconfig.get_path("stdlib")).resolve(strict=True)
+    paths = [
+        base, stdlib / "encodings" / "__init__.py", stdlib / "ssl.py",
+        Path(_ssl.__file__).resolve(strict=True),
+    ]
+    entries = {
+        path.resolve(strict=True).relative_to(prefix).as_posix():
+            hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in paths
+    }
+    assert len(entries) == 4
+    digest = hashlib.sha256(json.dumps(
+        {"schema_version": 1, "files": entries},
+        sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+    ).encode("ascii")).hexdigest()
+    verified = verify_bootstrap_payloads(
+        manifest=entries, expected_manifest_sha256=digest,
+    )
+    assert verified["payload_manifest_matched"] and verified["payload_files_checked"] == 4
+    assert not verified["interpreter_provenance"]
+    return entries, digest, hashlib.sha256(base.read_bytes()).hexdigest()
+
+
 def _exercise(root: Path):
+    entries, payload_digest, base_digest = _fixture_bootstrap_manifest()
+    print("REAL_BOOTSTRAP_FIXTURE_BASELINE_PASS files=4", flush=True)
     manifest, lock, options = _build_signed_real_inputs(root)
     installed = install_runtime_candidate(**options)
     assert installed["wheel_count"] == len(lock.wheels)
@@ -324,11 +357,30 @@ def _exercise(root: Path):
         **options, expected_inventory_sha256=baseline["inventory_sha256"],
     )["baseline_matched"]
     print("REAL_RUNTIME_IMPORT_CONFIG_POST_AUDIT_PASS", flush=True)
+    preflight_options = dict(
+        **options, expected_inventory_sha256=baseline["inventory_sha256"],
+        credential=config / "agent-token", agent_id="native-ci-real",
+        gateway_ws=f"wss://127.0.0.1:{port}/ws/agent/native-ci-real",
+        expected_base_sha256=base_digest,
+        expected_launcher_sha256=hashlib.sha256(launcher.read_bytes()).hexdigest(),
+        bootstrap_payload_manifest=entries,
+        expected_payload_manifest_sha256=payload_digest,
+    )
+    reviewed = activation_preflight(**preflight_options)
+    checks = reviewed["checks"]
+    assert reviewed["ok"] and not reviewed["activation_ready"] and not reviewed["activated"]
+    assert checks["payload_manifest_matched"] and checks["payload_files_checked"] == 4
+    assert checks["base_executable_matched"] and checks["candidate_launcher_matched"]
+    assert not checks["full_distribution_verified"] and not checks["interpreter_provenance"]
+    print("REAL_BOOTSTRAP_FIXTURE_PREFLIGHT_PASS", flush=True)
     _exercise_installed_tls(root, config / "agent.json", launcher, port)
     assert audit_candidate(
         **options, expected_inventory_sha256=baseline["inventory_sha256"],
     )["baseline_matched"]
     print("REAL_INSTALLED_TLS_POST_AUDIT_PASS", flush=True)
+    rechecked = activation_preflight(**preflight_options)
+    assert rechecked == reviewed, "bootstrap or candidate evidence changed after TLS"
+    print("REAL_BOOTSTRAP_FIXTURE_POST_TLS_PASS", flush=True)
 
 
 def test_real_package_native_install_and_import():
