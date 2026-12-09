@@ -36,6 +36,9 @@ jobs:
       - name: Read-only integrity and publisher policy regression
         run: |
           python -m pytest -q tests/test_native_bootstrap.py tests/test_native_python_publisher.py tests/test_native_linux_linkage.py
+      - name: Read-only installer review and runtime policy compatibility
+        run: |
+          python -m pytest -q tests/test_native_install.py tests/test_native_install_review.py tests/test_native_activation.py tests/test_native_runtime_targets.py
       - name: Preserve existing release target restrictions
         run: |
           python -I -B -c "from remote_mcp_commander.package import BUILDER_PYTHON_MINOR; from remote_mcp_commander.runtime_lock import SUPPORTED_PYTHON; assert BUILDER_PYTHON_MINOR == SUPPORTED_PYTHON == '3.11'; print('PY314_PROBE_ONLY_RELEASE_TARGET_UNCHANGED')"
