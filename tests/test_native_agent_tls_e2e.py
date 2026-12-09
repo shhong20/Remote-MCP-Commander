@@ -22,6 +22,7 @@ from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
 from remote_mcp_commander import native_agent_handshake as diagnostic
 from remote_mcp_commander.agent.credential_store import create_token
 from remote_mcp_commander.gateway import app as gateway
+from remote_mcp_commander.native_agent_foreground import run_foreground_check
 from remote_mcp_commander.native_agent_launch import IsolatedAgentSettings
 
 
@@ -115,6 +116,25 @@ async def _exercise(root: Path, config: Path, write_config, monkeypatch):
                 assert reply.json()["agent_id"] == agent_id
             result = await asyncio.wait_for(client_task, 10)
             assert result == {"ok": True, "handshake_verified": True, "activated": False}
+            await _until(lambda: agent_id not in gateway.connections)
+            # Same protected configuration, real Agent hello and health handler.
+            client_task = asyncio.create_task(run_foreground_check(config))
+            await _until(lambda: agent_id in gateway.connections)
+            assert set(gateway.connections[agent_id].capabilities) == {
+                "device.ping", "diagnostics.system_health",
+            }
+            async with httpx.AsyncClient(
+                base_url=origin, verify=str(cert), trust_env=False, timeout=8,
+                headers={"Authorization": f"Bearer {control}"},
+            ) as http:
+                ping = await http.post(f"/api/v1/agents/{agent_id}/ping")
+                assert ping.status_code == 200
+                health = await http.post(f"/api/v1/agents/{agent_id}/diagnostics/health")
+                assert health.status_code == 200
+                assert health.json()["request_id"]
+            assert await asyncio.wait_for(client_task, 10) == {
+                "ok": True, "foreground_verified": True, "activated": False,
+            }
             await _until(lambda: agent_id not in gateway.connections)
             # Real TLS failure with an unrelated trust store.
             other = root / "unrelated"

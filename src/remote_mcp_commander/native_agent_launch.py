@@ -137,9 +137,18 @@ def check_config(path: Path) -> dict:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--check-config", type=Path, required=True)
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--check-config", type=Path)
+    group.add_argument("--foreground-check", type=Path)
     args = parser.parse_args(argv)
-    result = check_config(args.check_config)
+    if args.foreground_check is not None:
+        import asyncio
+
+        from remote_mcp_commander.native_agent_foreground import run_foreground_check
+
+        result = asyncio.run(run_foreground_check(args.foreground_check))
+    else:
+        result = check_config(args.check_config)
     print(json.dumps(result, sort_keys=True))
     return 0 if result["ok"] else 1
 

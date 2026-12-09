@@ -81,7 +81,7 @@ from remote_mcp_commander.agent.windows_remote_prepare import (
     prepare_approved_replacement,
     record_remote_commit_intent,
 )
-from remote_mcp_commander.config import get_settings
+from remote_mcp_commander.config import Settings, get_settings
 from remote_mcp_commander.protocol import (
     PROTOCOL_MAX_SUPPORTED,
     PROTOCOL_MIN_SUPPORTED,
@@ -178,6 +178,18 @@ async def heartbeat_loop(websocket: websockets.ClientConnection, agent_id: str) 
     while True:
         await asyncio.sleep(15)
         await websocket.send(Heartbeat(agent_id=agent_id).model_dump_json())
+
+
+def agent_hello(settings: Settings, capabilities: list[str]) -> AgentHello:
+    return AgentHello(
+        agent_id=settings.agent_id,
+        hostname=socket.gethostname(),
+        platform=platform.platform(),
+        version=__version__,
+        protocol_min=PROTOCOL_MIN_SUPPORTED,
+        protocol_max=PROTOCOL_MAX_SUPPORTED,
+        capabilities=capabilities,
+    )
 
 
 async def agent_loop() -> None:
@@ -293,15 +305,7 @@ async def agent_loop() -> None:
                     capabilities = [
                         cap for cap in capabilities if cap != "filesystem.windows_directory_intent"
                     ]
-                hello = AgentHello(
-                    agent_id=settings.agent_id,
-                    hostname=socket.gethostname(),
-                    platform=platform.platform(),
-                    version=__version__,
-                    protocol_min=PROTOCOL_MIN_SUPPORTED,
-                    protocol_max=PROTOCOL_MAX_SUPPORTED,
-                    capabilities=capabilities,
-                )
+                hello = agent_hello(settings, capabilities)
                 await websocket.send(hello.model_dump_json())
                 heartbeat_task = asyncio.create_task(heartbeat_loop(websocket, settings.agent_id))
                 transfer_reaper_task = asyncio.create_task(transfers.reaper_loop())

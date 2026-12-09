@@ -300,3 +300,16 @@ full audit, protected configuration/credential, review generation and staged
 service definition verification in one flow on all three platforms. The
 fixture uses locally generated executable hashes only for testing; it does
 not constitute independent vendor provenance or an activation approval.
+
+## Foreground Agent compatibility check
+
+The explicit native_agent_launch --foreground-check agent.json command
+requires a literal loopback WSS address and a dedicated native-ci- identity.
+It uses the real Agent Hello builder and read-only system health handler,
+allows exactly one Ping and one health request, and exits within a bounded
+session. All other requests are rejected; no general operation dispatch,
+reconnect, service registration or production startup is enabled. Native WSS
+connections reject redirects and disable ambient proxy configuration. The
+same TLS E2E fixture verifies both the original handshake and the foreground
+check using the actual Gateway APIs. Autostart definitions still run only
+--check-config. The foreground check is not activation authorization.

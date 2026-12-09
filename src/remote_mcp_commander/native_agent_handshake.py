@@ -12,6 +12,7 @@ import certifi
 import websockets
 
 from remote_mcp_commander import __version__
+from remote_mcp_commander.config import Settings
 from remote_mcp_commander.native_agent_launch import load_native_agent_settings
 from remote_mcp_commander.protocol import (
     PROTOCOL_MAX_SUPPORTED,
@@ -20,6 +21,22 @@ from remote_mcp_commander.protocol import (
     PingRequest,
     PingResult,
 )
+
+
+class DirectWebSocket(websockets.connect):
+    """Reject all HTTP redirects before a credential can reach another endpoint."""
+
+    def process_redirect(self, exc: Exception) -> Exception:
+        return exc
+
+
+def connect_native(settings: Settings, token: str):
+    settings.validate_agent_security(token)
+    context = ssl.create_default_context(cafile=certifi.where())
+    return DirectWebSocket(
+        settings.gateway_ws, additional_headers={"Authorization": f"Bearer {token}"},
+        proxy=None, ssl=context, open_timeout=5, close_timeout=2, max_size=65536,
+    )
 
 
 async def check_native_agent_handshake(config: Path) -> dict:
@@ -37,12 +54,8 @@ async def check_native_agent_handshake(config: Path) -> dict:
         settings = load_native_agent_settings(config)
         token = settings.load_agent_token()
         settings.validate_agent_security(token)
-        context = ssl.create_default_context(cafile=certifi.where())
         async with asyncio.timeout(15):
-            async with websockets.connect(
-                settings.gateway_ws, additional_headers={"Authorization": f"Bearer {token}"},
-                proxy=None, ssl=context, open_timeout=5, close_timeout=2, max_size=65536,
-            ) as connection:
+            async with connect_native(settings, token) as connection:
                 hello = AgentHello(
                     agent_id=settings.agent_id, hostname=socket.gethostname(),
                     platform=platform.platform(), version=__version__,

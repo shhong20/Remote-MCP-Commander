@@ -47,7 +47,7 @@ async def test_handshake_only_never_dispatches_operations(tmp_path, monkeypatch,
         assert kwargs["additional_headers"] == {"Authorization": "Bearer fixture-test-credential"}
         return Context()
 
-    monkeypatch.setattr(diagnostic.websockets, "connect", connect)
+    monkeypatch.setattr(diagnostic, "DirectWebSocket", connect)
     result = await diagnostic.check_native_agent_handshake(tmp_path / "agent.json")
     assert result["ok"] == (kind == "ping_request")
     assert not result["activated"]
@@ -74,3 +74,15 @@ async def test_invalid_configuration_never_connects(tmp_path, monkeypatch):
     result = await diagnostic.check_native_agent_handshake(tmp_path / "agent.json")
     assert not result["ok"] and not result["activated"]
     assert "private configuration detail" not in repr(result)
+
+
+def test_native_connection_never_follows_redirect():
+    from websockets.datastructures import Headers
+    from websockets.exceptions import InvalidStatus
+    from websockets.http11 import Response
+
+    redirect = InvalidStatus(Response(
+        302, "Found", Headers({"Location": "wss://other.invalid/ws/agent/fixture"}),
+    ))
+    connection = diagnostic.DirectWebSocket("wss://fixture.invalid/ws/agent/fixture")
+    assert connection.process_redirect(redirect) is redirect
