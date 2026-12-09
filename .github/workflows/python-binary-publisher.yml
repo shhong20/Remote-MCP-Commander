@@ -73,6 +73,13 @@ jobs:
           $signature = Get-AuthenticodeSignature -LiteralPath $path
           if ($signature.Status -ne 'Valid') { throw "Authenticode validation failed: $($signature.Status)" }
           if ($signature.SignerCertificate.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false) -ne 'Python Software Foundation') { throw 'Unexpected Authenticode signer' }
+          $out = Join-Path $env:RUNNER_TEMP 'python-binary-signature-evidence'
+          New-Item -ItemType Directory -Path $out | Out-Null
+          @{
+            status = [string]$signature.Status
+            signer = $signature.SignerCertificate.Subject
+            certificate_thumbprint = $signature.SignerCertificate.Thumbprint
+          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'native-signature.json') -Encoding utf8
           Write-Output 'CPYTHON_WINDOWS_AUTHENTICODE_PASS'
       - name: Inspect macOS installer signature without installation
         if: runner.os == 'macOS'
@@ -85,4 +92,19 @@ jobs:
           grep -E '^[[:space:]]*1\. Developer ID Installer: Python Software Foundation \(BMM5U3QVKW\)[[:space:]]*$' <<< "$report"
           grep -E '^[[:space:]]*Status: signed by a developer certificate issued by Apple for distribution[[:space:]]*$' <<< "$report"
           grep -E '^[[:space:]]*Notarization: trusted by the Apple notary service[[:space:]]*$' <<< "$report"
+          mkdir "$RUNNER_TEMP/python-binary-signature-evidence"
+          printf '%s\n' "$report" > "$RUNNER_TEMP/python-binary-signature-evidence/native-signature.txt"
           echo CPYTHON_MACOS_PACKAGE_SIGNATURE_PASS
+      - name: Record non-release signature qualification evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/python-binary-signature"
+          python -c 'import hashlib, importlib.metadata, json, os; from pathlib import Path; e=os.environ; p=Path(e["CPYTHON_ARTIFACT"]); d=hashlib.sha256(p.read_bytes()).hexdigest(); assert d == e["CPYTHON_SHA256"]; out=Path(e["RUNNER_TEMP"])/"python-binary-signature-evidence"; (out/"publisher.json").write_text(json.dumps(dict(artifact=p.name, version=e["CPYTHON_VERSION"], sha256=d, sigstore_bundle_sha256=hashlib.sha256(Path(str(p)+".sigstore").read_bytes()).hexdigest(), identity=e["CPYTHON_IDENTITY"], issuer=e["CPYTHON_ISSUER"], verifier=importlib.metadata.version("sigstore"), source_commit=e["GITHUB_SHA"], run_id=e["GITHUB_RUN_ID"], run_attempt=e["GITHUB_RUN_ATTEMPT"], runner_os=e["RUNNER_OS"], scope="hosted signature qualification only", installed=False, interpreter_provenance=False, activation_ready=False), indent=2, sort_keys=True), encoding="utf-8")'
+          cp "$CPYTHON_ARTIFACT.sigstore" "$RUNNER_TEMP/python-binary-signature-evidence/"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: publisher-evidence-${{ matrix.artifact }}
+          path: ${{ runner.temp }}/python-binary-signature-evidence/
+          if-no-files-found: error
+          retention-days: 90
