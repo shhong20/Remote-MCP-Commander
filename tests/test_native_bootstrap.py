@@ -1,4 +1,5 @@
 import hashlib
+import json
 
 import httpx
 import pytest
@@ -88,3 +89,70 @@ async def test_probe_no_credentials_and_no_redirect(mode):
     assert calls == ["https://fixture.invalid/healthz"]
     assert result["ok"] == (mode == "ok")
     assert not result["agent_authenticated"]
+
+
+def _payload_manifest_digest(entries):
+    return hashlib.sha256(json.dumps(
+        {"schema_version": 1, "files": entries},
+        sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+    ).encode("ascii")).hexdigest()
+
+
+def test_bootstrap_payload_manifest(tmp_path, monkeypatch):
+    base = tmp_path.resolve() / "base"
+    lib = base / "Lib"
+    lib.mkdir(parents=True)
+    (lib / "fixture.py").write_bytes(b"fixture")
+    (lib / "__init__.py").write_bytes(b"")
+    (base / "python311.dll").write_bytes(b"\x00\x1a\r\n")
+    monkeypatch.setattr(bootstrap.sys, "base_prefix", str(base))
+    entries = {
+        name: hashlib.sha256((base / name).read_bytes()).hexdigest()
+        for name in ("Lib/fixture.py", "Lib/__init__.py", "python311.dll")
+    }
+    digest = _payload_manifest_digest(entries)
+    result = bootstrap.verify_bootstrap_payloads(
+        manifest=entries, expected_manifest_sha256=digest,
+    )
+    assert result["payload_manifest_matched"] and result["payload_files_checked"] == 3
+    assert not result["interpreter_provenance"] and not result["full_distribution_verified"]
+    with pytest.raises(RuntimeLockError, match="manifest digest mismatch"):
+        bootstrap.verify_bootstrap_payloads(
+            manifest=entries, expected_manifest_sha256="0" * 64,
+        )
+    (lib / "fixture.py").write_bytes(b"changed")
+    with pytest.raises(RuntimeLockError, match="payload digest mismatch"):
+        bootstrap.verify_bootstrap_payloads(manifest=entries, expected_manifest_sha256=digest)
+
+
+@pytest.mark.parametrize("name", [
+    "../outside.py", "/absolute.py", "C:/python.dll", "Lib//fixture.py",
+    "Lib/./fixture.py", "Lib/fixture.py:stream", "Lib\\fixture.py",
+    "Lib/CON", "Lib/fixture.py.", "Lib/fixture.py ",
+])
+def test_bootstrap_payload_rejects_invalid_paths(name):
+    entries = {name: "a" * 64}
+    with pytest.raises(ValueError, match="manifest entry"):
+        bootstrap.verify_bootstrap_payloads(
+            manifest=entries, expected_manifest_sha256=_payload_manifest_digest(entries),
+        )
+
+
+def test_bootstrap_payload_rejects_case_collision():
+    entries = {"Lib/test.py": "a" * 64, "lib/TEST.py": "b" * 64}
+    with pytest.raises(ValueError, match="ambiguous"):
+        bootstrap.verify_bootstrap_payloads(
+            manifest=entries, expected_manifest_sha256=_payload_manifest_digest(entries),
+        )
+
+
+def test_bootstrap_payload_rejects_directory_and_missing_file(tmp_path, monkeypatch):
+    base = tmp_path.resolve()
+    (base / "directory").mkdir()
+    monkeypatch.setattr(bootstrap.sys, "base_prefix", str(base))
+    for name, error in (("directory", RuntimeLockError), ("missing.py", OSError)):
+        entries = {name: "a" * 64}
+        with pytest.raises(error):
+            bootstrap.verify_bootstrap_payloads(
+                manifest=entries, expected_manifest_sha256=_payload_manifest_digest(entries),
+            )
