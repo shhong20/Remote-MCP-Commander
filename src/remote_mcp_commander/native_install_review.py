@@ -30,6 +30,7 @@ def _review_payload(
     expected_base_sha256: str, expected_launcher_sha256: str,
     bootstrap_payload_manifest: dict[str, str] | None = None,
     expected_payload_manifest_sha256: str | None = None,
+    require_exact_bootstrap_prefix: bool = False,
 ) -> bytes:
     for digest in (
         expected_inventory_sha256, expected_base_sha256, expected_launcher_sha256,
@@ -55,6 +56,7 @@ def _review_payload(
         expected_launcher_sha256=expected_launcher_sha256,
         bootstrap_payload_manifest=bootstrap_payload_manifest,
         expected_payload_manifest_sha256=expected_payload_manifest_sha256,
+        require_exact_bootstrap_prefix=require_exact_bootstrap_prefix,
     )
     checks = preflight.get("checks", {})
     if (
@@ -78,6 +80,13 @@ def _review_payload(
             "payload_files_checked": checks["payload_files_checked"],
             "full_distribution_verified": False,
         }
+    if require_exact_bootstrap_prefix:
+        if checks.get("prefix_file_coverage_matched") is not True:
+            raise RuntimeLockError("review exact bootstrap prefix coverage rejected")
+        manifest_evidence.update(
+            require_exact_bootstrap_prefix=True,
+            prefix_files_checked=checks["prefix_files_checked"],
+        )
     preview = native_autostart_preview(
         candidate=str(destination), config_directory=str(credential.parent),
     )
