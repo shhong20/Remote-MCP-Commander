@@ -89,3 +89,72 @@ def test_plan_is_never_install_ready_and_is_read_only(tmp_path, monkeypatch, cap
     assert {"artifact_trust", "credential_protection", "autostart"} <= {
         item["name"] for item in result["checks"] if item["status"] == "warn"
     }
+
+
+@pytest.mark.parametrize("command", [
+    "activation-preflight", "prepare-review", "verify-review",
+    "prepare-service", "verify-service",
+])
+def test_manifest_cli_forwards_independent_evidence(tmp_path, monkeypatch, capsys, command):
+    from remote_mcp_commander import native_activation, native_install_review, native_service_stage
+
+    path = tmp_path / "manifest.json"
+    files = {"Lib/fixture.py": "a" * 64}
+    path.write_text(json.dumps({"schema_version": 1, "files": files}), encoding="utf-8")
+    calls = []
+
+    def invoke(**kwargs):
+        calls.append(kwargs)
+        return {"ok": True, "activated": False}
+
+    monkeypatch.setattr(native_activation, "activation_preflight_cli", invoke)
+    monkeypatch.setattr(native_install_review, "installation_review_cli", invoke)
+    monkeypatch.setattr(native_service_stage, "service_definition_cli", invoke)
+    args = [command, "--agent-id", "test", "--gateway-ws", "wss://fixture.invalid/ws/agent/test"]
+    for name in (
+        "directory", "runtime-bundle", "package-bundle",
+        "trusted-package-keys", "trusted-runtime-keys", "credential",
+    ):
+        args += ["--" + name, str(tmp_path / name)]
+    for name in ("inventory", "base", "launcher"):
+        args += [f"--expected-{name}-sha256", "b" * 64]
+    args += ["--bootstrap-payload-manifest", str(path),
+             "--expected-payload-manifest-sha256", "c" * 64]
+    if command != "activation-preflight":
+        args += ["--state-directory", str(tmp_path / "state")]
+    if command.endswith("service"):
+        args += ["--service-directory", str(tmp_path / "service")]
+    if command.startswith("verify") or command.endswith("service"):
+        args += ["--expected-review-sha256", "d" * 64]
+    assert installer.main(args) == 0
+    assert json.loads(capsys.readouterr().out)["ok"]
+    assert len(calls) == 1
+    assert calls[0]["bootstrap_payload_manifest"] == files
+    assert calls[0]["expected_payload_manifest_sha256"] == "c" * 64
+
+
+@pytest.mark.parametrize("raw", [
+    '{"schema_version":1,"files":{"a":"x","a":"y"}}',
+    '{"schema_version":true,"files":{"a":"x"}}',
+    '{"schema_version":1,"files":{"a":123}}',
+    '{"schema_version":1,"files":{}}',
+    '{"schema_version":1,"files":{"a":"x"},"extra":1}',
+])
+def test_manifest_cli_rejects_invalid_json_schema(tmp_path, raw):
+    path = tmp_path / "manifest.json"
+    path.write_text(raw, encoding="utf-8")
+    with pytest.raises(ValueError):
+        installer._load_payload_manifest(path)
+
+
+def test_manifest_cli_rejects_incomplete_or_unrelated_inputs(tmp_path):
+    path = tmp_path / "manifest.json"
+    for args in (
+        ["activation-preflight", "--bootstrap-payload-manifest", str(path)],
+        ["activation-preflight", "--expected-payload-manifest-sha256", "a" * 64],
+        ["plan", "--bootstrap-payload-manifest", str(path),
+         "--expected-payload-manifest-sha256", "a" * 64],
+    ):
+        with pytest.raises(SystemExit) as exc:
+            installer.main(args)
+        assert exc.value.code == 2
