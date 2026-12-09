@@ -47,6 +47,8 @@ These results are hosted CI qualification evidence, not release authorization.
 | Hosted CPython 3.14.10 initial and installer-policy compatibility | Ubuntu 116 passed; Windows 113 passed/3 skipped; macOS 115 passed/1 skipped | [48213219824](https://github.com/shhong20/Remote-MCP-Commander/actions/runs/48213219824) |
 | Hosted CPython 3.14.10 including actual release-policy rejection | Ubuntu 135 passed; Windows 132 passed/3 skipped; macOS 134 passed/1 skipped | [48214094262](https://github.com/shhong20/Remote-MCP-Commander/actions/runs/48214094262) |
 | Independent CPython 3.14.11 Linux source build | Verified source signature; exact interpreter and SSL/SQLite/hashlib import smoke passed | [48214373396](https://github.com/shhong20/Remote-MCP-Commander/actions/runs/48214373396) |
+| Independent CPython 3.14.11 Linux and macOS source builds | Linux 135 passed; macOS ARM64 134 passed/1 skipped; dependency checks passed | [48214777375](https://github.com/shhong20/Remote-MCP-Commander/actions/runs/48214777375) |
+| Official CPython 3.14.11 Windows installer, disposable CI | Exact-version project compatibility: 132 passed, 3 skipped | [48215317926](https://github.com/shhong20/Remote-MCP-Commander/actions/runs/48215317926) |
 
 The Linux external records are cache candidates and local package attribution,
 not proof of the loader's actual selection or a signed package provenance chain.
@@ -57,12 +59,15 @@ in run 48212354462. The subsequent 3.14 series probe resolved to 3.14.10.
 The independent Linux 3.14.11 build passed standard-library smoke with
 OpenSSL 3.5.5 and SQLite 3.46.1. Its build log reports six missing optional
 modules: _bz2, _dbm, _gdbm, _tkinter, _uuid, and readline. This is not a
-complete distribution or a project compatibility result.
+complete distribution; the subsequent project probe passed separately.
+The macOS ARM64 source build uses OpenSSL 3.5.9 and SQLite 3.51.0,
+and lacks the optional _gdbm and _tkinter modules.
 
 The package builder and runtime lock remain explicitly bound to CPython 3.11.
-Do not interpret the 3.14 probe as permission to widen those policies. Exact 3.14.11 project compatibility, macOS/Windows exact-version execution,
-full reference coverage, platform-specific dependency trust, and independent
-release qualification remain outstanding.
+Do not interpret the 3.14 probe as permission to widen those policies. Initial exact-version project compatibility is verified on the three hosted OS.
+Full reference coverage, platform-specific dependency trust, full project
+regression on the candidate version, and independent release qualification
+remain outstanding. These probes do not authorize a Python version change.
 
 ## Independent reference record
 
