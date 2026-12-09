@@ -239,6 +239,7 @@ def _prefix_snapshot(root: Path) -> dict:
     records = {}
     seen = set()
     pending = [root]
+    root_device = root.lstat().st_dev
     total = 0
     while pending:
         directory = pending.pop()
@@ -249,13 +250,15 @@ def _prefix_snapshot(root: Path) -> dict:
                 if len(records) >= 40_000 or len(name) > 1024 or name.casefold() in seen:
                     raise RuntimeLockError("bootstrap prefix inventory bound or ambiguity")
                 seen.add(name.casefold())
-                info = child.stat(follow_symlinks=False)
+                # Windows DirEntry.stat reports zero device/inode values.
+                # Use fresh non-following path metadata on every platform.
+                info = path.lstat()
                 if (
                     stat.S_ISLNK(info.st_mode)
                     or getattr(info, "st_file_attributes", 0)
                     & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
                     or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))
-                    or info.st_dev != root.stat().st_dev
+                    or info.st_dev != root_device
                 ):
                     raise RuntimeLockError("unsupported bootstrap prefix entry")
                 if stat.S_ISDIR(info.st_mode):
