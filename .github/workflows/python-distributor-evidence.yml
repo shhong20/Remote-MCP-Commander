@@ -49,6 +49,25 @@ jobs:
           printf '%s  %s\n' "$EXPECTED_SHA256" "$ARCHIVE" | sha256sum --check
           echo DISTRIBUTOR_ARCHIVE_ATTESTATION_PASS
           echo 'Archive evidence only; no extraction, runtime execution, or production approval.'
+      - name: Collect public unverified attestation bundle for failure analysis
+        if: ${{ failure() && steps.digest.outcome == 'success' && steps.provenance.outcome == 'failure' }}
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/distributor-evidence"
+          printf '%s\n' 'Diagnostic bundle only; not authenticated or approved.' > bundle-status.txt
+          if timeout 60 gh attestation download "$RUNNER_TEMP/distributor-input/$ARCHIVE" --repo astral-sh/python-build-standalone --limit 10 > bundle-download.log 2>&1; then
+            bundle="sha256:$EXPECTED_SHA256.jsonl"
+            test -s "$bundle"
+            test "$(wc -c < "$bundle")" -le 4194304
+            mv "$bundle" unverified-bundle.jsonl
+            sha256sum unverified-bundle.jsonl > unverified-bundle.sha256
+            echo DISTRIBUTOR_UNVERIFIED_BUNDLE_RECORDED
+          else
+            echo DISTRIBUTOR_BUNDLE_RETRIEVAL_FAILED
+          fi
       - uses: actions/upload-artifact@v4
         if: ${{ always() && steps.digest.outcome == 'success' }}
         with:
