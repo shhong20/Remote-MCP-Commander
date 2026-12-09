@@ -115,6 +115,34 @@ experiment. A new runtime candidate remains unapproved until its own
 qualification evidence is reviewed; passing compatibility probes is not a
 reason to change the production runtime.
 
+## Release review checkpoint (2026-12-09)
+
+The current 3.11 contract and the 3.14 candidate experiment are evaluated
+separately. The latest reviewed commit d4af2d8 passed all four Push CI jobs
+and all four Pull Request CI jobs:
+
+- [Push CI 48217636912](https://github.com/shhong20/Remote-MCP-Commander/actions/runs/48217636912)
+- [PR CI 48217643606](https://github.com/shhong20/Remote-MCP-Commander/actions/runs/48217643606)
+
+For the 3.14 candidate, Linux static inspection recorded 73 ELF files and
+16 external cache candidates in [48217429016](https://github.com/shhong20/Remote-MCP-Commander/actions/runs/48217429016).
+The 8421-file reference remained unchanged during inspection.
+This is not external dependency authentication.
+
+| Review item | Status |
+| --- | --- |
+| Current 3.11 CI regression | Passed on the reviewed commit |
+| Optional 3.14 migration | Deferred; not part of the current release contract |
+| Exact approved 3.11 distribution for every target OS/architecture | Not established |
+| Independent installed-runtime and external dependency provenance | Incomplete |
+| Production native activation authorization | Not established |
+| Universal 1.0 release approval | Not established |
+
+Do not infer production approval from the CI matrix. The optional migration
+may be deferred, but existing 3.11 provenance and activation requirements
+must not be waived. No tag, release, deployment or policy change is authorized
+by this checkpoint.
+
 ## Independent reference record
 
 For each exact version, OS, and architecture, a trusted release operator must
