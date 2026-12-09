@@ -88,3 +88,54 @@ def test_generated_admin_owner_requires_exact_user_ace():
         audit._require_generated_acl(descriptor.replace("O:BA", "O:SY"), _SID)
     with pytest.raises(PermissionError):
         audit._require_generated_acl(descriptor + "(A;ID;FA;;;WD)", _SID)
+
+
+@pytest.mark.parametrize("rewrite", [False, True], ids=["raw-script", "pip-shebang"])
+def test_windows_signed_pywin32_script_relocation(tmp_path, monkeypatch, rewrite):
+    launcher = tmp_path / "venv" / "Scripts" / "python.exe"
+    site = tmp_path / "venv" / "Lib" / "site-packages"
+    monkeypatch.setattr(audit, "_venv_layout", lambda root: (launcher, site))
+    wheelhouse = tmp_path / "wheelhouse"
+    wheelhouse.mkdir()
+    name = "pywin32-312-cp311-cp311-win_amd64.whl"
+    member = "pywin32-312.data/scripts/pywin32_postinstall.py"
+    body = b"print('fixture')\n"
+    original = b"#!python\n" + body if rewrite else body
+    installed = b"#!" + os.fsencode(launcher) + b"\r\n" + body if rewrite else body
+    with zipfile.ZipFile(wheelhouse / name, "w") as archive:
+        archive.writestr(member, original)
+    lock = SimpleNamespace(wheels=[SimpleNamespace(filename=name)])
+    key = "venv/Scripts/pywin32_postinstall.py"
+    records = {key: {
+        "kind": "file", "size": len(installed),
+        "sha256": hashlib.sha256(installed).hexdigest(),
+    }}
+    assert audit._signed_payloads(tmp_path, wheelhouse, lock, records) == 1
+    with pytest.raises(RuntimeLockError, match="missing or size mismatch"):
+        audit._signed_payloads(tmp_path, wheelhouse, lock, {})
+    records[key]["size"] += 1
+    with pytest.raises(RuntimeLockError, match="size mismatch"):
+        audit._signed_payloads(tmp_path, wheelhouse, lock, records)
+    records[key]["size"] -= 1
+    records[key]["sha256"] = "0" * 64
+    with pytest.raises(RuntimeLockError, match="hash mismatch"):
+        audit._signed_payloads(tmp_path, wheelhouse, lock, records)
+
+
+@pytest.mark.parametrize("member", [
+    "pywin32-312.data/data/pywin32_postinstall.py",
+    "other-312.data/scripts/pywin32_postinstall.py",
+    "pywin32-312.data/scripts/python.exe",
+    "pywin32-312.data/scripts/nested/pywin32_postinstall.py",
+    "pywin32-312.data/scripts/../pywin32_postinstall.py",
+])
+def test_unsupported_wheel_relocation_remains_rejected(tmp_path, monkeypatch, member):
+    launcher = tmp_path / "venv" / "Scripts" / "python.exe"
+    site = tmp_path / "venv" / "Lib" / "site-packages"
+    monkeypatch.setattr(audit, "_venv_layout", lambda root: (launcher, site))
+    name = "pywin32-312-cp311-cp311-win_amd64.whl"
+    with zipfile.ZipFile(tmp_path / name, "w") as archive:
+        archive.writestr(member, b"fixture")
+    lock = SimpleNamespace(wheels=[SimpleNamespace(filename=name)])
+    with pytest.raises(RuntimeLockError, match="unsupported signed wheel"):
+        audit._signed_payloads(tmp_path, tmp_path, lock, {})
