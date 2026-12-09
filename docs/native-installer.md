@@ -404,3 +404,16 @@ No real service, Gateway session, operational command or release key is used.
 Unsupported wheel installation layouts, incompatible dependencies or unsafe
 generated files must fail the gate rather than be ignored. CI acquisition
 is not a production Windows runtime signing command.
+
+## Installed application loopback TLS qualification
+
+The real runtime fixture now runs a fixed test orchestration script under
+the candidate's own Python, using the installed Gateway and foreground Agent
+modules, a temporary loopback TLS certificate, disposable identity and
+credentials. It verifies control-token rejection, authenticated Ping,
+read-only health, negotiated protocol, disconnect and shutdown, followed by
+the original inventory baseline audit. Both endpoints are in one test
+process; no production service or general remote dispatch is enabled.
+A port allocation race fails the fixture rather than selecting a different
+endpoint. Offline resolver mismatches now include a fixed failure-stage
+code without exposing report contents, URLs, credentials or local paths.

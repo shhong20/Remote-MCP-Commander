@@ -83,33 +83,41 @@ def _isolated_env(root: Path) -> dict[str, str]:
 def _verify_report(payload: object, wheelhouse: Path, lock: RuntimeLock) -> None:
     expected = {item.normalized_name: item for item in lock.wheels}
     seen = set()
+    # Fixed diagnostic codes only. Never expose the report, URLs, paths or metadata.
+    stage = "report_schema_or_pip_version"
     try:
         if not isinstance(payload, dict) or payload.get("pip_version") != lock.target.pip_version:
             raise ValueError
+        stage = "install_list_or_count"
         installs = payload["install"]
         if not isinstance(installs, list) or len(installs) != len(expected):
             raise ValueError
         for item in installs:
+            stage = "distribution_identity_or_version"
             metadata = item["metadata"]
             name = canonicalize_name(metadata["name"])
             record = expected[name]
             if name in seen or metadata["version"] != record.version:
                 raise ValueError
+            stage = "local_source_url"
             source = item["download_info"]
             url = urlsplit(source["url"])
             if url.scheme != "file" or url.netloc or url.query or url.fragment:
                 raise ValueError
+            stage = "local_source_path"
             local = Path(url2pathname(url.path))
             if not local.is_absolute() or local != wheelhouse / record.filename:
                 raise ValueError
+            stage = "archive_sha256"
             if source["archive_info"]["hashes"]["sha256"] != record.sha256:
                 raise ValueError
             seen.add(name)
+        stage = "distribution_set"
         if seen != set(expected):
             raise ValueError
     except (KeyError, TypeError, ValueError, AttributeError):
         raise RuntimeLockError(
-            "offline resolver report does not match authenticated wheels",
+            "offline resolver report does not match authenticated wheels: " + stage,
         ) from None
 
 

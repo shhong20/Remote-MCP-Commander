@@ -90,3 +90,17 @@ def test_exact_local_report(tmp_path, tamper):
     else:
         with pytest.raises(RuntimeLockError):
             offline._verify_report(report, tmp_path, lock)
+
+
+def test_report_failure_diagnostics_do_not_expose_source(tmp_path):
+    item = record()
+    lock = SimpleNamespace(wheels=[item], target=SimpleNamespace(pip_version="26.2.1"))
+    report = {
+        "pip_version": "26.2.1", "install": [{
+            "metadata": {"name": "fixture", "version": "1.0"},
+            "download_info": {"url": "https://fixture.invalid/private-token"},
+        }],
+    }
+    with pytest.raises(RuntimeLockError, match="local_source_url") as error:
+        offline._verify_report(report, tmp_path, lock)
+    assert "private-token" not in str(error.value)
