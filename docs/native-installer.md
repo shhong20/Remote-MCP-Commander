@@ -389,3 +389,18 @@ virtual environment prefix and unchanged signed inventory before and after
 commit. A changed proposed candidate must prevent further resolution.
 The actual distribution, operational launch and service switch remain outside
 the fixture's scope.
+
+## Real package qualification on hosted CI
+
+The explicit COMMANDER_CI_REAL_RUNTIME fixture builds the checked-out commit
+using the reproducible package builder, acquires actual binary dependencies
+from the public package index, and signs the resulting package and runtime
+lock using ephemeral test keys. Windows inputs are published with protected
+native ACLs. The candidate installer then verifies the signed closure using
+its existing offline-only path. The fixture audits the installed payload,
+imports the real Agent and Gateway from the candidate's own interpreter,
+runs the protected configuration checker, and repeats the inventory audit.
+No real service, Gateway session, operational command or release key is used.
+Unsupported wheel installation layouts, incompatible dependencies or unsafe
+generated files must fail the gate rather than be ignored. CI acquisition
+is not a production Windows runtime signing command.

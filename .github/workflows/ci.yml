@@ -60,3 +60,9 @@ jobs:
         env:
           COMMANDER_CI_AUTOSTART_PREVIEW: "1"
         run: python -m pytest -q tests/test_native_autostart_e2e.py
+      - name: Real signed package and native dependency closure E2E
+        env:
+          COMMANDER_CI_REAL_RUNTIME: "1"
+        run: |
+          python -m pip install -e ".[dev,packaging]"
+          python -m pytest -q -s tests/test_native_real_runtime_e2e.py

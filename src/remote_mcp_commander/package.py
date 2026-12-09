@@ -425,6 +425,12 @@ def _build_wheel(
         "PIP_NO_INDEX": "1",
         "PIP_DISABLE_PIP_VERSION_CHECK": "1",
     }
+    if os.name == "nt":
+        system_root = os.environ.get("SystemRoot")
+        if not system_root or not Path(system_root).is_absolute():
+            raise PackagingError("Windows system root unavailable")
+        env["SystemRoot"] = system_root
+        env["WINDIR"] = system_root
     _run(
         [
             builder_python,
