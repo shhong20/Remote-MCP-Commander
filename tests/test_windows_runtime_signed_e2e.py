@@ -268,6 +268,9 @@ def test_native_windows_candidate_full_audit(signed_inputs):
     assert audit_candidate(
         **options, expected_inventory_sha256=result["inventory_sha256"],
     )["baseline_matched"]
+    from native_install_lifecycle_fixture import exercise_review_and_service
+
+    exercise_review_and_service(root.parent, options, result, _write_private)
     (root / "venv" / "Lib" / "site-packages" / "fixture_dependency" / "__init__.py").write_bytes(
         b"changed",
     )

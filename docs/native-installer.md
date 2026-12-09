@@ -294,3 +294,9 @@ or additional files. No existing file or service is replaced. The artifact
 still invokes the configuration checker only. Registration and activation
 remain blocked; complete interpreter provenance and an operational Agent
 launch contract are outstanding. Failed staging may leave partial files.
+
+The signed fixture lifecycle now exercises actual candidate installation,
+full audit, protected configuration/credential, review generation and staged
+service definition verification in one flow on all three platforms. The
+fixture uses locally generated executable hashes only for testing; it does
+not constitute independent vendor provenance or an activation approval.

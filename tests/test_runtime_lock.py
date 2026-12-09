@@ -609,6 +609,13 @@ def test_candidate_audit_round_trip(runtime_fixture, tmp_path):
         assert audit_candidate(
             **options, expected_inventory_sha256=result["inventory_sha256"],
         )["baseline_matched"]
+        from native_install_lifecycle_fixture import exercise_review_and_service
+
+        def write_config(path, data):
+            path.write_bytes(data)
+            path.chmod(0o600)
+
+        exercise_review_and_service(Path(raw), options, result, write_config)
         (destination / "extra").write_bytes(b"change")
         with pytest.raises(RuntimeLockError, match="inventory digest mismatch"):
             audit_candidate(**options, expected_inventory_sha256=result["inventory_sha256"])
