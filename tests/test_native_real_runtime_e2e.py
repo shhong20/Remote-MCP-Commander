@@ -112,6 +112,11 @@ def _build_signed_real_inputs(root: Path):
         target=target, resolver={"pip": target.pip_version, "only_binary": True},
         wheels=runtime_lock._wheelhouse_records(wheelhouse),
     )
+    # Cross-check all signed wheel hashes with an independent binary read
+    # before signing. A platform-specific descriptor mode must not alter bytes.
+    for record in lock.wheels:
+        raw = (wheelhouse / record.filename).read_bytes()
+        assert (hashlib.sha256(raw).hexdigest(), len(raw)) == (record.sha256, record.size)
     lock_bytes = _json(lock)
     runtime_key = Ed25519PrivateKey.generate()
     signature = runtime_signing.RuntimeSignature(

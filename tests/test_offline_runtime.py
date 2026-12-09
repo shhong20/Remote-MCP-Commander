@@ -1,3 +1,4 @@
+import hashlib
 import os
 import zipfile
 from types import SimpleNamespace
@@ -5,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from remote_mcp_commander import offline_runtime as offline
+from remote_mcp_commander import package
 from remote_mcp_commander.runtime_lock import LockedWheel, RuntimeLockError
 
 
@@ -106,16 +108,6 @@ def test_report_failure_diagnostics_do_not_expose_source(tmp_path):
     assert "private-token" not in str(error.value)
 
 
-def test_locked_links_only_use_signed_local_wheels(tmp_path):
-    item = record()
-    root = tmp_path / "wheel space # literal"
-    links = offline._locked_links(root, SimpleNamespace(wheels=[item]))
-    expected = (root / item.filename).as_uri() + "#sha256=" + item.sha256
-    assert f'href="{expected}"' in links
-    assert links.count("<a href=") == 1
-    assert "https://" not in links
-
-
 @pytest.mark.parametrize("hashes,stage", [
     ({}, "archive_sha256_missing"),
     ({"sha256": "b" * 64}, "archive_sha256_mismatch"),
@@ -134,3 +126,16 @@ def test_report_rejects_missing_or_incorrect_sha256(tmp_path, hashes, stage):
     }
     with pytest.raises(RuntimeLockError, match=stage):
         offline._verify_report(report, tmp_path, lock)
+
+
+@pytest.mark.parametrize("payload", [
+    b"wheel\r\nbinary\x1aafter-eof\x00\xff\r\n",
+    bytes(range(256)) * 8193,
+])
+def test_artifact_digest_and_small_read_match_exact_bytes(tmp_path, payload):
+    path = tmp_path / "artifact.bin"
+    path.write_bytes(payload)
+    assert package._sha256_file(path) == (hashlib.sha256(payload).hexdigest(), len(payload))
+    assert package._read_small_regular(
+        path, limit=len(payload), label="fixture",
+    ) == payload

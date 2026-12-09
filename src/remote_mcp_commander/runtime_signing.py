@@ -58,7 +58,7 @@ def _safe_file_bytes(
 ) -> bytes:
     if path.is_symlink():
         raise RuntimeSigningError(f"{label} must be a regular non-symlink file")
-    flags = os.O_RDONLY | int(getattr(os, "O_NOFOLLOW", 0))
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
         fd = os.open(path, flags)
     except OSError as exc:
@@ -120,7 +120,10 @@ def _write_readonly_json(path: Path, payload: dict[str, object]) -> None:
     if len(data) > MAX_SIGNATURE_BYTES:
         raise RuntimeSigningError("runtime signature exceeds the size limit")
     temp = path.parent / f".{path.name}.tmp.{os.getpid()}.{uuid.uuid4().hex}"
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | int(getattr(os, "O_NOFOLLOW", 0))
+    flags = (
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    )
     try:
         fd = os.open(temp, flags, 0o600)
         try:

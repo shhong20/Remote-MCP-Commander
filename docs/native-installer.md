@@ -420,12 +420,14 @@ A port allocation race fails the fixture rather than selecting a different
 endpoint. Offline resolver mismatches now include a fixed failure-stage
 code without exposing report contents, URLs, credentials or local paths.
 
-The offline dry-run now constructs an isolated local HTML link index from
-the authenticated lock, with a SHA-256 fragment on every wheel link. It
-still resolves dependencies from the application root alone and rejects
-any missing, additional, version-mismatched, path-mismatched or
-hash-mismatched report entry. The install requirements include both the
-link digest and the existing explicit --require-hashes constraint.
-Missing and mismatched report hashes are distinguished. This addresses
-potential pip local-link hash provenance omissions without accepting an
-unverified report; native CI qualification remains necessary.
+The Windows real runtime test exposed an archive SHA-256 discrepancy.
+The package and signature byte readers now explicitly request binary
+descriptor mode on Windows; artifact hashing also rejects a byte count
+different from the recorded file size. Signature writers use binary mode.
+The hosted fixture independently compares every wheel's raw-byte SHA-256
+and size to its lock entry before signing. A cross-platform regression
+contains CRLF, Ctrl-Z, NUL and arbitrary binary bytes. The experimental
+hash-fragment HTML index is removed; dependency discovery is again rooted
+at the application wheel in the authenticated local wheelhouse. All
+report hashes remain mandatory and exact, and actual installation still
+uses --require-hashes. Native CI must qualify the proposed fix.
