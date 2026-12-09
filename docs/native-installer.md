@@ -338,3 +338,17 @@ performed. The previous candidate is not assumed to be running. Tests cover
 version ordering, direction, identity, overlap and failed evidence; actual
 multi-version signed fixture qualification and transaction application remain
 separate gates. Existing review record format is unchanged.
+
+## Protected transition intent journal
+
+The internal native_transition_journal API creates a private, create-only
+intent record after fresh two-candidate plan verification and matching an
+independently retained plan SHA-256. A subsequent read-only inspection
+reconstructs pending, cancelled or revalidated states from exact record
+bytes and protected directory inventory. A separate terminal record binds
+the intent hash. Cancellation never changes a candidate; revalidation
+requires fresh signed inputs. Unexpected, incomplete or modified records
+require local review; no automatic deletion or service recovery. This is
+an intent journal, not a durable atomic live-service switch protocol.
+External retention of both plan and intent digests, trusted ancestors and
+serialized local operators are prerequisites. No active pointer is written.

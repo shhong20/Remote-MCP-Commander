@@ -11,7 +11,6 @@ from packaging.version import Version
 from remote_mcp_commander.native_candidate_audit import audit_candidate
 from remote_mcp_commander.native_service_stage import verify_service_definition
 from remote_mcp_commander.runtime_lock import RuntimeLockError
-from remote_mcp_commander.runtime_signing import RuntimeSigningError
 
 _DIGEST = re.compile(r"[a-f0-9]{64}")
 _PATHS = (

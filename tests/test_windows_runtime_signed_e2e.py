@@ -341,3 +341,9 @@ def test_native_windows_service_definition_create_and_verify(signed_inputs, monk
     (directory / name).write_bytes(b"changed")
     with pytest.raises(runtime_lock.RuntimeLockError):
         service.verify_service_definition(service_directory=directory)
+
+
+def test_native_windows_transition_journal(signed_inputs, monkeypatch):
+    from test_native_transition_journal import exercise_journal
+
+    exercise_journal(signed_inputs["runtime_bundle"].parent, monkeypatch)
