@@ -1,0 +1,39 @@
+name: Python 3.14 compatibility probe
+on:
+  push:
+    branches: [feat/cross-platform-foundation]
+    paths:
+      - '.github/workflows/python314-compatibility.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compatibility:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14.11'
+      - name: Verify candidate Python and install dependencies
+        run: |
+          python -c "import sys; assert sys.version_info[:3] == (3, 14, 11); print(sys.version)"
+          python -m pip install --disable-pip-version-check --no-input ".[dev,packaging]"
+          python -m pip check
+      - name: Compile and import without launching services
+        run: |
+          python -m compileall -q src
+          python -I -B -c "import ssl, sqlite3, cryptography, pydantic, psutil, fastapi, mcp, websockets; import remote_mcp_commander.native_bootstrap, remote_mcp_commander.native_activation, remote_mcp_commander.native_install; print('PY314_IMPORT_PASS')"
+      - name: Read-only integrity and publisher policy regression
+        run: |
+          python -m pytest -q tests/test_native_bootstrap.py tests/test_native_python_publisher.py tests/test_native_linux_linkage.py
+      - name: Preserve existing release target restrictions
+        run: |
+          python -I -B -c "from remote_mcp_commander.package import BUILDER_PYTHON_MINOR; from remote_mcp_commander.runtime_lock import SUPPORTED_PYTHON; assert BUILDER_PYTHON_MINOR == SUPPORTED_PYTHON == '3.11'; print('PY314_PROBE_ONLY_RELEASE_TARGET_UNCHANGED')"
