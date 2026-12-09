@@ -28,6 +28,8 @@ def _review_payload(
     package_bundle: Path, trusted_package_keys: Path, trusted_runtime_keys: Path,
     expected_inventory_sha256: str, credential: Path, agent_id: str, gateway_ws: str,
     expected_base_sha256: str, expected_launcher_sha256: str,
+    bootstrap_payload_manifest: dict[str, str] | None = None,
+    expected_payload_manifest_sha256: str | None = None,
 ) -> bytes:
     for digest in (
         expected_inventory_sha256, expected_base_sha256, expected_launcher_sha256,
@@ -51,6 +53,8 @@ def _review_payload(
         expected_inventory_sha256=expected_inventory_sha256, credential=credential,
         agent_id=agent_id, gateway_ws=gateway_ws, expected_base_sha256=expected_base_sha256,
         expected_launcher_sha256=expected_launcher_sha256,
+        bootstrap_payload_manifest=bootstrap_payload_manifest,
+        expected_payload_manifest_sha256=expected_payload_manifest_sha256,
     )
     checks = preflight.get("checks", {})
     if (
@@ -62,6 +66,18 @@ def _review_payload(
         ))
     ):
         raise RuntimeLockError("candidate preflight rejected")
+    manifest_evidence = {}
+    if bootstrap_payload_manifest is not None or expected_payload_manifest_sha256 is not None:
+        if (
+            not checks.get("payload_manifest_matched")
+            or checks.get("payload_manifest_sha256") != expected_payload_manifest_sha256
+        ):
+            raise RuntimeLockError("review bootstrap payload evidence rejected")
+        manifest_evidence = {
+            "payload_manifest_sha256": expected_payload_manifest_sha256,
+            "payload_files_checked": checks["payload_files_checked"],
+            "full_distribution_verified": False,
+        }
     preview = native_autostart_preview(
         candidate=str(destination), config_directory=str(credential.parent),
     )
@@ -77,6 +93,7 @@ def _review_payload(
         "definition_sha256": preview["definition_sha256"],
         "config_sha256": config_digest, "platform": preview["platform"],
         "activated": False, "registered": False, "activation_ready": False,
+        **manifest_evidence,
     }, sort_keys=True, separators=(",", ":")).encode("utf-8") + b"\n"
 
 
