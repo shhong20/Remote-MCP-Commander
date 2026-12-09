@@ -50,6 +50,17 @@ def main() -> None:
         raw = manifest.read_bytes()
         digest = digest_file.read_text(encoding="ascii").strip()
         files = json.loads(raw)["files"]
+        current = {
+            name for name, item in _prefix_snapshot(root).items()
+            if stat.S_ISREG(item[0])
+        }
+        added = sorted(current - files.keys())
+        missing = sorted(files.keys() - current)
+        if added or missing:
+            print(json.dumps({
+                "added_count": len(added), "missing_count": len(missing),
+                "added_sample": added[:20], "missing_sample": missing[:20],
+            }), flush=True)
     saved = sys.base_prefix, sys._base_executable
     try:
         sys.base_prefix, sys._base_executable = str(root), str(executable)
