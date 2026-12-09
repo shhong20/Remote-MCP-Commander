@@ -21,10 +21,12 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.14.11'
+          # Latest runner-supported 3.14 patch; exact 3.14.11 is qualified separately.
+          python-version: '3.14'
+          check-latest: true
       - name: Verify candidate Python and install dependencies
         run: |
-          python -c "import sys; assert sys.version_info[:3] == (3, 14, 11); print(sys.version)"
+          python -c "import sys; assert sys.version_info[:2] == (3, 14) and sys.version_info.releaselevel == 'final'; print('PY314_RESOLVED_VERSION', sys.version)"
           python -m pip install --disable-pip-version-check --no-input ".[dev,packaging]"
           python -m pip check
       - name: Compile and import without launching services
