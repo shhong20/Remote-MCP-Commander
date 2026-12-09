@@ -8,7 +8,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from remote_mcp_commander.agent.credential_store import read_token
-from remote_mcp_commander.native_bootstrap import verify_bootstrap
+from remote_mcp_commander.native_bootstrap import verify_bootstrap, verify_bootstrap_payloads
 from remote_mcp_commander.native_candidate_audit import audit_candidate
 from remote_mcp_commander.native_stage import _check_separation
 from remote_mcp_commander.runtime_lock import RuntimeLockError
@@ -41,16 +41,26 @@ def activation_preflight(
     trusted_package_keys: Path, trusted_runtime_keys: Path,
     expected_inventory_sha256: str, credential: Path, agent_id: str, gateway_ws: str,
     expected_base_sha256: str | None = None, expected_launcher_sha256: str | None = None,
+    bootstrap_payload_manifest: dict[str, str] | None = None,
+    expected_payload_manifest_sha256: str | None = None,
 ) -> dict:
     """Validate prerequisites without issuing an activation authorization.
 
     The inventory digest must be independently retained by the operator.
     It does not prove interpreter provenance. The native token is read only
     to validate format and storage policy; it is never returned or hashed.
+    An optional independently approved payload manifest extends the bootstrap
+    check without granting activation or proving full distribution coverage.
     No environment variables, existing service, or Gateway connection are used.
     """
     if not _DIGEST.fullmatch(expected_inventory_sha256):
         raise ValueError("independent inventory digest required")
+    if (expected_base_sha256 is None) != (expected_launcher_sha256 is None):
+        raise ValueError("both independent bootstrap digests are required")
+    if (bootstrap_payload_manifest is None) != (expected_payload_manifest_sha256 is None):
+        raise ValueError("both bootstrap payload manifest inputs are required")
+    if bootstrap_payload_manifest is not None and expected_base_sha256 is None:
+        raise ValueError("base and launcher digests are required with a payload manifest")
     _validate_identity(agent_id, gateway_ws)
     _check_separation(credential, (
         destination, package_bundle, runtime_bundle, trusted_package_keys, trusted_runtime_keys,
@@ -68,21 +78,36 @@ def activation_preflight(
     )
     if not result["ok"] or not result["baseline_matched"]:
         raise RuntimeLockError("candidate inventory baseline not verified")
-    if (expected_base_sha256 is None) != (expected_launcher_sha256 is None):
-        raise ValueError("both independent bootstrap digests are required")
     bootstrap = {}
     if expected_base_sha256 is not None and expected_launcher_sha256 is not None:
         bootstrap = verify_bootstrap(
             destination, expected_base_sha256=expected_base_sha256,
             expected_launcher_sha256=expected_launcher_sha256,
         )
-    # This is a descriptive binding, never an approval token.
-    binding = hashlib.sha256(json.dumps({
+    payload = {}
+    if bootstrap_payload_manifest is not None:
+        payload = verify_bootstrap_payloads(
+            manifest=bootstrap_payload_manifest,
+            expected_manifest_sha256=expected_payload_manifest_sha256,
+        )
+        if (
+            not payload["payload_manifest_matched"]
+            or payload["payload_manifest_sha256"] != expected_payload_manifest_sha256
+        ):
+            raise RuntimeLockError("bootstrap payload manifest not verified")
+    # Preserve existing review bindings when the optional evidence is absent.
+    # A manifest-bearing review binds the exact independent digest.
+    binding_inputs = {
         "agent_id": agent_id, "gateway_ws": gateway_ws, "candidate": str(destination),
         "credential_path": str(credential), "inventory": result["inventory_sha256"],
         "lock": result["lock_sha256"],
         "base_sha256": expected_base_sha256, "launcher_sha256": expected_launcher_sha256,
-    }, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    }
+    if payload:
+        binding_inputs["payload_manifest_sha256"] = payload["payload_manifest_sha256"]
+    binding = hashlib.sha256(json.dumps(
+        binding_inputs, sort_keys=True, separators=(",", ":"),
+    ).encode()).hexdigest()
     return {
         "ok": True, "status": "preflight_checked", "activated": False,
         "activation_ready": False, "binding_sha256": binding,
@@ -92,6 +117,8 @@ def activation_preflight(
             "credential_storage": True, "gateway_identity": True,
             "gateway_connectivity": False, "interpreter_provenance": False,
             "service_registration": False, **bootstrap,
+            "payload_manifest_matched": False, "full_distribution_verified": False,
+            **payload,
         },
     }
 
