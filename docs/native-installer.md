@@ -412,8 +412,10 @@ the candidate's own Python, using the installed Gateway and foreground Agent
 modules, a temporary loopback TLS certificate, disposable identity and
 credentials. It verifies control-token rejection, authenticated Ping,
 read-only health, negotiated protocol, disconnect and shutdown, followed by
-the original inventory baseline audit. Both endpoints are in one test
-process; no production service or general remote dispatch is enabled.
+the original inventory baseline audit. The installed Gateway orchestrator starts the installed read-only Agent
+in a separate Python child process and checks the distinct process ID,
+exit code and connection cleanup. The fixture kills only its own child
+on failure; no production service or general remote dispatch is enabled.
 A port allocation race fails the fixture rather than selecting a different
 endpoint. Offline resolver mismatches now include a fixed failure-stage
 code without exposing report contents, URLs, credentials or local paths.

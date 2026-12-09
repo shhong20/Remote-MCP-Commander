@@ -129,11 +129,12 @@ def _build_signed_real_inputs(root: Path):
 
 
 # Fixed test orchestration script executed by the installed interpreter.
-# Both endpoints use the installed modules. Only the temporary loopback
-# certificate is injected; TLS certificate/hostname validation remains on.
+# Both endpoints use the installed modules, in separate Python processes.
+# Only the fixture CA is injected; TLS verification remains enabled.
 _INSTALLED_TLS_PROBE = r"""
 import asyncio
 import json
+import os
 import socket
 import sys
 from pathlib import Path
@@ -142,8 +143,6 @@ import httpx
 import uvicorn
 
 from remote_mcp_commander.gateway import app as gateway
-from remote_mcp_commander import native_agent_handshake as diagnostic
-from remote_mcp_commander.native_agent_foreground import run_foreground_check
 from remote_mcp_commander.native_agent_launch import IsolatedAgentSettings
 
 root, config, cert, private = map(Path, sys.argv[1:5])
@@ -157,9 +156,24 @@ settings.validate_gateway_security()
 original = gateway.get_settings
 gateway.get_settings = lambda: settings
 gateway.app.dependency_overrides[original] = lambda: settings
-diagnostic.certifi.where = lambda: str(cert)
 agent_id = "native-ci-real"
 port = int(sys.argv[5])
+# Fixed read-only fixture, no caller-supplied code, command dispatch, or shell.
+agent_probe = '''
+import asyncio
+import json
+import os
+import sys
+from pathlib import Path
+
+from remote_mcp_commander import native_agent_handshake as diagnostic
+from remote_mcp_commander.native_agent_foreground import run_foreground_check
+
+diagnostic.certifi.where = lambda: sys.argv[2]
+result = asyncio.run(run_foreground_check(Path(sys.argv[1])))
+print(json.dumps({"pid": os.getpid(), "result": result}), flush=True)
+raise SystemExit(0 if result["ok"] else 1)
+'''
 
 
 async def until(predicate):
@@ -181,8 +195,13 @@ async def exercise():
         agent = None
         try:
             await until(lambda: server.started)
-            agent = asyncio.create_task(run_foreground_check(config))
-            await until(lambda: agent_id in gateway.connections)
+            agent = await asyncio.create_subprocess_exec(
+                sys.executable, "-I", "-B", "-c", agent_probe, str(config), str(cert),
+                cwd=root, stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+            )
+            await until(lambda: agent_id in gateway.connections or agent.returncode is not None)
+            assert agent.returncode is None, "Agent exited before Hello"
             connection = gateway.connections[agent_id]
             assert connection.protocol_version is not None
             assert set(connection.capabilities) == {
@@ -199,20 +218,27 @@ async def exercise():
                 assert ping.status_code == 200 and ping.json()["agent_id"] == agent_id
                 health = await http.post(f"/api/v1/agents/{agent_id}/diagnostics/health")
                 assert health.status_code == 200 and health.json()["request_id"]
-            assert await asyncio.wait_for(agent, 10) == {
+            stdout, _ = await asyncio.wait_for(agent.communicate(), 10)
+            assert agent.returncode == 0, "installed Agent process failed"
+            result = json.loads(stdout)
+            assert result["pid"] == agent.pid and result["pid"] != os.getpid()
+            assert result["result"] == {
                 "ok": True, "foreground_verified": True, "activated": False,
             }
             await until(lambda: agent_id not in gateway.connections)
         finally:
-            if agent is not None and not agent.done():
-                agent.cancel()
-                await asyncio.gather(agent, return_exceptions=True)
-            server.should_exit = True
-            await asyncio.wait_for(task, 15)
+            try:
+                if agent is not None and agent.returncode is None:
+                    agent.kill()
+                    await asyncio.wait_for(agent.communicate(), 5)
+            finally:
+                server.should_exit = True
+                await asyncio.wait_for(task, 15)
 
 
 asyncio.run(exercise())
 print("REAL_INSTALLED_TLS_GATEWAY_PING_HEALTH_PASS")
+print("REAL_INSTALLED_SEPARATE_AGENT_PROCESS_PASS")
 """
 
 
@@ -224,9 +250,12 @@ def _exercise_installed_tls(root, config, launcher, port):
         str(launcher), "-I", "-B", "-c", _INSTALLED_TLS_PROBE,
         str(root), str(config), str(cert), str(private), str(port),
     ], cwd=root, env=_isolated_env(root), input=secrets.token_hex(32),
-        capture_output=True, text=True, encoding="utf-8", timeout=60)
+        capture_output=True, text=True, encoding="utf-8", timeout=90)
     assert result.returncode == 0, "installed TLS probe failed: " + result.stderr[-3000:]
-    assert result.stdout.strip() == "REAL_INSTALLED_TLS_GATEWAY_PING_HEALTH_PASS"
+    assert result.stdout.strip().splitlines() == [
+        "REAL_INSTALLED_TLS_GATEWAY_PING_HEALTH_PASS",
+        "REAL_INSTALLED_SEPARATE_AGENT_PROCESS_PASS",
+    ]
     print(result.stdout.strip(), flush=True)
 
 
