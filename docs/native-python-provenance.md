@@ -92,6 +92,29 @@ a signed production trust baseline. Matching file manifests do not cover
 external loaders, system libraries, or all installed dependencies. The
 reference artifacts are subject to CI retention and are not release authority.
 
+## External dependency evidence boundary
+
+The follow-up POSIX run [48216923405](https://github.com/shhong20/Remote-MCP-Commander/actions/runs/48216923405)
+passed both before/after inventories with bytecode generation suppressed:
+8421 Linux files and 8426 macOS files. This is a separate reference build,
+not a reproducible-build assertion.
+
+Keep the following evidence classes separate when reviewing a release:
+
+| Platform | Direct declaration evidence | Additional evidence required |
+| --- | --- | --- |
+| Linux | ELF interpreter, NEEDED, RPATH and RUNPATH; cache candidates and local package attribution | Actual loader selection, transitive dependencies, independently authenticated distributor packages |
+| macOS | Mach-O load commands, including dependency and search-path declarations | Actual loader selection, system shared-cache boundary, code-signature evidence, authenticated third-party library distribution |
+| Windows | PE import declarations, including delayed imports | API-set and side-by-side resolution, actual loaded image identities, OS catalog or publisher signatures, protected installation |
+
+No platform may be marked fully authenticated solely from static import
+declarations, local ownership metadata, a successful signature check of the
+Python installer, or matching hashes captured in one CI job. The current
+Python 3.11 release contract is independent of the optional 3.14 migration
+experiment. A new runtime candidate remains unapproved until its own
+qualification evidence is reviewed; passing compatibility probes is not a
+reason to change the production runtime.
+
 ## Independent reference record
 
 For each exact version, OS, and architecture, a trusted release operator must
