@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from remote_mcp_commander.native_linux_linkage import parse_elf_linkage
+from remote_mcp_commander.native_linux_linkage import parse_elf_linkage, parse_ldconfig_candidates
 from remote_mcp_commander.runtime_lock import RuntimeLockError
 
 _SAMPLE = """
@@ -64,3 +64,33 @@ def test_actual_python_elf_declarations():
     assert parsed["interpreter"]
     assert parsed["needed"]
     assert not parsed["external_dependency_trust_verified"]
+
+
+def test_loader_cache_candidates_preserve_ambiguity_and_missing_names():
+    raw = """
+    4 libs found in cache
+    libc.so.6 (libc6,x86-64) => /lib/x86_64-linux-gnu/libc.so.6
+    libc.so.6 (libc6) => /lib/i386-linux-gnu/libc.so.6
+    libc.so.6 (libc6,x86-64) => /lib/x86_64-linux-gnu/libc.so.6
+    libother.so.1 (libc6) => /lib/libother.so.1
+    """
+    assert parse_ldconfig_candidates(raw, libraries=["libc.so.6", "libmissing.so"]) == {
+        "libc.so.6": ["/lib/i386-linux-gnu/libc.so.6", "/lib/x86_64-linux-gnu/libc.so.6"],
+        "libmissing.so": [],
+    }
+
+
+@pytest.mark.parametrize("path", ["relative.so", "/lib/../x.so", "/lib//x.so", "/lib/x y.so"])
+def test_loader_cache_invalid_candidate_rejected(path):
+    with pytest.raises(RuntimeLockError, match="candidate path"):
+        parse_ldconfig_candidates(f"libc.so.6 (libc6) => {path}", libraries=["libc.so.6"])
+
+
+def test_loader_cache_bounds_and_invalid_names():
+    with pytest.raises(RuntimeLockError, match="requested library"):
+        parse_ldconfig_candidates("", libraries=["../x.so"])
+    with pytest.raises(RuntimeLockError, match="metadata bound"):
+        parse_ldconfig_candidates("x" * (2 * 1024**2 + 1), libraries=[])
+    raw = "\n".join(f"libc.so.6 (libc6) => /lib/{i}/libc.so.6" for i in range(33))
+    with pytest.raises(RuntimeLockError, match="candidate bound"):
+        parse_ldconfig_candidates(raw, libraries=["libc.so.6"])
