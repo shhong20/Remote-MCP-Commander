@@ -4,6 +4,39 @@ Self-hosted remote command bridge for AI/MCP clients.
 
 > Status: early MVP. Keep the Gateway and MCP endpoint on localhost/private networks until TLS, enrollment, and production authorization are configured.
 
+## Cross-platform product scope
+
+The primary goal is a straightforward, authenticated MCP connection for
+Windows, macOS and Linux, including existing WSL installations. An ordinary
+user-managed Python environment and the existing package entry points are
+the baseline development/test experience. Building or distributing Python
+itself is not a requirement of the basic product.
+
+Keep two review tracks distinct:
+
+| Track | Acceptance criteria |
+| --- | --- |
+| Basic connection compatibility | Supported OS and Python environment documented; existing authentication, authorization, device identity and TLS requirements retained; connection and read-only health checks reviewed on each supported target |
+| Managed native distribution | Independently approved runtime, package and dependency provenance, protected installation, native activation and rollback requirements |
+
+The second track remains optional research for the basic product scope;
+its existing release and activation gates still apply whenever that
+managed distribution path is used. Neither a source checkout nor a passing
+hosted CI fixture establishes production approval. Do not substitute
+development credentials or a less restrictive connection path for a
+failed managed-installation gate.
+
+Existing WSL deployments are not migration targets for this scope change.
+Preserve compatibility, capability negotiation, restricted file access,
+operation approvals and audit controls. Python 3.14 migration and
+third-party interpreter distribution experiments are tracked separately;
+they do not define completion of the basic connection compatibility review.
+
+Measure progress with target-specific connection evidence and documented
+limitations, not the number of installer or supply-chain experiments.
+See [native Python provenance](docs/native-python-provenance.md) for the
+separate managed-distribution review.
+
 ## Architecture
 
 ```text
