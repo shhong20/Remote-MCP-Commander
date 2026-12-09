@@ -14,7 +14,9 @@ from remote_mcp_commander.native_bootstrap import _file_sha256, verify_bootstrap
 from remote_mcp_commander.native_linux_linkage import parse_elf_linkage, parse_ldconfig_candidates
 
 
-def _linkage_inventory(root: Path, files: dict[str, str]) -> dict:
+def _linkage_inventory(
+    root: Path, files: dict[str, str], *, executable_name: str = "bin/python3.11",
+) -> dict:
     """Read ELF declarations of the verified reference, never use ldd."""
     readelf = Path("/usr/bin/readelf")
     if not readelf.is_file():
@@ -37,7 +39,7 @@ def _linkage_inventory(root: Path, files: dict[str, str]) -> dict:
         records[name] = {
             "sha256": digest, **parse_elf_linkage(result.stdout),
         }
-    executable = records.get("bin/python3.11", {})
+    executable = records.get(executable_name, {})
     if not executable.get("interpreter") or not executable.get("needed"):
         raise RuntimeError("reference executable linkage not recorded")
     if not any(
