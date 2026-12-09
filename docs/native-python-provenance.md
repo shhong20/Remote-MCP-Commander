@@ -214,6 +214,37 @@ review. This is a third-party distribution, not a PSF official binary.
 Production distributor approval remains unresolved; the 3.11 policy and
 all activation restrictions remain unchanged.
 
+## Fixed third-party candidate discovery (2026-12-09)
+
+Review tag 20261201 at:
+https://github.com/astral-sh/python-build-standalone/releases/tag/20261201
+
+Release notes identify OpenSSL 3.5.10 and libffi 3.8.2 updates. These notes
+do not establish the security status or actual contents of any archive.
+
+Candidate names use the prefix cpython-3.11.18+20261201- and suffix
+-install_only.tar.gz. Public release/mirror listings identify these targets:
+
+| Target | Metadata status |
+| --- | --- |
+| x86_64-pc-windows-msvc | Listed; digest and attestation not verified |
+| aarch64-pc-windows-msvc | Listed; digest and attestation not verified |
+| x86_64-apple-darwin | Listed; digest and attestation not verified |
+| aarch64-apple-darwin | Publisher-listed SHA-256 below; bytes and attestation not verified |
+| x86_64-unknown-linux-gnu | Listed; digest and attestation not verified |
+| aarch64-unknown-linux-gnu | Listed; digest and attestation not verified |
+
+The publisher's listing for the Apple Silicon install-only archive reports
+SHA-256 653584400c79b3c1049634c07c37cf84c4068667aa9557f3e9cf3c045cd19bce.
+It is an observed metadata value, not a verified artifact digest or an
+approved trust root. Other target listings were corroborated by a mirror;
+do not rely on the mirror as an independent authority for trust.
+
+The expanded official asset listing was unavailable during this review.
+No archive bytes were downloaded, extracted or executed. No artifact
+attestation was retrieved or cryptographically verified. No new supported
+architecture or runtime approval is implied by this candidate list.
+
 ## Independent reference record
 
 For each exact version, OS, and architecture, a trusted release operator must
