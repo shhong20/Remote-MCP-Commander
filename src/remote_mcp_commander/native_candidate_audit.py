@@ -294,6 +294,7 @@ def audit_candidate(
         "ok": True, "status": "audited_candidate", "activated": False,
         "activation_ready": False, "install_ready": False,
         "inventory_sha256": evidence, "lock_sha256": digest,
+        "package_version": lock.package_version,
         "inventory_entries": len(records), "signed_payload_files": count,
         "baseline_matched": expected_inventory_sha256 is not None,
     }

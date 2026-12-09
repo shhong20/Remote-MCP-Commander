@@ -209,7 +209,7 @@ try {
     # Only enable the unique inert test task on demand; keep the trigger
     # disabled. No login or automatic start. Restore disabled state on cleanup.
     $fixtureDef = $registered.Definition
-    $fixtureDef.Settings.AllowStartOnDemand = $true
+    $fixtureDef.Settings.AllowDemandStart = $true
     $fixtureDef.Settings.Enabled = $true
     $fixtureDef.Settings.ExecutionTimeLimit = 'PT45S'
     $registered = $folder.RegisterTaskDefinition(

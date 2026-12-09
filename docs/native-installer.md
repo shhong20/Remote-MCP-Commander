@@ -324,3 +324,17 @@ no boot trigger or persistent unit file, if the runner exposes a user
 manager. An unavailable user manager is explicitly skipped, not a pass.
 The fixtures never run an Agent, contact a Gateway, or read credentials.
 Production definitions remain disabled and validation-only.
+
+## Read-only update and rollback planning
+
+The internal plan_runtime_transition API compares two distinct, independently
+reviewed candidates with matching device identity and credential path. It
+reverifies each disabled service definition and signed runtime inventory,
+reads package versions from authenticated locks, rejects overlapping candidate
+or evidence directories, and enforces strictly newer updates or explicitly
+older rollbacks. A deterministic descriptive digest binds both candidates.
+No active pointer, live service inspection, version switch or rollback is
+performed. The previous candidate is not assumed to be running. Tests cover
+version ordering, direction, identity, overlap and failed evidence; actual
+multi-version signed fixture qualification and transaction application remain
+separate gates. Existing review record format is unchanged.
