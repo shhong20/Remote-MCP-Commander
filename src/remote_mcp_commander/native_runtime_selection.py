@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 
 from remote_mcp_commander.agent.credential_store import create_private_directory, create_token
+from remote_mcp_commander.native_candidate import _venv_layout
 from remote_mcp_commander.native_candidate_audit import _inventory
 from remote_mcp_commander.native_runtime_transition import _PATHS, plan_runtime_transition
 from remote_mcp_commander.native_stage import _check_separation
@@ -125,3 +126,33 @@ def commit_selection(*, directory: Path, expected_selection_sha256: str, **kwarg
         raise RuntimeLockError("selection already committed")
     create_token(directory / _COMMIT, _marker(*args, "commit"))
     return inspect_selection(**inspection)
+
+
+def resolve_reviewed_selection(
+    *, directory: Path, expected_selection_sha256: str, **kwargs,
+) -> dict:
+    """Resolve only a freshly verified per-transition selection, without execution.
+
+    Both signed candidates and the closed journal must still match their
+    independent digests. A returned path is descriptive, not permission to
+    execute: the base Python distribution and service ownership remain outside
+    this verification boundary.
+    """
+    args = _qualify(directory, **kwargs)
+    inspection = _inspection(directory, args, expected_selection_sha256)
+    selected = inspect_selection(**inspection)
+    options = kwargs["proposed"] if selected["committed"] else kwargs["previous"]
+    if selected["selected_inventory_sha256"] != options["expected_inventory_sha256"]:
+        raise RuntimeLockError("selection inventory differs from candidate")
+    candidate = options["destination"]
+    launcher, _ = _venv_layout(candidate / "venv")
+    if launcher.resolve(strict=True).parts != launcher.parts or not launcher.is_file():
+        raise RuntimeLockError("selected launcher path rejected")
+    if inspect_selection(**inspection) != selected:
+        raise RuntimeLockError("selection changed during resolution")
+    return {
+        **selected, "status": "reviewed_selection_resolved",
+        "candidate_directory": str(candidate), "launcher_path": str(launcher),
+        "configuration_path": str(options["credential"].parent / "agent.json"),
+        "execution_authorized": False, "interpreter_provenance": False,
+    }

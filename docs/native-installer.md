@@ -375,3 +375,17 @@ before and after publication and exercise the marker in the signed two-version
 fixture. This is a per-transition selection record, not a global active
 pointer, power-loss durability guarantee, running service switch or automatic
 rollback. Same-user concurrency and protected ancestor limitations remain.
+
+## Reviewed runtime selection resolution
+
+The read-only resolve_reviewed_selection API rechecks both signed candidates,
+the independent plan and terminal journal digest, and the protected selection
+markers before returning the selected canonical interpreter and configuration
+paths. It does not authorize execution or change live state. The two-version
+fixture uses this API to execute only the locally built inert test package
+under the selected candidate's own Python, with a fixed isolated probe and
+bytecode writes disabled. It verifies installed version, module location,
+virtual environment prefix and unchanged signed inventory before and after
+commit. A changed proposed candidate must prevent further resolution.
+The actual distribution, operational launch and service switch remain outside
+the fixture's scope.

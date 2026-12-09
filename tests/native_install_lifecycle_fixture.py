@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -12,7 +13,11 @@ from remote_mcp_commander.agent.credential_store import create_private_directory
 from remote_mcp_commander.native_candidate import _venv_layout, install_runtime_candidate
 from remote_mcp_commander.native_candidate_audit import audit_candidate
 from remote_mcp_commander.native_install_review import prepare_installation_review
-from remote_mcp_commander.native_runtime_selection import commit_selection, prepare_selection
+from remote_mcp_commander.native_runtime_selection import (
+    commit_selection,
+    prepare_selection,
+    resolve_reviewed_selection,
+)
 from remote_mcp_commander.native_runtime_transition import plan_runtime_transition
 from remote_mcp_commander.native_service_stage import (
     prepare_service_definition,
@@ -23,6 +28,7 @@ from remote_mcp_commander.native_transition_journal import (
     inspect_transition_journal,
     prepare_transition_journal,
 )
+from remote_mcp_commander.offline_runtime import _isolated_env
 from remote_mcp_commander.runtime_lock import RuntimeLockError
 
 
@@ -63,6 +69,45 @@ def exercise_review_and_service(root, options, inventory, write_config):
         verify_service_definition(
             **kwargs, service_directory=service, expected_review_sha256="0" * 64,
         )
+
+
+def _exercise_inert_selected_interpreter(root, selection_args, marker, expected, version):
+    """Run only the locally generated inert signed CI wheel, never a real Agent.
+
+    This is intentionally test-only. The fixed probe imports the fixture
+    package and checks its installed distribution metadata; no credentials,
+    network, service registration, or command input is passed to the child.
+    """
+    resolved = resolve_reviewed_selection(
+        **selection_args, expected_selection_sha256=marker,
+    )
+    assert not resolved["execution_authorized"] and not resolved["activated"]
+    assert resolved["candidate_directory"] == str(expected["destination"])
+    launcher, site = _venv_layout(expected["destination"] / "venv")
+    assert resolved["launcher_path"] == str(launcher)
+    command = (
+        "import importlib.metadata, json, sys, remote_mcp_commander;"
+        "print(json.dumps({'version': importlib.metadata.version('remote-mcp-commander'),"
+        "'module': remote_mcp_commander.__file__, 'prefix': sys.prefix}))"
+    )
+    result = subprocess.run(
+        [str(launcher), "-I", "-B", "-c", command],
+        cwd=root, env=_isolated_env(root), check=True,
+        capture_output=True, text=True, encoding="utf-8", timeout=20,
+    )
+    actual = json.loads(result.stdout)
+    assert actual["version"] == version
+    assert Path(actual["module"]).resolve() == (
+        site / "remote_mcp_commander" / "__init__.py"
+    ).resolve()
+    assert Path(actual["prefix"]).resolve() == (expected["destination"] / "venv").resolve()
+    # No bytecode or other persistent candidate changes may be created by the probe.
+    assert audit_candidate(
+        **{name: expected[name] for name in (
+            "destination", "runtime_bundle", "package_bundle", "trusted_package_keys",
+            "trusted_runtime_keys", "expected_inventory_sha256",
+        )},
+    )["baseline_matched"]
 
 
 def exercise_two_version_transition(root, old_inputs, new_inputs, write_config):
@@ -126,14 +171,24 @@ def exercise_two_version_transition(root, old_inputs, new_inputs, write_config):
     )
     pending = prepare_selection(**selection_args)
     assert pending["selected_inventory_sha256"] == previous["expected_inventory_sha256"]
+    _exercise_inert_selected_interpreter(
+        root, selection_args, pending["selection_sha256"], previous, "1.2.3",
+    )
     committed = commit_selection(**selection_args, expected_selection_sha256=(
         pending["selection_sha256"]
     ))
     assert committed["selected_inventory_sha256"] == proposed["expected_inventory_sha256"]
     assert not committed["activated"] and not committed["applied"]
+    _exercise_inert_selected_interpreter(
+        root, selection_args, pending["selection_sha256"], proposed, "1.2.4",
+    )
     # Tamper only the disposable proposed candidate. The previous version
     # must remain independently verifiable; the update must fail closed.
     (proposed["destination"] / "unexpected").write_bytes(b"fixture change")
     with pytest.raises((RuntimeLockError, PermissionError)):
         plan_runtime_transition(**update)
     assert verify_service_definition(**previous)["ok"]
+    with pytest.raises((RuntimeLockError, PermissionError)):
+        resolve_reviewed_selection(
+            **selection_args, expected_selection_sha256=pending["selection_sha256"],
+        )
