@@ -16,6 +16,7 @@ from remote_mcp_commander.agent.credential_store import create_private_directory
 from remote_mcp_commander.native_stage import _check_separation, _guard
 from remote_mcp_commander.offline_runtime import (
     _MAX_REPORT,
+    _hashed_wheel_uri,
     _isolated_env,
     _verify_report,
     verify_offline_closure,
@@ -143,7 +144,7 @@ def _installed_metadata(site: Path, lock: RuntimeLock) -> None:
 
 def _requirements(wheelhouse: Path, lock: RuntimeLock) -> str:
     return "".join(
-        f"{(wheelhouse / item.filename).as_uri()} --hash=sha256:{item.sha256}\n"
+        f"{_hashed_wheel_uri(wheelhouse, item)} --hash=sha256:{item.sha256}\n"
         for item in lock.wheels
     )
 

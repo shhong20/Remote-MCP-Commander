@@ -9,6 +9,7 @@ import tempfile
 import zipfile
 from email.parser import BytesParser
 from email.policy import compat32
+from html import escape
 from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import url2pathname
@@ -108,8 +109,12 @@ def _verify_report(payload: object, wheelhouse: Path, lock: RuntimeLock) -> None
             local = Path(url2pathname(url.path))
             if not local.is_absolute() or local != wheelhouse / record.filename:
                 raise ValueError
-            stage = "archive_sha256"
-            if source["archive_info"]["hashes"]["sha256"] != record.sha256:
+            stage = "archive_sha256_missing"
+            observed = source["archive_info"]["hashes"]["sha256"]
+            if not isinstance(observed, str) or not observed:
+                raise ValueError
+            stage = "archive_sha256_mismatch"
+            if observed != record.sha256:
                 raise ValueError
             seen.add(name)
         stage = "distribution_set"
@@ -119,6 +124,18 @@ def _verify_report(payload: object, wheelhouse: Path, lock: RuntimeLock) -> None
         raise RuntimeLockError(
             "offline resolver report does not match authenticated wheels: " + stage,
         ) from None
+
+
+def _hashed_wheel_uri(wheelhouse: Path, record: LockedWheel) -> str:
+    return (wheelhouse / record.filename).as_uri() + "#sha256=" + record.sha256
+
+
+def _locked_links(wheelhouse: Path, lock: RuntimeLock) -> str:
+    return "<!doctype html><html><body>\n" + "".join(
+        f'<a href="{escape(_hashed_wheel_uri(wheelhouse, item), quote=True)}">'
+        f'{escape(item.filename)}</a>\n'
+        for item in lock.wheels
+    ) + "</body></html>\n"
 
 
 def verify_offline_closure(wheelhouse: Path, lock: RuntimeLock, package_wheel: LockedWheel) -> None:
@@ -136,11 +153,15 @@ def verify_offline_closure(wheelhouse: Path, lock: RuntimeLock, package_wheel: L
     with tempfile.TemporaryDirectory(prefix="rmc-offline-") as raw:
         root = Path(raw)
         report = root / "report.json"
+        # Give pip explicit authenticated SHA-256 link metadata, including
+        # transitive wheels. Keep dependency discovery rooted at the app.
+        links = root / "locked-links.html"
+        links.write_text(_locked_links(wheelhouse, lock), encoding="utf-8")
         command = [
             sys.executable, "-I", "-m", "pip", "--disable-pip-version-check",
             "--no-cache-dir", "--no-input", "install", "--dry-run", "--ignore-installed",
-            "--no-index", "--only-binary=:all:", "--find-links", str(wheelhouse),
-            "--report", str(report), str(wheelhouse / package_wheel.filename),
+            "--no-index", "--only-binary=:all:", "--find-links", links.as_uri(),
+            "--report", str(report), _hashed_wheel_uri(wheelhouse, package_wheel),
         ]
         try:
             subprocess.run(

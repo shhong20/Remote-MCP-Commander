@@ -104,3 +104,33 @@ def test_report_failure_diagnostics_do_not_expose_source(tmp_path):
     with pytest.raises(RuntimeLockError, match="local_source_url") as error:
         offline._verify_report(report, tmp_path, lock)
     assert "private-token" not in str(error.value)
+
+
+def test_locked_links_only_use_signed_local_wheels(tmp_path):
+    item = record()
+    root = tmp_path / "wheel space # literal"
+    links = offline._locked_links(root, SimpleNamespace(wheels=[item]))
+    expected = (root / item.filename).as_uri() + "#sha256=" + item.sha256
+    assert f'href="{expected}"' in links
+    assert links.count("<a href=") == 1
+    assert "https://" not in links
+
+
+@pytest.mark.parametrize("hashes,stage", [
+    ({}, "archive_sha256_missing"),
+    ({"sha256": "b" * 64}, "archive_sha256_mismatch"),
+])
+def test_report_rejects_missing_or_incorrect_sha256(tmp_path, hashes, stage):
+    item = record()
+    lock = SimpleNamespace(wheels=[item], target=SimpleNamespace(pip_version="26.2.1"))
+    report = {
+        "pip_version": "26.2.1", "install": [{
+            "metadata": {"name": "fixture", "version": "1.0"},
+            "download_info": {
+                "url": (tmp_path / item.filename).as_uri(),
+                "archive_info": {"hashes": hashes},
+            },
+        }],
+    }
+    with pytest.raises(RuntimeLockError, match=stage):
+        offline._verify_report(report, tmp_path, lock)

@@ -22,7 +22,7 @@ def test_exact_hash_requirements(tmp_path):
     result = native_candidate._requirements(tmp_path, fixture_lock())
     assert result == (
         (tmp_path / "fixture-1.0-py3-none-any.whl").as_uri()
-        + " --hash=sha256:" + "a" * 64 + "\n"
+        + "#sha256=" + "a" * 64 + " --hash=sha256:" + "a" * 64 + "\n"
     )
 
 

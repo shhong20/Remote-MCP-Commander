@@ -419,3 +419,13 @@ on failure; no production service or general remote dispatch is enabled.
 A port allocation race fails the fixture rather than selecting a different
 endpoint. Offline resolver mismatches now include a fixed failure-stage
 code without exposing report contents, URLs, credentials or local paths.
+
+The offline dry-run now constructs an isolated local HTML link index from
+the authenticated lock, with a SHA-256 fragment on every wheel link. It
+still resolves dependencies from the application root alone and rejects
+any missing, additional, version-mismatched, path-mismatched or
+hash-mismatched report entry. The install requirements include both the
+link digest and the existing explicit --require-hashes constraint.
+Missing and mismatched report hashes are distinguished. This addresses
+potential pip local-link hash provenance omissions without accepting an
+unverified report; native CI qualification remains necessary.
