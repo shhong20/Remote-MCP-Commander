@@ -1,4 +1,4 @@
-"""Native parser checks; disabled disposable registration on hosted CI only."""
+"""Native parser and inert disposable service lifecycle on hosted CI only."""
 from __future__ import annotations
 
 import json
@@ -8,6 +8,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -33,6 +34,52 @@ def _run(argv, *, check=True):
         argv, check=check, capture_output=True, text=True, encoding="utf-8",
         errors="replace", timeout=30,
     )
+
+
+def _until(predicate, *, timeout=15):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if predicate():
+            return
+        time.sleep(0.1)
+    pytest.fail("disposable service did not reach expected state")
+
+
+@pytest.mark.skipif(not _ci_only("linux"), reason="hosted Linux user service lifecycle")
+def test_systemd_transient_user_service_lifecycle():
+    systemctl = shutil.which("systemctl")
+    systemd_run = shutil.which("systemd-run")
+    assert systemctl and systemd_run
+    manager = _run([systemctl, "--user", "show-environment"], check=False)
+    if manager.returncode:
+        pytest.skip("hosted runner has no accessible systemd user manager")
+    name = "remote-mcp-preview-ci-" + secrets.token_hex(16) + ".service"
+    target = [systemctl, "--user"]
+    status = _run([*target, "show", "--property=LoadState", "--value", name], check=False)
+    assert status.stdout.strip() == "not-found"
+
+    def state():
+        return _run([*target, "show", "--property=ActiveState", "--value", name],
+                    check=False).stdout.strip()
+
+    created = False
+    try:
+        # Transient user unit only, no installed files, restart or boot trigger.
+        _run([
+            systemd_run, "--user", "--unit=" + name, "--collect",
+            "--property=Type=exec", "--property=Restart=no",
+            "--property=RuntimeMaxSec=30", "--property=NoNewPrivileges=yes",
+            "/usr/bin/sleep", "30",
+        ])
+        created = True
+        _until(lambda: state() == "active")
+        _run([*target, "stop", name])
+        _until(lambda: state() == "inactive")
+    finally:
+        if created and state() != "inactive":
+            _run([*target, "stop", name])
+        if created:
+            _until(lambda: state() == "inactive")
 
 
 @pytest.mark.skipif(not _ci_only("linux"), reason="hosted Linux native parser")
@@ -72,9 +119,9 @@ def test_launchagent_native_parser_and_disposable_registration(tmp_path):
     definition = plistlib.loads(preview["definition"].encode())
     assert definition["Disabled"] and not definition["RunAtLoad"] and not definition["KeepAlive"]
     # Never register a command that launches an Agent. This fixture only uses
-    # /usr/bin/true, no credentials, network, restart, login hook or privilege.
+    # bounded /bin/sleep, no credentials, network, restart or login hook.
     definition["Label"] = label
-    definition["ProgramArguments"] = ["/usr/bin/true"]
+    definition["ProgramArguments"] = ["/bin/sleep", "30"]
     definition["Disabled"] = False
     fixture = tmp_path / "fixture.plist"
     fixture.write_bytes(plistlib.dumps(definition))
@@ -87,8 +134,16 @@ def test_launchagent_native_parser_and_disposable_registration(tmp_path):
         _run(["/bin/launchctl", "bootstrap", domain, str(fixture)])
         created = True
         status = _run(["/bin/launchctl", "print", target]).stdout
-        assert label in status and "/usr/bin/true" in status
+        assert label in status and "/bin/sleep" in status
         assert "state = running" not in status
+        _run(["/bin/launchctl", "kickstart", target])
+        _until(lambda: "state = running" in _run(
+            ["/bin/launchctl", "print", target],
+        ).stdout)
+        _run(["/bin/launchctl", "kill", "SIGTERM", target])
+        _until(lambda: "state = running" not in _run(
+            ["/bin/launchctl", "print", target],
+        ).stdout)
     finally:
         if created:
             _run(["/bin/launchctl", "bootout", target])
@@ -113,8 +168,8 @@ def test_task_scheduler_disabled_disposable_registration(tmp_path):
     command = root.find(f"{{{_NS}}}Actions/{{{_NS}}}Exec/{{{_NS}}}Command")
     args = root.find(f"{{{_NS}}}Actions/{{{_NS}}}Exec/{{{_NS}}}Arguments")
     assert command is not None and args is not None
-    command.text = str(Path(os.environ["SystemRoot"]) / "System32" / "cmd.exe")
-    args.text = "/d /c exit 0"
+    command.text = str(Path(sys.executable).resolve())
+    args.text = subprocess.list2cmdline(["-I", "-c", "import time; time.sleep(30)"])
     ET.register_namespace("", _NS)
     fixture = tmp_path / "fixture.xml"
     fixture.write_text(ET.tostring(root, encoding="unicode"), encoding="utf-8")
@@ -143,17 +198,46 @@ if ($null -ne $existing) { throw 'fixture already exists' }
 $definition.XmlText = [IO.File]::ReadAllText($Fixture)
 $created = $false
 try {
-    # TASK_CREATE=2, TASK_LOGON_INTERACTIVE_TOKEN=3. Never update or start.
+    # TASK_CREATE=2, TASK_LOGON_INTERACTIVE_TOKEN=3. Never overwrite.
     $registered = $folder.RegisterTaskDefinition(
         $Name, $definition, 2, $definition.Principal.UserId, $null, 3, $null)
     $created = $true
     if ($registered.Enabled -or $registered.State -ne 1) { throw 'not disabled' }
-    if ($registered.Definition.Actions.Item(1).Arguments -ne '/d /c exit 0') {
+    if ($registered.Definition.Actions.Item(1).Arguments -notlike '*time.sleep(30)*') {
         throw 'fixture action mismatch'
     }
-    Write-Output '{"registered_disabled":true,"started":false}'
+    # Only enable the unique inert test task on demand; keep the trigger
+    # disabled. No login or automatic start. Restore disabled state on cleanup.
+    $fixtureDef = $registered.Definition
+    $fixtureDef.Settings.AllowStartOnDemand = $true
+    $fixtureDef.Settings.Enabled = $true
+    $fixtureDef.Settings.ExecutionTimeLimit = 'PT45S'
+    $registered = $folder.RegisterTaskDefinition(
+        $Name, $fixtureDef, 4, $fixtureDef.Principal.UserId, $null, 3, $null)
+    if ($registered.Definition.Triggers.Item(1).Enabled) { throw 'trigger enabled' }
+    $running = $registered.Run($null)
+    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    while ($registered.State -ne 4 -and [DateTime]::UtcNow -lt $deadline) {
+        Start-Sleep -Milliseconds 100
+        $registered = $folder.GetTask($Name)
+    }
+    if ($registered.State -ne 4) { throw 'fixture did not start' }
+    $registered.Stop(0)
+    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    while ($registered.State -eq 4 -and [DateTime]::UtcNow -lt $deadline) {
+        Start-Sleep -Milliseconds 100
+        $registered = $folder.GetTask($Name)
+    }
+    if ($registered.State -eq 4) { throw 'fixture did not stop' }
+    $registered.Enabled = $false
+    Write-Output '{"registered_disabled":true,"started":true,"stopped":true}'
 } finally {
-    if ($created) { $folder.DeleteTask($Name, 0) }
+    if ($created) {
+        $owned = $folder.GetTask($Name)
+        if ($owned.State -eq 4) { $owned.Stop(0) }
+        $owned.Enabled = $false
+        $folder.DeleteTask($Name, 0)
+    }
 }
 """,
         encoding="utf-8",
@@ -164,4 +248,6 @@ try {
         "-Preview", str(source), "-Fixture", str(fixture), "-Name", task,
     ], check=False)
     assert result.returncode == 0, result.stderr
-    assert json.loads(result.stdout.strip()) == {"registered_disabled": True, "started": False}
+    assert json.loads(result.stdout.strip()) == {
+        "registered_disabled": True, "started": True, "stopped": True,
+    }

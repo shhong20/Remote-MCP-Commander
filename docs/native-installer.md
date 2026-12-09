@@ -313,3 +313,14 @@ connections reject redirects and disable ambient proxy configuration. The
 same TLS E2E fixture verifies both the original handshake and the foreground
 check using the actual Gateway APIs. Autostart definitions still run only
 --check-config. The foreground check is not activation authorization.
+
+## Disposable service start/stop qualification
+
+The hosted native autostart test now explicitly starts and stops a bounded
+sleep fixture under the randomly named Windows Task Scheduler task and macOS
+LaunchAgent. Login triggers remain disabled and the fixture is removed after
+the test. Linux additionally exercises a transient systemd user unit with
+no boot trigger or persistent unit file, if the runner exposes a user
+manager. An unavailable user manager is explicitly skipped, not a pass.
+The fixtures never run an Agent, contact a Gateway, or read credentials.
+Production definitions remain disabled and validation-only.
