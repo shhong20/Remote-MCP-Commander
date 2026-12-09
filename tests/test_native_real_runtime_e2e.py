@@ -176,7 +176,7 @@ from remote_mcp_commander.native_agent_foreground import run_foreground_check
 
 diagnostic.certifi.where = lambda: sys.argv[2]
 result = asyncio.run(run_foreground_check(Path(sys.argv[1])))
-print(json.dumps({"pid": os.getpid(), "result": result}), flush=True)
+print(json.dumps({"pid": os.getpid(), "ppid": os.getppid(), "result": result}), flush=True)
 raise SystemExit(0 if result["ok"] else 1)
 '''
 
@@ -226,7 +226,16 @@ async def exercise():
             stdout, _ = await asyncio.wait_for(agent.communicate(), 10)
             assert agent.returncode == 0, "installed Agent process failed"
             result = json.loads(stdout)
-            assert result["pid"] == agent.pid and result["pid"] != os.getpid()
+            # Windows CPython venv launchers may redirect to a child of
+            # the subprocess PID. Require the exact launcher or its direct
+            # child, never merely an arbitrary different process.
+            assert result["pid"] != os.getpid(), "Agent shares Gateway process"
+            if os.name == "nt":
+                assert (
+                    result["pid"] == agent.pid or result["ppid"] == agent.pid
+                ), "Agent PID is not the launched Windows process or its child"
+            else:
+                assert result["pid"] == agent.pid, "Agent PID differs from subprocess"
             assert result["result"] == {
                 "ok": True, "foreground_verified": True, "activated": False,
             }
