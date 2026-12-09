@@ -7,6 +7,13 @@ on:
       - 'src/remote_mcp_commander/native_bootstrap.py'
       - 'tests/test_native_bootstrap.py'
   workflow_dispatch:
+    inputs:
+      python_version:
+        description: Select series probe or exact release candidate
+        type: choice
+        options: ['3.14', '3.14.11']
+        default: '3.14'
+        required: true
 permissions:
   contents: read
 jobs:
@@ -17,6 +24,8 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
+    env:
+      REQUESTED_PYTHON_VERSION: ${{ inputs.python_version || '3.14' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -24,11 +33,11 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           # Latest runner-supported 3.14 patch; exact 3.14.11 is qualified separately.
-          python-version: '3.14'
+          python-version: ${{ env.REQUESTED_PYTHON_VERSION }}
           check-latest: true
       - name: Verify candidate Python and install dependencies
         run: |
-          python -c "import sys; assert sys.version_info[:2] == (3, 14) and sys.version_info.releaselevel == 'final'; print('PY314_RESOLVED_VERSION', sys.version)"
+          python -c "import os, sys; requested=os.environ['REQUESTED_PYTHON_VERSION']; actual='.'.join(map(str, sys.version_info[:3])); assert sys.version_info[:2] == (3, 14) and sys.version_info.releaselevel == 'final' and (requested == '3.14' or requested == actual); print('PY314_REQUESTED_VERSION', requested); print('PY314_RESOLVED_VERSION', sys.version)"
           python -m pip install --disable-pip-version-check --no-input ".[dev,packaging]"
           python -m pip check
       - name: Compile and import without launching services
