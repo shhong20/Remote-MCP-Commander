@@ -107,7 +107,10 @@ def activation_preflight(
             or payload["payload_manifest_sha256"] != expected_payload_manifest_sha256
         ):
             raise RuntimeLockError("bootstrap payload manifest not verified")
-        if require_exact_bootstrap_prefix and payload.get("prefix_file_coverage_matched") is not True:
+        if (
+            require_exact_bootstrap_prefix
+            and payload.get("prefix_file_coverage_matched") is not True
+        ):
             raise RuntimeLockError("exact bootstrap prefix coverage not verified")
     # Preserve existing review bindings when the optional evidence is absent.
     # A manifest-bearing review binds the exact independent digest.
