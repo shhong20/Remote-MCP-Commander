@@ -1,0 +1,48 @@
+name: Third-party Python archive evidence
+on:
+  push:
+    branches: [feat/cross-platform-foundation]
+    paths:
+      - '.github/workflows/python-distributor-evidence.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+  attestations: read
+jobs:
+  archive-evidence:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ARCHIVE: cpython-3.11.18+20261201-aarch64-apple-darwin-install_only.tar.gz
+      EXPECTED_SHA256: 653584400c79b3c1049634c07c37cf84c4068667aa9557f3e9cf3c045cd19bce
+    steps:
+      - name: Verify fixed public archive bytes without extraction
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          mkdir -m 700 "$RUNNER_TEMP/distributor-input" "$RUNNER_TEMP/distributor-evidence"
+          cd "$RUNNER_TEMP/distributor-input"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' --max-time 120 --max-filesize 134217728 -o "$ARCHIVE" "https://github.com/astral-sh/python-build-standalone/releases/download/20261201/$ARCHIVE"
+          printf '%s  %s\n' "$EXPECTED_SHA256" "$ARCHIVE" | sha256sum --check
+          printf '%s  %s\n' "$EXPECTED_SHA256" "$ARCHIVE" > "$RUNNER_TEMP/distributor-evidence/archive.sha256"
+          echo DISTRIBUTOR_ARCHIVE_DIGEST_PASS
+      - name: Verify artifact-specific build provenance
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/distributor-input"
+          gh --version
+          gh attestation verify "$ARCHIVE" --repo astral-sh/python-build-standalone --signer-repo astral-sh/python-build-standalone --deny-self-hosted-runners --predicate-type https://slsa.dev/provenance/v1 --format json > "$RUNNER_TEMP/distributor-evidence/attestation-verification.json"
+          test -s "$RUNNER_TEMP/distributor-evidence/attestation-verification.json"
+          printf '%s  %s\n' "$EXPECTED_SHA256" "$ARCHIVE" | sha256sum --check
+          echo DISTRIBUTOR_ARCHIVE_ATTESTATION_PASS
+          echo 'Archive evidence only; no extraction, runtime execution, or production approval.'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: distributor-archive-evidence-macos-arm64
+          path: ${{ runner.temp }}/distributor-evidence/
+          if-no-files-found: error
+          retention-days: 90
