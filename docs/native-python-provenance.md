@@ -143,6 +143,44 @@ may be deferred, but existing 3.11 provenance and activation requirements
 must not be waived. No tag, release, deployment or policy change is authorized
 by this checkpoint.
 
+## Supported distribution decision checkpoint
+
+Reviewed 2026-12-09 against the official CPython release notes and lifecycle:
+
+- https://www.python.org/downloads/release/python-31118/
+- https://www.python.org/downloads/release/python-3119/
+- https://devguide.python.org/versions/
+
+The 3.11 series receives source-only security fixes through October 2027.
+The 3.11.9 binary installers are historical fixtures. Their valid publisher
+signatures do not imply that later security fixes are included.
+
+| Candidate | Current evidence | Review disposition |
+| --- | --- | --- |
+| Linux 3.11.18 source | Verified source publisher and isolated reference inventory | Candidate only; independent build and external dependency provenance incomplete |
+| Windows/macOS 3.11.9 installers | Official signatures verified | Historical fixture only; not selected for production |
+| Windows/macOS maintained 3.11 distribution | No independently approved exact artifact yet | Unresolved; requires distributor, support and provenance review |
+| Newer CPython series | Separate 3.14.11 qualification evidence | Deferred migration, not a production policy change |
+
+The current 3.11 contract is unchanged. No runtime is approved by this table.
+Before considering distribution selection, require a maintained exact version,
+publisher trust, applicable security-fix evidence, target architecture and
+layout, and independently reviewed native dependency evidence. Do not make
+the historical installer the default to satisfy an incomplete release gate.
+
+The refreshed evidence is available in the hosted CI runs below:
+
+- [Linux reference 48225773870](https://github.com/shhong20/Remote-MCP-Commander/actions/runs/48225773870):
+  8068 files, 73 ELF declarations, 15 external candidates; artifact 16247342919.
+- [Binary publisher 48225749189](https://github.com/shhong20/Remote-MCP-Commander/actions/runs/48225749189):
+  four successful signature jobs and four evidence artifacts.
+- [Push CI 48225773839](https://github.com/shhong20/Remote-MCP-Commander/actions/runs/48225773839)
+  and [PR CI 48225781352](https://github.com/shhong20/Remote-MCP-Commander/actions/runs/48225781352):
+  eight successful jobs at 602f4a8; full-suite 1292 passed, 177 skipped per run.
+
+The five publisher/reference evidence archives have retention through
+2027-03-09. Retention is not independent release approval.
+
 ## Independent reference record
 
 For each exact version, OS, and architecture, a trusted release operator must
