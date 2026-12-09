@@ -11,6 +11,53 @@ import sys
 from pathlib import Path
 
 from remote_mcp_commander.native_bootstrap import verify_bootstrap_prefix
+from remote_mcp_commander.native_linux_linkage import parse_elf_linkage
+
+
+def _linkage_inventory(root: Path, files: dict[str, str]) -> dict:
+    """Read ELF declarations of the verified reference, never use ldd."""
+    readelf = Path("/usr/bin/readelf")
+    if not readelf.is_file():
+        raise RuntimeError("hosted GNU readelf unavailable")
+    records = {}
+    for name, digest in sorted(files.items()):
+        path = root / name
+        with path.open("rb") as stream:
+            if stream.read(4) != b"\x7fELF":
+                continue
+        if len(records) >= 512:
+            raise RuntimeError("reference ELF inventory bound exceeded")
+        result = subprocess.run(
+            [str(readelf), "-W", "-l", "-d", "--", str(path)],
+            cwd=root, env={"LC_ALL": "C", "LANG": "C"},
+            capture_output=True, text=True, encoding="utf-8", check=True, timeout=15,
+        )
+        if result.stderr:
+            raise RuntimeError("reference ELF metadata diagnostic")
+        records[name] = {
+            "sha256": digest, **parse_elf_linkage(result.stdout),
+        }
+    executable = records.get("bin/python3.11", {})
+    if not executable.get("interpreter") or not executable.get("needed"):
+        raise RuntimeError("reference executable linkage not recorded")
+    if not any(
+        Path(name).name.startswith("_ssl.") and item["needed"]
+        for name, item in records.items()
+    ):
+        raise RuntimeError("reference SSL module linkage not recorded")
+    return {
+        "schema_version": 1,
+        "scope": "static ELF declarations within hosted reference prefix",
+        "elf_files": records,
+        "declared_libraries": sorted({
+            library for item in records.values() for library in item["needed"]
+        }),
+        "declared_interpreters": sorted({
+            item["interpreter"] for item in records.values() if item["interpreter"]
+        }),
+        "external_dependency_trust_verified": False,
+        "interpreter_provenance": False,
+    }
 
 
 def main() -> None:
@@ -62,9 +109,22 @@ def main() -> None:
         sys.base_prefix, sys._base_executable = original_prefix, original_base
     if not checked["prefix_file_coverage_matched"] or checked["interpreter_provenance"]:
         raise RuntimeError("reference coverage not verified")
+    linkage = _linkage_inventory(root, files)
+    try:
+        sys.base_prefix, sys._base_executable = str(root), str(executable)
+        rechecked = verify_bootstrap_prefix(manifest=files, expected_manifest_sha256=digest)
+    finally:
+        sys.base_prefix, sys._base_executable = original_prefix, original_base
+    if rechecked != checked:
+        raise RuntimeError("reference coverage changed during linkage inventory")
+    linkage_raw = json.dumps(
+        linkage, sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+    ).encode("ascii")
+    linkage_digest = hashlib.sha256(linkage_raw).hexdigest()
     output = temp / "cpython-reference-evidence"
     output.mkdir(mode=0o700)
     (output / "manifest.json").write_bytes(raw)
+    (output / "elf-linkage.json").write_bytes(linkage_raw)
     (output / "manifest.sha256").write_text(digest + "\n", encoding="ascii")
     (output / "reference.json").write_text(json.dumps({
         "scope": "hosted Linux reference qualification only",
@@ -72,9 +132,13 @@ def main() -> None:
         "source_sha256": "5f62711b12470fd435f83f1451c1b1ef4a179aebc715c716874b0967567d814e",
         "manifest_sha256": digest, "files_checked": checked["prefix_files_checked"],
         "prefix_file_coverage_matched": True,
+        "elf_linkage_sha256": linkage_digest,
+        "elf_files_checked": len(linkage["elf_files"]),
+        "external_dependency_trust_verified": False,
         "interpreter_provenance": False, "activation_ready": False,
     }, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     print(f"REAL_LINUX_REFERENCE_PREFIX_PASS files={len(files)} manifest={digest}", flush=True)
+    print(f"REAL_LINUX_REFERENCE_ELF_PASS files={len(linkage['elf_files'])}", flush=True)
 
 
 if __name__ == "__main__":
