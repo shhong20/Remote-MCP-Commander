@@ -232,3 +232,80 @@ def verify_bootstrap_payloads(
         "payload_manifest_sha256": evidence, "interpreter_provenance": False,
         "full_distribution_verified": False,
     }
+
+
+def _prefix_snapshot(root: Path) -> dict:
+    """Bounded metadata inventory; never traverse links or reparse points."""
+    records = {}
+    seen = set()
+    pending = [root]
+    total = 0
+    while pending:
+        directory = pending.pop()
+        with os.scandir(directory) as children:
+            for child in children:
+                path = Path(child.path)
+                name = path.relative_to(root).as_posix()
+                if len(records) >= 40_000 or len(name) > 1024 or name.casefold() in seen:
+                    raise RuntimeLockError("bootstrap prefix inventory bound or ambiguity")
+                seen.add(name.casefold())
+                info = child.stat(follow_symlinks=False)
+                if (
+                    stat.S_ISLNK(info.st_mode)
+                    or getattr(info, "st_file_attributes", 0)
+                    & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+                    or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))
+                    or info.st_dev != root.stat().st_dev
+                ):
+                    raise RuntimeLockError("unsupported bootstrap prefix entry")
+                if stat.S_ISDIR(info.st_mode):
+                    pending.append(path)
+                else:
+                    total += info.st_size
+                    if info.st_size > _MAX_EXECUTABLE or total > 2 * 1024**3:
+                        raise RuntimeLockError("bootstrap prefix byte bound exceeded")
+                records[name] = (
+                    info.st_mode, info.st_dev, info.st_ino, info.st_size,
+                    info.st_mtime_ns, info.st_ctime_ns,
+                )
+    return records
+
+
+def verify_bootstrap_prefix(
+    *, manifest: dict[str, str], expected_manifest_sha256: str,
+) -> dict:
+    """Require exact regular-file coverage of a dedicated base Python prefix.
+
+    Intended for independently provisioned, protected standalone distributions.
+    Shared system prefixes and linked layouts are not supported by this gate.
+    The caller must obtain the manifest independently; do not self-enroll the
+    local runtime. Exact prefix coverage does not establish OS loader trust,
+    out-of-prefix dependencies or protection against concurrent same-user writes.
+    No candidate program is executed.
+    """
+    entries = dict(manifest)
+    # Authenticate and validate the supplied manifest before enumerating a tree.
+    verified = verify_bootstrap_payloads(
+        manifest=entries, expected_manifest_sha256=expected_manifest_sha256,
+    )
+    root = Path(sys.base_prefix).resolve(strict=True)
+    executable = Path(sys._base_executable).resolve(strict=True)
+    if root == root.parent or not executable.is_relative_to(root):
+        raise RuntimeLockError("dedicated bootstrap prefix required")
+    if executable.relative_to(root).as_posix() not in entries:
+        raise RuntimeLockError("base executable absent from bootstrap manifest")
+    before = _prefix_snapshot(root)
+    files = {name for name, item in before.items() if stat.S_ISREG(item[0])}
+    if files != set(entries):
+        raise RuntimeLockError("bootstrap prefix file coverage mismatch")
+    # Compare bytes again within the observed inventory interval.
+    verify_bootstrap_payloads(
+        manifest=entries, expected_manifest_sha256=expected_manifest_sha256,
+    )
+    if _prefix_snapshot(root) != before:
+        raise RuntimeLockError("bootstrap prefix changed during verification")
+    return {
+        **verified, "prefix_file_coverage_matched": True,
+        "prefix_files_checked": len(files), "full_distribution_verified": False,
+        "interpreter_provenance": False,
+    }
