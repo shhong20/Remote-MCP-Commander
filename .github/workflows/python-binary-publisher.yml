@@ -56,6 +56,19 @@ jobs:
           cd "$RUNNER_TEMP/python-binary-signature"
           report="$(LC_ALL=C /usr/sbin/pkgutil --check-signature "$CPYTHON_ARTIFACT")"
           printf '%s\n' "$report"
-          grep -F 'Developer ID Installer: Python Software Foundation' <<< "$report"
-          grep -E 'Status: signed by a certificate trusted by (macOS|Mac OS X)' <<< "$report"
+          grep -E '^[[:space:]]*1\. Developer ID Installer: Python Software Foundation \(BMM5U3QVKW\)[[:space:]]*
+          grep -E '^[[:space:]]*Status: signed by a developer certificate issued by Apple for distribution[[:space:]]*
+          echo HISTORICAL_MACOS_PACKAGE_SIGNATURE_PASS
+ <<< "$report"
+          grep -E '^[[:space:]]*Notarization: trusted by the Apple notary service[[:space:]]*
+          echo HISTORICAL_MACOS_PACKAGE_SIGNATURE_PASS
+ <<< "$report"
+          echo HISTORICAL_MACOS_PACKAGE_SIGNATURE_PASS
+ <<< "$report"
+          grep -E '^[[:space:]]*Status: signed by a developer certificate issued by Apple for distribution[[:space:]]*
+          echo HISTORICAL_MACOS_PACKAGE_SIGNATURE_PASS
+ <<< "$report"
+          grep -E '^[[:space:]]*Notarization: trusted by the Apple notary service[[:space:]]*
+          echo HISTORICAL_MACOS_PACKAGE_SIGNATURE_PASS
+ <<< "$report"
           echo HISTORICAL_MACOS_PACKAGE_SIGNATURE_PASS
