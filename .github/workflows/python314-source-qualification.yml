@@ -4,6 +4,9 @@ on:
     branches: [feat/cross-platform-foundation]
     paths:
       - '.github/workflows/python314-source-qualification.yml'
+      - 'scripts/qualify_python314_inventory.py'
+      - 'scripts/qualify_python_reference.py'
+      - 'src/remote_mcp_commander/native_linux_linkage.py'
   workflow_dispatch:
 permissions:
   contents: read
