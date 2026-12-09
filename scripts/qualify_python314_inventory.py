@@ -70,7 +70,10 @@ def main() -> None:
         with digest_file.open("x", encoding="ascii") as stream:
             stream.write(digest + "\n")
     print(f"PY314_REFERENCE_{sys.argv[1].upper()}_PASS files={len(files)} sha256={digest}")
-    print("Hosted reference stability only; interpreter provenance and activation remain unapproved.")
+    print(
+        "Hosted reference stability only; "
+        "interpreter provenance and activation remain unapproved."
+    )
 
 
 if __name__ == "__main__":
