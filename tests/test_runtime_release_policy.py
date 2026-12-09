@@ -1,5 +1,6 @@
 """Release policy regressions; compatibility does not authorize runtime intake."""
 import json
+import sys
 
 import pytest
 
@@ -29,3 +30,15 @@ def test_runtime_probe_rejects_unqualified_python(monkeypatch, system, machine, 
     monkeypatch.setattr(runtime_lock, "_run", lambda *a, **kw: json.dumps(payload).encode())
     with pytest.raises(runtime_lock.RuntimeLockError, match="unsupported CPython 3.11"):
         runtime_lock.inspect_runtime_target("fixture-python")
+
+
+@pytest.mark.skipif(sys.version_info[:2] != (3, 14), reason="actual 3.14 candidate only")
+def test_actual_python314_cannot_be_used_as_release_builder():
+    with pytest.raises(package.PackagingError, match="builder Python must be 3.11; got 3.14"):
+        package._builder_metadata(sys.executable)
+
+
+@pytest.mark.skipif(sys.version_info[:2] != (3, 14), reason="actual 3.14 candidate only")
+def test_actual_python314_cannot_be_used_as_runtime_target():
+    with pytest.raises(runtime_lock.RuntimeLockError, match="unsupported CPython 3.11"):
+        runtime_lock.inspect_runtime_target(sys.executable)
