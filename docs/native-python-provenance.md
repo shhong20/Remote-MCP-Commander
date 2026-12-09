@@ -181,6 +181,39 @@ The refreshed evidence is available in the hosted CI runs below:
 The five publisher/reference evidence archives have retention through
 2027-03-09. Retention is not independent release approval.
 
+## Maintained 3.11 binary distributor candidate
+
+Reviewed 2026-12-09. Astral Python Build Standalone publishes maintained
+CPython 3.11.18 archives for multiple platforms. Its releases and public
+attestation index are candidate discovery evidence, not proof that any
+particular archive has passed our trust policy.
+
+References:
+- https://docs.astral.sh/python-build-standalone/
+- https://docs.astral.sh/python-build-standalone/distributions/
+- https://docs.astral.sh/uv/concepts/python-versions/
+- https://github.com/astral-sh/python-build-standalone/releases
+- https://github.com/astral-sh/python-build-standalone/attestations
+
+Disposition: shortlist this distributor for independent review, not for
+automatic download, installation, or production enrollment. The direct
+CPython source route remains an alternative. Historical PSF installers
+remain signature fixtures.
+
+Review the exact archive and target architecture, independent expected
+digest, verified artifact-specific attestation and build identity, upstream
+source version, bundled dependency versions and their security support,
+archive layout, licensing, and independent runtime integrity evidence.
+Full build archives carry metadata absent from install-only archives;
+do not assume that an attestation for a full archive applies to a different
+install-only archive. Do not assume that relocatable layouts meet the
+existing strict prefix verifier.
+
+No exact Astral artifact digest or attestation has been verified by this
+review. This is a third-party distribution, not a PSF official binary.
+Production distributor approval remains unresolved; the 3.11 policy and
+all activation restrictions remain unchanged.
+
 ## Independent reference record
 
 For each exact version, OS, and architecture, a trusted release operator must
