@@ -55,6 +55,12 @@ jobs:
           make -j2 altinstall
           "$RUNNER_TEMP/python314-reference/bin/python3.14" -I -B -c "import sys, ssl, sqlite3, hashlib, json; assert sys.version_info[:3] == (3, 14, 11); print('PY31411_STDLIB_SMOKE_PASS', sys.version, ssl.OPENSSL_VERSION, sqlite3.sqlite_version)"
           echo 'Upstream interpreter smoke only; no project release or activation authorization.'
+      - name: Capture hosted reference inventory with separate Python 3.11
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check --no-input ".[dev,packaging]"
+          python -B scripts/qualify_python314_inventory.py capture
       - name: Exact-version project compatibility qualification
         shell: bash
         run: |
@@ -78,3 +84,11 @@ jobs:
           "$candidate" -m pytest -q tests/test_native_candidate_audit.py
           "$candidate" -m pytest -q tests/test_package.py -k "packaging_extra_matches_build_toolchain or package_manifest_rejects_duplicate_json_keys"
           echo PY31411_INTEGRITY_REGRESSION_PASS
+      - name: Verify unchanged reference after compatibility tests
+        shell: bash
+        run: python -B scripts/qualify_python314_inventory.py verify
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python314-reference-evidence-${{ matrix.os }}
+          path: ${{ runner.temp }}/python314-reference-evidence/
+          if-no-files-found: error
