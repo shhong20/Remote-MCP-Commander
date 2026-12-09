@@ -95,7 +95,8 @@ def test_plan_is_never_install_ready_and_is_read_only(tmp_path, monkeypatch, cap
     "activation-preflight", "prepare-review", "verify-review",
     "prepare-service", "verify-service",
 ])
-def test_manifest_cli_forwards_independent_evidence(tmp_path, monkeypatch, capsys, command):
+@pytest.mark.parametrize("exact", [False, True])
+def test_manifest_cli_forwards_independent_evidence(tmp_path, monkeypatch, capsys, command, exact):
     from remote_mcp_commander import native_activation, native_install_review, native_service_stage
 
     path = tmp_path / "manifest.json"
@@ -120,6 +121,8 @@ def test_manifest_cli_forwards_independent_evidence(tmp_path, monkeypatch, capsy
         args += [f"--expected-{name}-sha256", "b" * 64]
     args += ["--bootstrap-payload-manifest", str(path),
              "--expected-payload-manifest-sha256", "c" * 64]
+    if exact:
+        args += ["--require-exact-bootstrap-prefix"]
     if command != "activation-preflight":
         args += ["--state-directory", str(tmp_path / "state")]
     if command.endswith("service"):
@@ -131,6 +134,7 @@ def test_manifest_cli_forwards_independent_evidence(tmp_path, monkeypatch, capsy
     assert len(calls) == 1
     assert calls[0]["bootstrap_payload_manifest"] == files
     assert calls[0]["expected_payload_manifest_sha256"] == "c" * 64
+    assert calls[0].get("require_exact_bootstrap_prefix", False) is exact
 
 
 @pytest.mark.parametrize("raw", [
@@ -150,6 +154,7 @@ def test_manifest_cli_rejects_invalid_json_schema(tmp_path, raw):
 def test_manifest_cli_rejects_incomplete_or_unrelated_inputs(tmp_path):
     path = tmp_path / "manifest.json"
     for args in (
+        ["activation-preflight", "--require-exact-bootstrap-prefix"],
         ["activation-preflight", "--bootstrap-payload-manifest", str(path)],
         ["activation-preflight", "--expected-payload-manifest-sha256", "a" * 64],
         ["plan", "--bootstrap-payload-manifest", str(path),
