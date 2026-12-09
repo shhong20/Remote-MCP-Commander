@@ -131,7 +131,7 @@ def test_report_rejects_missing_or_incorrect_sha256(tmp_path, hashes, stage):
 @pytest.mark.parametrize("payload", [
     b"wheel\r\nbinary\x1aafter-eof\x00\xff\r\n",
     bytes(range(256)) * 8193,
-])
+], ids=["binary-control-bytes", "multi-chunk-binary"])
 def test_artifact_digest_and_small_read_match_exact_bytes(tmp_path, payload):
     path = tmp_path / "artifact.bin"
     path.write_bytes(payload)
