@@ -152,6 +152,35 @@ def build_plan() -> dict:
     }
 
 
+def _load_payload_manifest(path: Path) -> dict[str, str]:
+    """Read bounded, untrusted JSON; the independent digest authenticates its contents."""
+    if not path.is_absolute() or not path.is_file():
+        raise ValueError("explicit absolute manifest file required")
+    with path.open("rb") as stream:
+        raw = stream.read(4 * 1024 * 1024 + 1)
+    if len(raw) > 4 * 1024 * 1024:
+        raise ValueError("manifest exceeds CLI size bound")
+
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError("duplicate manifest field")
+            result[key] = value
+        return result
+
+    parsed = json.loads(raw.decode("utf-8"), object_pairs_hook=unique)
+    if (
+        not isinstance(parsed, dict) or set(parsed) != {"schema_version", "files"}
+        or type(parsed["schema_version"]) is not int or parsed["schema_version"] != 1
+        or not isinstance(parsed["files"], dict)
+        or not 1 <= len(parsed["files"]) <= 20_000
+        or any(not isinstance(value, str) for value in parsed["files"].values())
+    ):
+        raise ValueError("invalid bootstrap payload manifest schema")
+    return parsed["files"]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Native user Agent installation preparation")
     parser.add_argument(
@@ -172,6 +201,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--gateway-ws")
     parser.add_argument("--expected-base-sha256")
     parser.add_argument("--expected-launcher-sha256")
+    parser.add_argument("--bootstrap-payload-manifest", type=Path)
+    parser.add_argument("--expected-payload-manifest-sha256")
     parser.add_argument("--config-directory")
     parser.add_argument("--state-directory", type=Path)
     parser.add_argument("--expected-review-sha256")
@@ -179,6 +210,25 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     service_commands = {"prepare-service", "verify-service"}
     review_commands = {"prepare-review", "verify-review"} | service_commands
+    manifest_options = {}
+    if (args.bootstrap_payload_manifest is None) != (
+        args.expected_payload_manifest_sha256 is None
+    ):
+        parser.error("both bootstrap payload manifest inputs are required")
+    if args.bootstrap_payload_manifest is not None:
+        if args.command not in review_commands | {"activation-preflight"}:
+            parser.error("bootstrap payload manifest requires preflight, review or service")
+        if args.expected_base_sha256 is None or args.expected_launcher_sha256 is None:
+            parser.error("bootstrap payload manifest requires both bootstrap digests")
+        try:
+            manifest_options = {
+                "bootstrap_payload_manifest": _load_payload_manifest(
+                    args.bootstrap_payload_manifest,
+                ),
+                "expected_payload_manifest_sha256": args.expected_payload_manifest_sha256,
+            }
+        except (OSError, ValueError, RecursionError):
+            parser.error("bootstrap payload manifest rejected")
     if args.command in review_commands:
         from remote_mcp_commander.native_install_review import installation_review_cli
 
@@ -197,6 +247,7 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(
                 "review requires all preflight inputs, bootstrap digests and state directory",
             )
+        required.update(manifest_options)
         is_service = args.command in service_commands
         if is_service != (args.service_directory is not None):
             parser.error("service-directory is required only for service commands")
@@ -292,6 +343,7 @@ def main(argv: list[str] | None = None) -> int:
                 credential=args.credential, agent_id=args.agent_id, gateway_ws=args.gateway_ws,
                 expected_base_sha256=args.expected_base_sha256,
                 expected_launcher_sha256=args.expected_launcher_sha256,
+                **manifest_options,
             )
         elif args.command == "audit-candidate":
             result = audit_candidate_cli(
