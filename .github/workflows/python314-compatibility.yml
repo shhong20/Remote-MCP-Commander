@@ -4,6 +4,8 @@ on:
     branches: [feat/cross-platform-foundation]
     paths:
       - '.github/workflows/python314-compatibility.yml'
+      - 'src/remote_mcp_commander/native_bootstrap.py'
+      - 'tests/test_native_bootstrap.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -35,7 +37,7 @@ jobs:
           python -I -B -c "import ssl, sqlite3, cryptography, pydantic, psutil, fastapi, mcp, websockets; import remote_mcp_commander.native_bootstrap, remote_mcp_commander.native_activation, remote_mcp_commander.native_install; print('PY314_IMPORT_PASS')"
       - name: Read-only integrity and publisher policy regression
         run: |
-          python -m pytest -q tests/test_native_bootstrap.py tests/test_native_python_publisher.py tests/test_native_linux_linkage.py
+          python -m pytest -q -W error::DeprecationWarning:remote_mcp_commander.native_bootstrap tests/test_native_bootstrap.py tests/test_native_python_publisher.py tests/test_native_linux_linkage.py
       - name: Read-only installer review and runtime policy compatibility
         run: |
           python -m pytest -q tests/test_native_install.py tests/test_native_install_review.py tests/test_native_activation.py tests/test_native_runtime_targets.py
