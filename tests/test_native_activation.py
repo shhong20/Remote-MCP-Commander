@@ -126,6 +126,29 @@ def test_preflight_binds_manifest_without_authorizing_activation(tmp_path, monke
     assert not reviewed["checks"]["interpreter_provenance"]
     assert not reviewed["activation_ready"] and not reviewed["activated"]
 
+    assert not reviewed["checks"]["prefix_file_coverage_matched"]
+
+    def verify_exact(**kwargs):
+        return {
+            **verify(**kwargs),
+            "prefix_file_coverage_matched": True,
+            "prefix_files_checked": 1,
+        }
+
+    monkeypatch.setattr(activation, "verify_bootstrap_prefix", verify_exact)
+    exact_options = dict(
+        **options, bootstrap_payload_manifest=entries,
+        expected_payload_manifest_sha256="f" * 64,
+        require_exact_bootstrap_prefix=True,
+    )
+    exact = activation.activation_preflight(**exact_options)
+    assert exact["binding_sha256"] != reviewed["binding_sha256"]
+    assert exact["checks"]["prefix_file_coverage_matched"]
+    assert not exact["activation_ready"] and not exact["checks"]["interpreter_provenance"]
+
+    monkeypatch.setattr(activation, "verify_bootstrap_prefix", verify)
+    assert not activation.activation_preflight_cli(**exact_options)["ok"]
+
     def reject(**kwargs):
         raise activation.RuntimeLockError("payload mismatch")
 
@@ -139,6 +162,7 @@ def test_preflight_binds_manifest_without_authorizing_activation(tmp_path, monke
 @pytest.mark.parametrize("extra", [
     {"bootstrap_payload_manifest": {"fixture": "e" * 64}},
     {"expected_payload_manifest_sha256": "f" * 64},
+    {"require_exact_bootstrap_prefix": True},
     {"bootstrap_payload_manifest": {"fixture": "e" * 64},
      "expected_payload_manifest_sha256": "f" * 64},
 ])
