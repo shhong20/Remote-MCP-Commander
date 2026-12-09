@@ -80,6 +80,26 @@ def main() -> None:
             stream.write(raw)
         with digest_file.open("x", encoding="ascii") as stream:
             stream.write(digest + "\n")
+    if sys.argv[1] == "verify" and sys.platform == "linux":
+        from qualify_python_reference import _external_inventory, _linkage_inventory
+
+        linkage = _linkage_inventory(root, files, executable_name="bin/python3.14")
+        external = _external_inventory(linkage)
+        saved = sys.base_prefix, sys._base_executable
+        try:
+            sys.base_prefix, sys._base_executable = str(root), str(executable)
+            checked = verify_bootstrap_prefix(manifest=files, expected_manifest_sha256=digest)
+        finally:
+            sys.base_prefix, sys._base_executable = saved
+        if checked != result:
+            raise RuntimeError("reference changed during linkage inspection")
+        for name, record in (
+            ("elf-linkage.json", linkage), ("external-candidates.json", external),
+        ):
+            with (output / name).open("x", encoding="utf-8") as stream:
+                json.dump(record, stream, sort_keys=True, indent=2)
+        print(f"PY314_ELF_DECLARATIONS_RECORDED files={len(linkage['elf_files'])}")
+        print(f"PY314_EXTERNAL_CANDIDATES_RECORDED files={len(external['candidate_files'])}")
     print(f"PY314_REFERENCE_{sys.argv[1].upper()}_PASS files={len(files)} sha256={digest}")
     print(
         "Hosted reference stability only; "
