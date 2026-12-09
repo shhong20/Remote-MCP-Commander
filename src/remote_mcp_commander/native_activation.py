@@ -8,7 +8,11 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from remote_mcp_commander.agent.credential_store import read_token
-from remote_mcp_commander.native_bootstrap import verify_bootstrap, verify_bootstrap_payloads
+from remote_mcp_commander.native_bootstrap import (
+    verify_bootstrap,
+    verify_bootstrap_payloads,
+    verify_bootstrap_prefix,
+)
 from remote_mcp_commander.native_candidate_audit import audit_candidate
 from remote_mcp_commander.native_stage import _check_separation
 from remote_mcp_commander.runtime_lock import RuntimeLockError
@@ -43,6 +47,7 @@ def activation_preflight(
     expected_base_sha256: str | None = None, expected_launcher_sha256: str | None = None,
     bootstrap_payload_manifest: dict[str, str] | None = None,
     expected_payload_manifest_sha256: str | None = None,
+    require_exact_bootstrap_prefix: bool = False,
 ) -> dict:
     """Validate prerequisites without issuing an activation authorization.
 
@@ -61,6 +66,10 @@ def activation_preflight(
         raise ValueError("both bootstrap payload manifest inputs are required")
     if bootstrap_payload_manifest is not None and expected_base_sha256 is None:
         raise ValueError("base and launcher digests are required with a payload manifest")
+    if type(require_exact_bootstrap_prefix) is not bool:
+        raise ValueError("explicit boolean bootstrap prefix policy required")
+    if require_exact_bootstrap_prefix and bootstrap_payload_manifest is None:
+        raise ValueError("bootstrap payload manifest required for exact prefix coverage")
     _validate_identity(agent_id, gateway_ws)
     _check_separation(credential, (
         destination, package_bundle, runtime_bundle, trusted_package_keys, trusted_runtime_keys,
@@ -86,7 +95,10 @@ def activation_preflight(
         )
     payload = {}
     if bootstrap_payload_manifest is not None:
-        payload = verify_bootstrap_payloads(
+        verifier = (
+            verify_bootstrap_prefix if require_exact_bootstrap_prefix else verify_bootstrap_payloads
+        )
+        payload = verifier(
             manifest=bootstrap_payload_manifest,
             expected_manifest_sha256=expected_payload_manifest_sha256,
         )
@@ -95,6 +107,8 @@ def activation_preflight(
             or payload["payload_manifest_sha256"] != expected_payload_manifest_sha256
         ):
             raise RuntimeLockError("bootstrap payload manifest not verified")
+        if require_exact_bootstrap_prefix and payload.get("prefix_file_coverage_matched") is not True:
+            raise RuntimeLockError("exact bootstrap prefix coverage not verified")
     # Preserve existing review bindings when the optional evidence is absent.
     # A manifest-bearing review binds the exact independent digest.
     binding_inputs = {
@@ -105,6 +119,8 @@ def activation_preflight(
     }
     if payload:
         binding_inputs["payload_manifest_sha256"] = payload["payload_manifest_sha256"]
+    if require_exact_bootstrap_prefix:
+        binding_inputs["require_exact_bootstrap_prefix"] = True
     binding = hashlib.sha256(json.dumps(
         binding_inputs, sort_keys=True, separators=(",", ":"),
     ).encode()).hexdigest()
@@ -118,6 +134,7 @@ def activation_preflight(
             "gateway_connectivity": False, "interpreter_provenance": False,
             "service_registration": False, **bootstrap,
             "payload_manifest_matched": False, "full_distribution_verified": False,
+            "prefix_file_coverage_matched": False,
             **payload,
         },
     }
