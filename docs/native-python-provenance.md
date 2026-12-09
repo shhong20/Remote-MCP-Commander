@@ -45,6 +45,8 @@ These results are hosted CI qualification evidence, not release authorization.
 | CPython 3.11.18 signed Linux source and independent prefix | 8,068 regular files; 73 ELF declarations; 15 external candidate paths recorded | [48210874471](https://github.com/shhong20/Remote-MCP-Commander/actions/runs/48210874471) |
 | Windows/macOS CPython 3.11.9 and 3.14.11 official installers | Four digest, Sigstore and native signature checks passed; installers not executed | [48211765310](https://github.com/shhong20/Remote-MCP-Commander/actions/runs/48211765310) |
 | Hosted CPython 3.14.10 initial and installer-policy compatibility | Ubuntu 116 passed; Windows 113 passed/3 skipped; macOS 115 passed/1 skipped | [48213219824](https://github.com/shhong20/Remote-MCP-Commander/actions/runs/48213219824) |
+| Hosted CPython 3.14.10 including actual release-policy rejection | Ubuntu 135 passed; Windows 132 passed/3 skipped; macOS 134 passed/1 skipped | [48214094262](https://github.com/shhong20/Remote-MCP-Commander/actions/runs/48214094262) |
+| Independent CPython 3.14.11 Linux source build | Verified source signature; exact interpreter and SSL/SQLite/hashlib import smoke passed | [48214373396](https://github.com/shhong20/Remote-MCP-Commander/actions/runs/48214373396) |
 
 The Linux external records are cache candidates and local package attribution,
 not proof of the loader's actual selection or a signed package provenance chain.
@@ -52,11 +54,15 @@ The historical 3.11.9 installers are signature fixtures only, not approved
 production runtimes. The 3.14.11 signature result does not establish installed
 runtime compatibility; the exact version was unavailable through setup-python
 in run 48212354462. The subsequent 3.14 series probe resolved to 3.14.10.
+The independent Linux 3.14.11 build passed standard-library smoke with
+OpenSSL 3.5.5 and SQLite 3.46.1. Its build log reports six missing optional
+modules: _bz2, _dbm, _gdbm, _tkinter, _uuid, and readline. This is not a
+complete distribution or a project compatibility result.
 
 The package builder and runtime lock remain explicitly bound to CPython 3.11.
-Do not interpret the 3.14 probe as permission to widen those policies. An exact
-3.14.11 execution probe, separately provisioned reference, platform-specific
-dependency trust, and independent release qualification remain outstanding.
+Do not interpret the 3.14 probe as permission to widen those policies. Exact 3.14.11 project compatibility, macOS/Windows exact-version execution,
+full reference coverage, platform-specific dependency trust, and independent
+release qualification remain outstanding.
 
 ## Independent reference record
 
