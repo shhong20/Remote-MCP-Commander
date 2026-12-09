@@ -70,3 +70,11 @@ jobs:
           "$candidate" -m pytest -q -W error::DeprecationWarning:remote_mcp_commander.native_bootstrap tests/test_native_bootstrap.py tests/test_native_python_publisher.py tests/test_native_linux_linkage.py tests/test_native_install.py tests/test_native_install_review.py tests/test_native_activation.py tests/test_native_runtime_targets.py tests/test_runtime_release_policy.py
           "$candidate" -I -B -c "from remote_mcp_commander.package import BUILDER_PYTHON_MINOR; from remote_mcp_commander.runtime_lock import SUPPORTED_PYTHON; assert BUILDER_PYTHON_MINOR == SUPPORTED_PYTHON == '3.11'"
           echo PY31411_EXACT_PROJECT_PROBE_PASS
+      - name: Package and installed-file integrity regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate="$RUNNER_TEMP/python314-probe/bin/python"
+          "$candidate" -m pytest -q tests/test_native_candidate_audit.py
+          "$candidate" -m pytest -q tests/test_package.py -k "packaging_extra_matches_build_toolchain or package_manifest_rejects_duplicate_json_keys"
+          echo PY31411_INTEGRITY_REGRESSION_PASS
