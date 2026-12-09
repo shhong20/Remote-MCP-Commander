@@ -6,13 +6,14 @@ on:
       - '.github/workflows/python-publisher.yml'
       - 'src/remote_mcp_commander/native_python_publisher.py'
       - 'tests/test_native_python_publisher_real_e2e.py'
+      - 'scripts/qualify_python_reference.py'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   official-source:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,3 +39,26 @@ jobs:
           COMMANDER_CI_PUBLISHER_INPUT: ${{ runner.temp }}/publisher-input
         run: |
           "$RUNNER_TEMP/publisher-venv/bin/python" -m pytest -q -s tests/test_native_python_publisher_real_e2e.py
+      - name: Build isolated Linux reference from verified source
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/publisher-input"
+          echo '5f62711b12470fd435f83f1451c1b1ef4a179aebc715c716874b0967567d814e  Python-3.11.18.tgz' | sha256sum --check
+          mkdir -m 700 "$RUNNER_TEMP/cpython-reference-build"
+          tar -xzf Python-3.11.18.tgz -C "$RUNNER_TEMP/cpython-reference-build" --no-same-owner
+          cd "$RUNNER_TEMP/cpython-reference-build/Python-3.11.18"
+          ./configure --prefix="$RUNNER_TEMP/cpython-reference" --without-ensurepip --disable-shared
+          make -j2
+          make -j2 altinstall
+      - name: Qualify exact reference file coverage
+        env:
+          COMMANDER_REFERENCE_PREFIX: ${{ runner.temp }}/cpython-reference
+        run: |
+          "$RUNNER_TEMP/publisher-venv/bin/python" -I -B scripts/qualify_python_reference.py
+      - name: Retain non-release qualification evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-cpython-reference-evidence
+          path: ${{ runner.temp }}/cpython-reference-evidence/
+          if-no-files-found: error
+          retention-days: 14
