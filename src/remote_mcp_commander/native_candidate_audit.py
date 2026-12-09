@@ -214,12 +214,12 @@ def _inventory(root: Path) -> dict:
 
 
 def _signed_payloads(root: Path, wheelhouse: Path, lock, records: dict) -> int:
-    """Compare ordinary wheel payloads to authenticated archive bytes.
+    """Compare installed wheel payloads to authenticated archive bytes.
 
-    Reject .data relocation for now rather than guessing install schemes.
+    Only the explicitly supported Windows pywin32 script relocation is mapped.
     RECORD is rewritten by pip; generated metadata is inventoried separately.
     """
-    _, site = _venv_layout(root / "venv")
+    launcher, site = _venv_layout(root / "venv")
     prefix = site.relative_to(root).as_posix() + "/"
     expected = set()
     generated = set()
@@ -233,24 +233,53 @@ def _signed_payloads(root: Path, wheelhouse: Path, lock, records: dict) -> int:
                 if (
                     not path.parts or path.is_absolute() or ".." in path.parts or "\\" in name
                     or any(":" in part or part.endswith((" ", ".")) for part in path.parts)
-                    or path.parts[0].endswith(".data")
+                    or path.as_posix() != name
                 ):
                     raise RuntimeLockError("unsupported signed wheel install layout")
                 if len(path.parts) == 2 and path.parts[0].endswith(".dist-info"):
                     if path.name == "RECORD":
                         generated.update(prefix + path.parts[0] + "/" + n for n in _GENERATED)
                         continue
-                key = prefix + path.as_posix()
+                relocated = path.parts[0].endswith(".data")
+                if relocated:
+                    distribution, version, *_ = wheel.filename.split("-")
+                    if (
+                        launcher.name != "python.exe" or distribution != "pywin32"
+                        or len(path.parts) != 3
+                        or path.parts[0] != f"{distribution}-{version}.data"
+                        or path.parts[1] != "scripts"
+                        or path.name not in {"pywin32_postinstall.py", "pywin32_testall.py"}
+                    ):
+                        raise RuntimeLockError(
+                            f"unsupported signed wheel relocation: {wheel.filename!r}, {name!r}",
+                        )
+                    key = (launcher.parent / path.name).relative_to(root).as_posix()
+                else:
+                    key = prefix + path.as_posix()
                 if key in expected:
                     raise RuntimeLockError("overlapping signed wheel payload")
                 expected.add(key)
                 observed = records.get(key)
-                if not observed or observed["kind"] != "file" or observed["size"] != info.file_size:
+                if not observed or observed["kind"] != "file":
                     raise RuntimeLockError("signed installed payload missing or size mismatch")
                 digest = hashlib.sha256()
+                expected_size = info.file_size
                 with archive.open(info) as stream:
+                    if relocated:
+                        # pip rewrites only a leading #!python script marker.
+                        # Bind the result to the exact candidate interpreter.
+                        first = stream.readline(_CHUNK)
+                        if first.startswith(b"#!python"):
+                            if len(first) == _CHUNK and not first.endswith(b"\n"):
+                                raise RuntimeLockError("signed script marker exceeds bound")
+                            rewritten = b"#!" + os.fsencode(launcher) + b"\r\n"
+                            expected_size += len(rewritten) - len(first)
+                            first = rewritten
+                        digest.update(first)
                     while data := stream.read(_CHUNK):
                         digest.update(data)
+                if observed["size"] != expected_size:
+                    raise RuntimeLockError("signed installed payload missing or size mismatch")
                 if digest.hexdigest() != observed["sha256"]:
                     raise RuntimeLockError("signed installed payload hash mismatch")
     for key, item in records.items():
