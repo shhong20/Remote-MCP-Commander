@@ -156,3 +156,79 @@ def test_bootstrap_payload_rejects_directory_and_missing_file(tmp_path, monkeypa
             bootstrap.verify_bootstrap_payloads(
                 manifest=entries, expected_manifest_sha256=_payload_manifest_digest(entries),
             )
+
+
+@pytest.fixture
+def standalone_prefix(tmp_path, monkeypatch):
+    root = tmp_path.resolve() / "python"
+    (root / "Lib").mkdir(parents=True)
+    executable = root / "python.exe"
+    executable.write_bytes(b"interpreter fixture")
+    (root / "Lib" / "fixture.py").write_bytes(b"module fixture")
+    (root / "Lib" / "__init__.py").write_bytes(b"")
+    monkeypatch.setattr(bootstrap.sys, "base_prefix", str(root))
+    monkeypatch.setattr(bootstrap.sys, "_base_executable", str(executable))
+    entries = {
+        path.relative_to(root).as_posix(): hashlib.sha256(path.read_bytes()).hexdigest()
+        for path in root.rglob("*") if path.is_file()
+    }
+    return root, entries
+
+
+def test_exact_bootstrap_prefix_coverage(standalone_prefix):
+    root, entries = standalone_prefix
+    result = bootstrap.verify_bootstrap_prefix(
+        manifest=entries, expected_manifest_sha256=_payload_manifest_digest(entries),
+    )
+    assert result["prefix_file_coverage_matched"]
+    assert result["prefix_files_checked"] == 3
+    assert not result["full_distribution_verified"] and not result["interpreter_provenance"]
+
+
+@pytest.mark.parametrize("change, message", [
+    ("extra", "file coverage mismatch"),
+    ("omitted", "file coverage mismatch"),
+    ("base", "base executable absent"),
+])
+def test_bootstrap_prefix_rejects_uncovered_files(standalone_prefix, change, message):
+    root, entries = standalone_prefix
+    if change == "extra":
+        (root / "Lib" / "unexpected.py").write_bytes(b"extra")
+    elif change == "omitted":
+        del entries["Lib/fixture.py"]
+    else:
+        del entries["python.exe"]
+    with pytest.raises(RuntimeLockError, match=message):
+        bootstrap.verify_bootstrap_prefix(
+            manifest=entries, expected_manifest_sha256=_payload_manifest_digest(entries),
+        )
+
+
+def test_bootstrap_prefix_rejects_linked_layout(standalone_prefix):
+    root, entries = standalone_prefix
+    try:
+        (root / "linked.py").symlink_to(root / "Lib" / "fixture.py")
+    except (OSError, NotImplementedError):
+        pytest.skip("symlink creation not available")
+    with pytest.raises(RuntimeLockError, match="unsupported bootstrap prefix entry"):
+        bootstrap.verify_bootstrap_prefix(
+            manifest=entries, expected_manifest_sha256=_payload_manifest_digest(entries),
+        )
+
+
+def test_bootstrap_prefix_detects_inventory_change(standalone_prefix, monkeypatch):
+    root, entries = standalone_prefix
+    snapshot = bootstrap._prefix_snapshot
+    calls = []
+
+    def changing(path):
+        calls.append(path)
+        if len(calls) == 2:
+            (root / "unexpected.py").write_bytes(b"new")
+        return snapshot(path)
+
+    monkeypatch.setattr(bootstrap, "_prefix_snapshot", changing)
+    with pytest.raises(RuntimeLockError, match="changed during verification"):
+        bootstrap.verify_bootstrap_prefix(
+            manifest=entries, expected_manifest_sha256=_payload_manifest_digest(entries),
+        )
