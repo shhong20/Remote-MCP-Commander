@@ -6,7 +6,10 @@ import re
 from remote_mcp_commander.runtime_lock import RuntimeLockError
 
 _INTERPRETER = re.compile(r"^\s*\[Requesting program interpreter: ([^\]\r\n]+)\]\s*$")
-_DYNAMIC = re.compile(r"^\s*0x[0-9a-fA-F]+\s+\((NEEDED|RPATH|RUNPATH)\)\s+.*?:\s*\[([^\]\r\n]*)\]\s*$")
+_DYNAMIC = re.compile(
+    r"^\s*0x[0-9a-fA-F]+\s+\((NEEDED|RPATH|RUNPATH)\)"
+    r"\s+.*?:\s*\[([^\]\r\n]*)\]\s*$"
+)
 _LIBRARY = re.compile(r"[A-Za-z0-9_.+~-]{1,255}")
 
 
