@@ -129,6 +129,7 @@ def test_bootstrap_payload_manifest(tmp_path, monkeypatch):
     "../outside.py", "/absolute.py", "C:/python.dll", "Lib//fixture.py",
     "Lib/./fixture.py", "Lib/fixture.py:stream", "Lib\\fixture.py",
     "Lib/CON", "Lib/fixture.py.", "Lib/fixture.py ",
+    "Lib/NUL.txt", "Lib/com1.py", "Lib/LPT9", "Lib/aux.dat",
 ])
 def test_bootstrap_payload_rejects_invalid_paths(name):
     entries = {name: "a" * 64}
@@ -232,3 +233,7 @@ def test_bootstrap_prefix_detects_inventory_change(standalone_prefix, monkeypatc
         bootstrap.verify_bootstrap_prefix(
             manifest=entries, expected_manifest_sha256=_payload_manifest_digest(entries),
         )
+
+@pytest.mark.parametrize("part", ["console.py", "null.txt", "com10.py", "lpt0.py"])
+def test_ordinary_windows_path_component_not_reserved(part):
+    assert not bootstrap._windows_reserved_part(part)
