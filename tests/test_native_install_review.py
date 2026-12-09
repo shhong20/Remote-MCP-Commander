@@ -1,7 +1,9 @@
 import hashlib
+import json
 import os
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -49,3 +51,81 @@ def test_failed_preflight_leaves_no_record(tmp_path, monkeypatch):
     assert not result["ok"] and not result["activated"]
     assert not state.exists()
     assert "private detail" not in repr(result)
+
+
+def test_review_binds_manifest_for_service_revalidation(tmp_path, monkeypatch):
+    from remote_mcp_commander import native_service_stage as service
+
+    options = {name: tmp_path / name for name in (
+        "destination", "runtime_bundle", "package_bundle", "trusted_package_keys",
+        "trusted_runtime_keys", "state_directory",
+    )}
+    options.update(
+        credential=tmp_path / "config" / "agent-token", agent_id="fixture",
+        gateway_ws="wss://fixture.invalid/ws/agent/fixture",
+        expected_inventory_sha256="a" * 64, expected_base_sha256="b" * 64,
+        expected_launcher_sha256="c" * 64,
+    )
+    content = b"disabled fixture"
+    monkeypatch.setattr(review, "_check_separation", lambda *args: None)
+    monkeypatch.setattr(service, "_check_separation", lambda *args: None)
+    monkeypatch.setattr(review, "_read_private_config", lambda path: b"config")
+    monkeypatch.setattr(review, "load_native_agent_settings", lambda path: SimpleNamespace(
+        agent_id=options["agent_id"], gateway_ws=options["gateway_ws"],
+    ))
+
+    def preview(**kwargs):
+        return {
+            "ok": True, "registered": False, "activated": False, "activation_ready": False,
+            "platform": "linux", "definition": content.decode(),
+            "definition_sha256": hashlib.sha256(content).hexdigest(),
+        }
+
+    monkeypatch.setattr(review, "native_autostart_preview", preview)
+    monkeypatch.setattr(service, "native_autostart_preview", preview)
+
+    def preflight(**kwargs):
+        digest = kwargs["expected_payload_manifest_sha256"]
+        checks = dict.fromkeys((
+            "candidate_baseline", "signed_payloads", "credential_storage",
+            "gateway_identity", "base_executable_matched", "candidate_launcher_matched",
+            "bootstrap_home_matched",
+        ), True)
+        if digest is not None:
+            checks.update(payload_manifest_matched=True, payload_manifest_sha256=digest,
+                          payload_files_checked=1)
+        return {
+            "ok": True, "inventory_sha256": options["expected_inventory_sha256"],
+            "binding_sha256": digest or "e" * 64, "checks": checks,
+        }
+
+    monkeypatch.setattr(review, "activation_preflight", preflight)
+    manifest_options = {
+        "bootstrap_payload_manifest": {"Lib/fixture.py": "d" * 64},
+        "expected_payload_manifest_sha256": "f" * 64,
+    }
+    baseline = review._review_payload(**options)
+    approved = review._review_payload(**options, **manifest_options)
+    assert "payload_manifest_sha256" not in json.loads(baseline)
+    data = json.loads(approved)
+    assert data["payload_manifest_sha256"] == "f" * 64
+    assert data["payload_files_checked"] == 1
+    assert not data["full_distribution_verified"] and not data["activation_ready"]
+    digest = hashlib.sha256(approved).hexdigest()
+
+    def verify_evidence(directory, payload):
+        assert directory == options["state_directory"]
+        if payload != approved:
+            raise RuntimeLockError("review evidence mismatch")
+        return digest
+
+    monkeypatch.setattr(service, "_verify_evidence", verify_evidence)
+    kwargs = dict(options, service_directory=tmp_path / "service",
+                  expected_review_sha256=digest)
+    assert service._definition(**kwargs, **manifest_options)[1] == content
+    with pytest.raises(RuntimeLockError, match="evidence mismatch"):
+        service._definition(**kwargs)
+    with pytest.raises(RuntimeLockError, match="evidence mismatch"):
+        service._definition(**kwargs, **dict(
+            manifest_options, expected_payload_manifest_sha256="0" * 64,
+        ))
