@@ -82,9 +82,26 @@ Agents initiate outbound connections, so controlled hosts do not need inbound SS
 - Approval-gated POSIX PTY sessions under separate deny-by-default Gateway and Agent policy
 - Ruff + pytest CI
 
-## Quick start
+## Choose the relevant setup path
 
-Requires Python 3.11+.
+| User situation | Relevant existing documentation |
+| --- | --- |
+| Existing working WSL installation | Keep the existing connection; no migration is required by this branch |
+| Additional controlled device | Agent compatibility review; an existing Gateway/MCP connection does not require another Gateway or MCP server per device |
+| Gateway operator | Existing authenticated Gateway/MCP deployment documentation |
+| Managed distribution maintainer | Native deployment, release integrity and Python provenance documentation |
+
+Windows, macOS and Linux share the Agent protocol. The current published
+setup examples below are POSIX-oriented development examples, not a
+verified cross-platform installer. Native Windows and macOS end-user
+installation and live client connection remain unverified. See the
+[basic connection acceptance review](docs/basic-cross-platform-acceptance.md).
+
+## Developer quick start (POSIX)
+
+Package metadata requires Python 3.11 or newer. The existing managed
+package builder and runtime lock remain restricted to 3.11. This example
+does not qualify every interpreter version or authorize installation.
 
 ```bash
 git clone https://github.com/shhong20/Remote-MCP-Commander.git
