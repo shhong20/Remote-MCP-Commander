@@ -352,3 +352,12 @@ require local review; no automatic deletion or service recovery. This is
 an intent journal, not a durable atomic live-service switch protocol.
 External retention of both plan and intent digests, trusted ancestors and
 serialized local operators are prerequisites. No active pointer is written.
+
+## Two-version signed transition fixture
+
+The native round-trip fixtures now build distinct signed versions 1.2.3 and
+1.2.4, install them side-by-side and stage independently reviewed disabled
+service definitions with a shared fixture device configuration. They test
+update/rollback direction, a pending intent and fresh revalidation, rejection
+of a modified proposed candidate, and preservation of the previous candidate.
+No actual live pointer switch, service replacement or Agent activation occurs.

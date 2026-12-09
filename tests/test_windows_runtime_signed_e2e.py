@@ -90,11 +90,11 @@ def _wheel(name: str, version: str, dependency: str | None = None):
     return f"{normalized}-{version}-py3-none-any.whl", buffer.getvalue()
 
 
-def _source():
+def _source(version="1.2.3"):
     buffer = io.BytesIO()
     with tarfile.open(fileobj=buffer, mode="w", format=tarfile.USTAR_FORMAT) as archive:
         data = b"# inert source fixture\n"
-        info = tarfile.TarInfo("remote-mcp-commander-1.2.3/README.md")
+        info = tarfile.TarInfo(f"remote-mcp-commander-{version}/README.md")
         info.size = len(data)
         info.mode = 0o644
         info.mtime = 1700000000
@@ -120,16 +120,20 @@ def _public_key(key):
 def signed_inputs(tmp_path):
     root = tmp_path.resolve() / "protected"
     _private_root(root)
+    return _build_signed_inputs(root)
+
+
+def _build_signed_inputs(root, version="1.2.3"):
     p, r, pk, rk = (root / name for name in ("package", "runtime", "package-keys", "runtime-keys"))
     for directory in (p, r, pk, rk):
         windows_credentials.create_private_directory(directory)
     wheelhouse = r / runtime_lock.WHEELHOUSE_DIRNAME
     windows_credentials.create_private_directory(wheelhouse)
 
-    name, data = _wheel("remote-mcp-commander", "1.2.3", "fixture-dependency == 1.0.0")
+    name, data = _wheel("remote-mcp-commander", version, "fixture-dependency == 1.0.0")
     dep_name, dep_data = _wheel("fixture-dependency", "1.0.0")
-    source_name = "remote-mcp-commander-1.2.3.tar"
-    source = _source()
+    source_name = f"remote-mcp-commander-{version}.tar"
+    source = _source(version)
     _write_private(p / name, data)
     _write_private(p / source_name, source)
     _write_private(wheelhouse / name, data)
@@ -143,7 +147,7 @@ def signed_inputs(tmp_path):
 
     manifest = package.PackageManifest(
         commit_sha="1" * 40, git_tree_sha="2" * 40, source_date_epoch=1700000000,
-        package_version="1.2.3", protocol_min=1, protocol_max=1,
+        package_version=version, protocol_min=1, protocol_max=1,
         toolchain=package.BUILD_TOOLCHAIN,
         artifacts=[artifact("source", source_name, source), artifact("wheel", name, data)],
     )
@@ -347,3 +351,13 @@ def test_native_windows_transition_journal(signed_inputs, monkeypatch):
     from test_native_transition_journal import exercise_journal
 
     exercise_journal(signed_inputs["runtime_bundle"].parent, monkeypatch)
+
+
+def test_native_windows_two_version_transition_round_trip(signed_inputs):
+    from native_install_lifecycle_fixture import exercise_two_version_transition
+
+    root = signed_inputs["runtime_bundle"].parent
+    second = root / "second"
+    windows_credentials.create_private_directory(second)
+    newer = _build_signed_inputs(second, version="1.2.4")
+    exercise_two_version_transition(root, signed_inputs, newer, _write_private)

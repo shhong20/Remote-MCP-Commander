@@ -38,10 +38,10 @@ from remote_mcp_commander.runtime_signing import (
 )
 
 
-def _write_project(root: Path) -> None:
+def _write_project(root: Path, version: str = "1.2.3") -> None:
     package = root / "src" / "remote_mcp_commander"
     package.mkdir(parents=True)
-    (package / "__init__.py").write_text('__version__ = "1.2.3"\n')
+    (package / "__init__.py").write_text(f'__version__ = "{version}"\n')
     (package / "protocol.py").write_text("PROTOCOL_MIN_SUPPORTED = 1\nPROTOCOL_MAX_SUPPORTED = 1\n")
     (root / "README.md").write_text("# runtime fixture\n")
     (root / "pyproject.toml").write_text(
@@ -53,7 +53,7 @@ def _write_project(root: Path) -> None:
                 "",
                 "[project]",
                 'name = "remote-mcp-commander"',
-                'version = "1.2.3"',
+                f'version = "{version}"',
                 'description = "runtime lock fixture"',
                 'requires-python = ">=3.11"',
                 "dependencies = []",
@@ -110,10 +110,10 @@ def _make_keypair(root: Path) -> tuple[Path, Path]:
     return private_path, trusted
 
 
-def _build_fixture(root: Path) -> tuple[Path, Path, Path]:
+def _build_fixture(root: Path, version: str = "1.2.3") -> tuple[Path, Path, Path]:
     repo = root / "repo"
     repo.mkdir()
-    _write_project(repo)
+    _write_project(repo, version)
     commit = _commit_repo(repo)
     package_bundle = root / "package-bundle"
     build_bundle(repo=repo, commit=commit, output=package_bundle, builder_python=sys.executable)
@@ -619,3 +619,35 @@ def test_candidate_audit_round_trip(runtime_fixture, tmp_path):
         (destination / "extra").write_bytes(b"change")
         with pytest.raises(RuntimeLockError, match="inventory digest mismatch"):
             audit_candidate(**options, expected_inventory_sha256=result["inventory_sha256"])
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX two-version signed fixture")
+def test_native_two_version_transition_round_trip(runtime_fixture, tmp_path):
+    if os.getuid() == 0:
+        pytest.skip("ordinary POSIX user required")
+    from native_install_lifecycle_fixture import exercise_two_version_transition
+
+    def signed_options(fixture, folder):
+        folder.mkdir()
+        package, package_trust, runtime = _copy_fixture(fixture, folder)
+        private, runtime_trust = _make_runtime_keypair(folder / "runtime-keys")
+        sign_runtime_bundle(
+            runtime, package_bundle=package, trusted_package_keys=package_trust,
+            key_id="runtime-2026", private_key_path=private,
+        )
+        return dict(
+            runtime_bundle=runtime, package_bundle=package,
+            trusted_package_keys=package_trust, trusted_runtime_keys=runtime_trust,
+        )
+
+    newer_root = tmp_path / "newer-build"
+    newer_root.mkdir()
+    newer = _build_fixture(newer_root, version="1.2.4")
+    old_options = signed_options(runtime_fixture, tmp_path / "old-signed")
+    new_options = signed_options(newer, tmp_path / "new-signed")
+    with tempfile.TemporaryDirectory(dir=Path.home()) as raw:
+        def write_config(path, data):
+            path.write_bytes(data)
+            path.chmod(0o600)
+
+        exercise_two_version_transition(Path(raw), old_options, new_options, write_config)
