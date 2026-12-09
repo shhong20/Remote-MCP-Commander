@@ -282,3 +282,15 @@ It does not authorize activation, prove complete interpreter provenance or
 represent actual service registration. No active pointer is created and no
 existing service is altered. Partial records require operator review. The
 same-user/privileged concurrency and protected ancestor limitations remain.
+
+## Protected disabled service artifact staging
+
+prepare-service and verify-service accept the full review inputs, independently
+retained --expected-review-sha256, and --service-directory. Fresh signed
+candidate/configuration checks and the existing protected review must match
+before the exact native disabled definition is staged in a new private
+separate directory. verify-service is read-only and rejects modified bytes
+or additional files. No existing file or service is replaced. The artifact
+still invokes the configuration checker only. Registration and activation
+remain blocked; complete interpreter provenance and an operational Agent
+launch contract are outstanding. Failed staging may leave partial files.

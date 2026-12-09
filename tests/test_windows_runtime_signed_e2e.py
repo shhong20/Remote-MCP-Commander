@@ -321,3 +321,20 @@ def test_native_windows_review_create_and_verify(signed_inputs, monkeypatch):
         review.verify_installation_review(
             state_directory=state, expected_review_sha256=result["review_sha256"],
         )
+
+
+def test_native_windows_service_definition_create_and_verify(signed_inputs, monkeypatch):
+    from remote_mcp_commander import native_service_stage as service
+
+    directory = signed_inputs["runtime_bundle"].parent / "service"
+    name = "agent-task.xml"
+    content = b"<Task />"
+    monkeypatch.setattr(service, "_definition", lambda **kwargs: (name, content))
+    result = service.prepare_service_definition(service_directory=directory)
+    assert result["ok"] and not result["registered"]
+    assert service.verify_service_definition(service_directory=directory)["ok"]
+    with pytest.raises(OSError):
+        service.prepare_service_definition(service_directory=directory)
+    (directory / name).write_bytes(b"changed")
+    with pytest.raises(runtime_lock.RuntimeLockError):
+        service.verify_service_definition(service_directory=directory)

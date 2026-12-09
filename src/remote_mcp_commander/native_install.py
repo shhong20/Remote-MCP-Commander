@@ -158,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
         "command", choices=(
             "plan", "prepare-credentials", "stage-runtime", "install-candidate", "audit-candidate",
             "activation-preflight", "probe-gateway-health", "preview-autostart",
-            "prepare-review", "verify-review",
+            "prepare-review", "verify-review", "prepare-service", "verify-service",
         ),
     )
     parser.add_argument("--directory", type=Path)
@@ -175,8 +175,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--config-directory")
     parser.add_argument("--state-directory", type=Path)
     parser.add_argument("--expected-review-sha256")
+    parser.add_argument("--service-directory", type=Path)
     args = parser.parse_args(argv)
-    review_commands = {"prepare-review", "verify-review"}
+    service_commands = {"prepare-service", "verify-service"}
+    review_commands = {"prepare-review", "verify-review"} | service_commands
     if args.command in review_commands:
         from remote_mcp_commander.native_install_review import installation_review_cli
 
@@ -195,14 +197,26 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(
                 "review requires all preflight inputs, bootstrap digests and state directory",
             )
-        verify = args.command == "verify-review"
-        if verify != (args.expected_review_sha256 is not None):
-            parser.error("expected review digest is required only for verify-review")
-        if verify:
+        is_service = args.command in service_commands
+        if is_service != (args.service_directory is not None):
+            parser.error("service-directory is required only for service commands")
+        verify = args.command in {"verify-review", "verify-service"}
+        if (verify or is_service) != (args.expected_review_sha256 is not None):
+            parser.error("independent review digest required for verify and service commands")
+        if verify or is_service:
             required["expected_review_sha256"] = args.expected_review_sha256
-        result = installation_review_cli(verify=verify, **required)
+        if is_service:
+            from remote_mcp_commander.native_service_stage import service_definition_cli
+
+            result = service_definition_cli(
+                verify=verify, service_directory=args.service_directory, **required,
+            )
+        else:
+            result = installation_review_cli(verify=verify, **required)
         print(json.dumps(result, sort_keys=True))
         return 0 if result["ok"] else 1
+    if args.service_directory is not None:
+        parser.error("service-directory requires a service command")
     if args.state_directory is not None or args.expected_review_sha256 is not None:
         parser.error("review arguments require a review command")
     if args.command == "preview-autostart":
