@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import ntpath
 import os
 import re
 import stat
@@ -155,6 +156,13 @@ def verify_bootstrap(
     }
 
 
+def _windows_reserved_part(part: str) -> bool:
+    """Apply Windows name rules even on POSIX, retaining Python 3.11 support."""
+    if hasattr(ntpath, "isreserved"):
+        return ntpath.isreserved(part)
+    return PureWindowsPath(part).is_reserved()
+
+
 def verify_bootstrap_payloads(
     *, manifest: dict[str, str], expected_manifest_sha256: str,
 ) -> dict:
@@ -185,7 +193,7 @@ def verify_bootstrap_payloads(
                 part in {".", ".."} or part.endswith((" ", "."))
                 or any(ord(char) < 32 or ord(char) == 127 or char in '<>:"\\|?*'
                        for char in part)
-                or PureWindowsPath(part).is_reserved()
+                or _windows_reserved_part(part)
                 for part in relative.parts
             )
             or name.casefold() in seen
