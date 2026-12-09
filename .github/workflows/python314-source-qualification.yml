@@ -12,6 +12,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 35
     steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
@@ -42,3 +45,18 @@ jobs:
           make -j2 altinstall
           "$RUNNER_TEMP/python314-reference/bin/python3.14" -I -B -c "import sys, ssl, sqlite3, hashlib, json; assert sys.version_info[:3] == (3, 14, 11); print('PY31411_STDLIB_SMOKE_PASS', sys.version, ssl.OPENSSL_VERSION, sqlite3.sqlite_version)"
           echo 'Upstream interpreter smoke only; no project release or activation authorization.'
+      - name: Exact-version project compatibility qualification
+        shell: bash
+        run: |
+          set -euo pipefail
+          reference="$RUNNER_TEMP/python314-reference/bin/python3.14"
+          "$reference" -I -B -m venv "$RUNNER_TEMP/python314-probe"
+          candidate="$RUNNER_TEMP/python314-probe/bin/python"
+          "$candidate" -I -B -c "import sys; assert sys.version_info[:3] == (3, 14, 11); print('PY31411_EXACT_PROJECT_PROBE')"
+          "$candidate" -m pip install --disable-pip-version-check --no-input --index-url https://pypi.org/simple ".[dev,packaging]"
+          "$candidate" -m pip check
+          "$candidate" -m compileall -q src
+          "$candidate" -I -B -c "import ssl, sqlite3, cryptography, pydantic, psutil, fastapi, mcp, websockets; import remote_mcp_commander.native_bootstrap, remote_mcp_commander.native_install; print('PY31411_PROJECT_IMPORT_PASS')"
+          "$candidate" -m pytest -q -W error::DeprecationWarning:remote_mcp_commander.native_bootstrap tests/test_native_bootstrap.py tests/test_native_python_publisher.py tests/test_native_linux_linkage.py tests/test_native_install.py tests/test_native_install_review.py tests/test_native_activation.py tests/test_native_runtime_targets.py tests/test_runtime_release_policy.py
+          "$candidate" -I -B -c "from remote_mcp_commander.package import BUILDER_PYTHON_MINOR; from remote_mcp_commander.runtime_lock import SUPPORTED_PYTHON; assert BUILDER_PYTHON_MINOR == SUPPORTED_PYTHON == '3.11'"
+          echo PY31411_EXACT_PROJECT_PROBE_PASS
