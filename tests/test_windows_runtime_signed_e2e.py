@@ -361,3 +361,9 @@ def test_native_windows_two_version_transition_round_trip(signed_inputs):
     windows_credentials.create_private_directory(second)
     newer = _build_signed_inputs(second, version="1.2.4")
     exercise_two_version_transition(root, signed_inputs, newer, _write_private)
+
+
+def test_native_windows_atomic_selection_reconciliation(signed_inputs, monkeypatch):
+    from test_native_runtime_selection import exercise_selection
+
+    exercise_selection(signed_inputs["runtime_bundle"].parent, monkeypatch)

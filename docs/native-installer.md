@@ -361,3 +361,17 @@ service definitions with a shared fixture device configuration. They test
 update/rollback direction, a pending intent and fresh revalidation, rejection
 of a modified proposed candidate, and preservation of the previous candidate.
 No actual live pointer switch, service replacement or Agent activation occurs.
+
+## Atomic isolated selection marker
+
+The native_runtime_selection API uses the native create-only atomic token
+publication primitive for nonsecret SHA-256 markers. The intent binds the
+independent plan and both inventory digests. Commit requires fresh candidate
+checks and an independently retained revalidated journal terminal digest.
+Before the commit marker exists the previous inventory is selected; after
+publication the proposed inventory is selected. Reconciliation is read-only
+and rejects unknown/partial records. Tests inject exceptions immediately
+before and after publication and exercise the marker in the signed two-version
+fixture. This is a per-transition selection record, not a global active
+pointer, power-loss durability guarantee, running service switch or automatic
+rollback. Same-user concurrency and protected ancestor limitations remain.

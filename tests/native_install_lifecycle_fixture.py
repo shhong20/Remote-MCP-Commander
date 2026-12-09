@@ -12,6 +12,7 @@ from remote_mcp_commander.agent.credential_store import create_private_directory
 from remote_mcp_commander.native_candidate import _venv_layout, install_runtime_candidate
 from remote_mcp_commander.native_candidate_audit import audit_candidate
 from remote_mcp_commander.native_install_review import prepare_installation_review
+from remote_mcp_commander.native_runtime_selection import commit_selection, prepare_selection
 from remote_mcp_commander.native_runtime_transition import plan_runtime_transition
 from remote_mcp_commander.native_service_stage import (
     prepare_service_definition,
@@ -117,6 +118,19 @@ def exercise_two_version_transition(root, old_inputs, new_inputs, write_config):
     closed = close_transition_journal(**inspection, decision="revalidate", **update)
     assert closed["status"] == "revalidated_without_switch"
     assert not closed["applied"] and not closed["activated"]
+    selection_args = dict(
+        directory=root / "transition-selection", journal_directory=root / "transition-journal",
+        expected_intent_sha256=journal["intent_sha256"],
+        expected_terminal_sha256=closed["terminal_sha256"],
+        expected_plan_sha256=plan["plan_sha256"], **update,
+    )
+    pending = prepare_selection(**selection_args)
+    assert pending["selected_inventory_sha256"] == previous["expected_inventory_sha256"]
+    committed = commit_selection(**selection_args, expected_selection_sha256=(
+        pending["selection_sha256"]
+    ))
+    assert committed["selected_inventory_sha256"] == proposed["expected_inventory_sha256"]
+    assert not committed["activated"] and not committed["applied"]
     # Tamper only the disposable proposed candidate. The previous version
     # must remain independently verifiable; the update must fail closed.
     (proposed["destination"] / "unexpected").write_bytes(b"fixture change")
