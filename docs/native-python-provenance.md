@@ -69,6 +69,29 @@ Full reference coverage, platform-specific dependency trust, full project
 regression on the candidate version, and independent release qualification
 remain outstanding. These probes do not authorize a Python version change.
 
+## Hosted reference stability evidence
+
+The exact CPython 3.14.11 compatibility and selected integrity probes passed
+442 tests, with five platform-specific skips and no failures. Eight
+package-builder tests per OS were deselected because the release builder
+remains restricted to 3.11.
+
+| Platform | Files checked before and after | Manifest SHA-256 | CI run |
+| --- | ---: | --- | --- |
+| Linux | 8421 | `2f896541b4596e3f476de8d2ac2ee6172e30005a518b06226d5250d7cee020ef` | [48216503644](https://github.com/shhong20/Remote-MCP-Commander/actions/runs/48216503644) |
+| macOS ARM64 | 8426 | `175e4a2a5b4bc640433af3b0c6c69c77552b1502375c311f4e7867bf13b1d533` | [48216503644](https://github.com/shhong20/Remote-MCP-Commander/actions/runs/48216503644) |
+| Windows AMD64 | 2983 | `442e83fe8a6f53436a8444114cfbd567f06578d3441039166ec753c30ab2b17e` | [48216906818](https://github.com/shhong20/Remote-MCP-Commander/actions/runs/48216906818) |
+
+The first Windows post-test inventory failed on file coverage. Suppressing
+implicit bytecode writes in hosted CI was followed by a successful retry;
+the precise added paths in the original failed run were not recorded.
+No manifest exclusions or integrity-policy exceptions were introduced.
+
+These are separate hosted observations, not equivalent distributions or
+a signed production trust baseline. Matching file manifests do not cover
+external loaders, system libraries, or all installed dependencies. The
+reference artifacts are subject to CI retention and are not release authority.
+
 ## Independent reference record
 
 For each exact version, OS, and architecture, a trusted release operator must
