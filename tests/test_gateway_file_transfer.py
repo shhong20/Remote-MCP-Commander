@@ -226,3 +226,276 @@ async def test_gateway_rejects_transfer_without_capability() -> None:
         gateway.connections.pop("server-01", None)
     assert exc_info.value.status_code == 409
     assert websocket.payloads == []
+
+
+@pytest.mark.asyncio
+async def test_approved_windows_upload_binds_payload_and_consumes_once(monkeypatch) -> None:
+    from remote_mcp_commander.gateway.approvals import ApprovalStore, upload_create_approval_target
+
+    websocket = FakeTransferWebSocket()
+    install_connection(websocket)
+    gateway.connections["server-01"].capabilities = ["file.transfer_upload_approved_create"]
+    store = ApprovalStore()
+    monkeypatch.setattr(gateway, "approval_store", lambda: store)
+    monkeypatch.setattr(gateway, "audit", lambda *args, **kwargs: None)
+    monkeypatch.setattr(gateway, "audit_required", lambda *args, **kwargs: None)
+    path = r"C:\Workspace\new.bin"
+    digest = "a" * 64
+    grant, secret = await store.issue(
+        agent_id="server-01", operation="file.upload.create",
+        target=upload_create_approval_target(path, 3, digest), ttl_s=60,
+    )
+    body = UploadStartBody(
+        path=path, size=3, sha256=digest, approval_id=grant.approval_id, approval_secret=secret,
+    )
+    try:
+        for denied in (
+            body.model_copy(update={"approval_secret": None}),
+            body.model_copy(update={"path": path + ".other"}),
+            body.model_copy(update={"size": 4}),
+            body.model_copy(update={"sha256": "b" * 64}),
+            body.model_copy(update={"overwrite": True}),
+        ):
+            with pytest.raises(HTTPException) as exc:
+                await gateway.start_upload_transfer("server-01", denied, make_settings())
+            assert exc.value.status_code == 403
+        assert not websocket.payloads
+        started = await gateway.start_upload_transfer("server-01", body, make_settings())
+        assert not started.rejected
+        assert websocket.payloads[0]["approved_create"] is True
+        assert "approval_secret" not in websocket.payloads[0]
+        assert "approval_id" not in websocket.payloads[0]
+        with pytest.raises(HTTPException) as exc:
+            await gateway.start_upload_transfer("server-01", body, make_settings())
+        assert exc.value.status_code == 403 and len(websocket.payloads) == 1
+    finally:
+        gateway.connections.pop("server-01", None)
+
+
+@pytest.mark.asyncio
+async def test_gateway_replacement_prepare_checks_approval_before_dispatch(monkeypatch) -> None:
+    import base64
+    import hashlib
+
+    from remote_mcp_commander.gateway.approvals import (
+        ApprovalStore,
+        replacement_prepare_approval_target,
+    )
+    from remote_mcp_commander.protocol import ReplacementPrepareBody, ReplacementPrepareResult
+
+    store = ApprovalStore()
+    monkeypatch.setattr(gateway, "approval_store", lambda: store)
+    monkeypatch.setattr(gateway, "audit", lambda *args, **kwargs: None)
+    monkeypatch.setattr(gateway, "audit_required", lambda *args, **kwargs: None)
+
+    class PrepareSocket(FakeTransferWebSocket):
+        async def send_text(self, raw):
+            payload = json.loads(raw)
+            self.payloads.append(payload)
+            connection = gateway.connections["server-01"]
+            request_id = str(payload["request_id"])
+            connection.pending[request_id].set_result(ReplacementPrepareResult(
+                request_id=request_id, transaction_id="f" * 32, state="prepared",
+            ))
+
+    websocket = PrepareSocket()
+    install_connection(websocket)
+    path = r"C:\Workspace\original.txt"
+    old = hashlib.sha256(b"original").hexdigest()
+    data = b"replacement"
+    new = hashlib.sha256(data).hexdigest()
+    target = replacement_prepare_approval_target(path, old, new, len(data))
+    grant, secret = await store.issue(
+        agent_id="server-01", operation="file.replacement.prepare", target=target, ttl_s=60,
+    )
+    body = ReplacementPrepareBody(
+        path=path, expected_sha256=old, sha256=new, size=len(data),
+        data_base64=base64.b64encode(data).decode("ascii"),
+        approval_id=grant.approval_id, approval_secret=secret,
+    )
+    try:
+        with pytest.raises(HTTPException) as exc:
+            await gateway.prepare_file_replacement("server-01", body, make_settings())
+        assert exc.value.status_code == 409
+        gateway.connections["server-01"].capabilities = ["file.replacement.prepare"]
+        for changed, code in (
+            ({"data_base64": "!!!!"}, 422),
+            ({"path": path + ".other"}, 403),
+            ({"expected_sha256": "0" * 64}, 403),
+        ):
+            with pytest.raises(HTTPException) as exc:
+                await gateway.prepare_file_replacement(
+                    "server-01", body.model_copy(update=changed), make_settings(),
+                )
+            assert exc.value.status_code == code
+        assert not websocket.payloads
+        reply = await gateway.prepare_file_replacement("server-01", body, make_settings())
+        assert reply.state == "prepared"
+        assert websocket.payloads[0]["approved_prepare"] is True
+        assert "approval_secret" not in websocket.payloads[0]
+        with pytest.raises(HTTPException) as exc:
+            await gateway.prepare_file_replacement("server-01", body, make_settings())
+        assert exc.value.status_code == 403
+        assert len(websocket.payloads) == 1
+    finally:
+        gateway.connections.pop("server-01", None)
+
+
+@pytest.mark.asyncio
+async def test_gateway_replacement_status_is_capability_and_transaction_bound(monkeypatch) -> None:
+    from remote_mcp_commander.protocol import ReplacementStatusResult
+
+    monkeypatch.setattr(gateway, "audit", lambda *args, **kwargs: None)
+
+    class StatusSocket(FakeTransferWebSocket):
+        wrong = False
+
+        async def send_text(self, raw):
+            payload = json.loads(raw)
+            self.payloads.append(payload)
+            connection = gateway.connections["server-01"]
+            request_id = str(payload["request_id"])
+            connection.pending[request_id].set_result(ReplacementStatusResult(
+                request_id=request_id,
+                transaction_id="b" * 32 if self.wrong else str(payload["transaction_id"]),
+                state="prepared",
+            ))
+
+    websocket = StatusSocket()
+    install_connection(websocket)
+    try:
+        with pytest.raises(HTTPException) as exc:
+            await gateway.get_file_replacement_status("server-01", "a" * 32, make_settings())
+        assert exc.value.status_code == 409
+        gateway.connections["server-01"].capabilities = ["file.replacement.status"]
+        status = await gateway.get_file_replacement_status(
+            "server-01", "a" * 32, make_settings(),
+        )
+        assert status.state == "prepared"
+        assert websocket.payloads[0]["type"] == "file_replacement_status_request"
+        websocket.wrong = True
+        with pytest.raises(HTTPException) as exc:
+            await gateway.get_file_replacement_status("server-01", "a" * 32, make_settings())
+        assert exc.value.status_code == 502
+    finally:
+        gateway.connections.pop("server-01", None)
+
+
+@pytest.mark.asyncio
+async def test_windows_directory_plan_gateway_is_read_only_and_capability_bound(
+    monkeypatch,
+) -> None:
+    from remote_mcp_commander.protocol import WindowsDirectoryPlanBody, WindowsDirectoryPlanResult
+
+    monkeypatch.setattr(gateway, "audit", lambda *args, **kwargs: None)
+
+    class PlanSocket(FakeTransferWebSocket):
+        wrong = False
+
+        async def send_text(self, raw):
+            payload = json.loads(raw)
+            self.payloads.append(payload)
+            request_id = payload["request_id"]
+            gateway.connections["server-01"].pending[request_id].set_result(
+                WindowsDirectoryPlanResult(
+                    request_id=request_id, operation=payload["operation"],
+                    path="C:/other" if self.wrong else payload["path"],
+                    destination=payload["destination"], directory_count=2,
+                    plan_sha256="a" * 64,
+                )
+            )
+
+    socket = PlanSocket()
+    install_connection(socket)
+    body = WindowsDirectoryPlanBody(operation="mkdir", path="C:/workspace/new")
+    personal = Settings(
+        agent_token="agent-placeholder-value", control_token="control-placeholder-value",
+        operation_mode="personal",
+    )
+    try:
+        with pytest.raises(HTTPException) as exc:
+            await gateway.get_windows_directory_plan("server-01", body, make_settings())
+        assert exc.value.status_code == 403 and not socket.payloads
+        with pytest.raises(HTTPException) as exc:
+            await gateway.get_windows_directory_plan("server-01", body, personal)
+        assert exc.value.status_code == 409 and not socket.payloads
+        gateway.connections["server-01"].capabilities = ["filesystem.windows_directory_plan"]
+        result = await gateway.get_windows_directory_plan("server-01", body, personal)
+        assert result.directory_count == 2 and result.plan_sha256 == "a" * 64
+        assert socket.payloads[0]["type"] == "directory_windows_plan_request"
+        assert "exclusive_maintenance" not in socket.payloads[0]
+        assert "approval_secret" not in socket.payloads[0]
+        socket.wrong = True
+        with pytest.raises(HTTPException) as exc:
+            await gateway.get_windows_directory_plan("server-01", body, personal)
+        assert exc.value.status_code == 502
+        assert not gateway.connections["server-01"].pending
+    finally:
+        gateway.connections.pop("server-01", None)
+
+
+@pytest.mark.asyncio
+async def test_windows_directory_intent_gateway_requires_one_use_approval(monkeypatch) -> None:
+    from remote_mcp_commander.gateway.approvals import (
+        ApprovalStore,
+        directory_intent_approval_target,
+    )
+    from remote_mcp_commander.protocol import (
+        WindowsDirectoryIntentBody,
+        WindowsDirectoryIntentResult,
+    )
+
+    store = ApprovalStore()
+    monkeypatch.setattr(gateway, "approval_store", lambda: store)
+    monkeypatch.setattr(gateway, "audit", lambda *args, **kwargs: None)
+    monkeypatch.setattr(gateway, "audit_required", lambda *args, **kwargs: None)
+
+    class IntentSocket(FakeTransferWebSocket):
+        async def send_text(self, raw):
+            payload = json.loads(raw)
+            self.payloads.append(payload)
+            request_id = payload["request_id"]
+            gateway.connections["server-01"].pending[request_id].set_result(
+                WindowsDirectoryIntentResult(
+                    request_id=request_id, intent_id=request_id,
+                    plan_sha256=payload["plan_sha256"], expires_at=1000, recorded=True,
+                )
+            )
+
+    socket = IntentSocket()
+    install_connection(socket)
+    settings = Settings(
+        agent_token="agent-placeholder-value", control_token="control-placeholder-value",
+        operation_mode="personal",
+    )
+    target = directory_intent_approval_target("a" * 64)
+    gateway.validate_approval_target("filesystem.windows_directory.intent", target)
+    grant, secret = await store.issue(
+        agent_id="server-01", operation="filesystem.windows_directory.intent",
+        target=target, ttl_s=60,
+    )
+    body = WindowsDirectoryIntentBody(
+        operation="mkdir", path="C:/workspace/new", plan_sha256="a" * 64,
+        approval_id=grant.approval_id, approval_secret=secret,
+    )
+    try:
+        with pytest.raises(HTTPException) as exc:
+            await gateway.request_windows_directory_intent("server-01", body, settings)
+        assert exc.value.status_code == 409
+        gateway.connections["server-01"].capabilities = ["filesystem.windows_directory_intent"]
+        with pytest.raises(HTTPException) as exc:
+            await gateway.request_windows_directory_intent(
+                "server-01", body.model_copy(update={"plan_sha256": "b" * 64}), settings,
+            )
+        assert exc.value.status_code == 403 and not socket.payloads
+        reply = await gateway.request_windows_directory_intent("server-01", body, settings)
+        assert reply.recorded
+        assert socket.payloads[0]["type"] == "directory_windows_intent_request"
+        assert socket.payloads[0]["approved_intent"]
+        assert "approval_secret" not in socket.payloads[0]
+        assert "exclusive_maintenance" not in socket.payloads[0]
+        with pytest.raises(HTTPException) as exc:
+            await gateway.request_windows_directory_intent("server-01", body, settings)
+        assert exc.value.status_code == 403 and len(socket.payloads) == 1
+    finally:
+        gateway.connections.pop("server-01", None)

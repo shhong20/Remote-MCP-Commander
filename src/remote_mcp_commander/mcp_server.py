@@ -5,7 +5,7 @@ import base64
 import binascii
 import secrets
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 from urllib.parse import urlparse
 
 import httpx
@@ -67,6 +67,14 @@ from remote_mcp_commander.protocol import (
     FileWriteResult,
     GitStatusResult,
     ImagePreviewResult,
+    LaunchdConfigResult,
+    LaunchdControlAction,
+    LaunchdControlDomain,
+    LaunchdControlResult,
+    LaunchdDomain,
+    LaunchdExpectedState,
+    LaunchdListResult,
+    LaunchdStatusResult,
     MultiFileReadSpec,
     OperatorConfigKey,
     OperatorConfigSnapshot,
@@ -90,6 +98,11 @@ from remote_mcp_commander.protocol import (
     PtySessionOutput,
     PtySessionResizeResult,
     PtySessionSnapshot,
+    ReplacementCommitIntentBody,
+    ReplacementCommitIntentResult,
+    ReplacementPrepareBody,
+    ReplacementPrepareResult,
+    ReplacementStatusResult,
     RuntimeConfigResult,
     RuntimeSessionFilter,
     RuntimeSessionKind,
@@ -109,6 +122,14 @@ from remote_mcp_commander.protocol import (
     UploadFinishResult,
     UploadStartResult,
     UsageStatsResult,
+    WindowsDirectoryIntentBody,
+    WindowsDirectoryIntentResult,
+    WindowsDirectoryPlanBody,
+    WindowsDirectoryPlanResult,
+    WindowsServiceConfigResult,
+    WindowsServiceControlResult,
+    WindowsServiceListResult,
+    WindowsServiceState,
 )
 
 
@@ -676,7 +697,7 @@ def build_mcp(settings: Settings) -> MCPServer:
         columns: int = 80,
         rows: int = 24,
     ) -> PtySessionSnapshot:
-        """Start an interactive PTY. Hardened mode requires one-use approval."""
+        """Start a PTY under device policy. Windows fixed profiles always require approval."""
         return await GatewayClient(settings).start_pty_session(
             agent_id,
             argv,
@@ -1070,6 +1091,82 @@ def build_mcp(settings: Settings) -> MCPServer:
         )
 
     @server.tool()
+    async def request_file_replacement_commit_intent(
+        agent_id: str,
+        transaction_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")],
+        binding_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")],
+        approval_id: str,
+        approval_secret: str,
+    ) -> ReplacementCommitIntentResult:
+        """Record approved intent only. Actual replacement requires a local operator."""
+        body = ReplacementCommitIntentBody(
+            transaction_id=transaction_id, binding_sha256=binding_sha256,
+            approval_id=approval_id, approval_secret=approval_secret,
+        )
+        return await GatewayClient(settings).request_file_replacement_commit_intent(
+            agent_id, body,
+        )
+
+    @server.tool()
+    async def request_windows_directory_intent(
+        agent_id: str,
+        operation: Literal["mkdir", "copy"],
+        path: Annotated[str, Field(min_length=1, max_length=4096)],
+        plan_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")],
+        approval_id: str,
+        approval_secret: str,
+        destination: Annotated[str, Field(min_length=1, max_length=4096)] | None = None,
+    ) -> WindowsDirectoryIntentResult:
+        """Record a one-use approved plan for local review; never execute a remote mutation."""
+        body = WindowsDirectoryIntentBody(
+            operation=operation, path=path, destination=destination, plan_sha256=plan_sha256,
+            approval_id=approval_id, approval_secret=approval_secret,
+        )
+        return await GatewayClient(settings).request_windows_directory_intent(agent_id, body)
+
+    @server.tool()
+    async def plan_windows_directory(
+        agent_id: str,
+        operation: Literal["mkdir", "copy"],
+        path: Annotated[str, Field(min_length=1, max_length=4096)],
+        destination: Annotated[str, Field(min_length=1, max_length=4096)] | None = None,
+    ) -> WindowsDirectoryPlanResult:
+        """Read a bounded native Windows directory plan; never create or copy anything."""
+        body = WindowsDirectoryPlanBody(
+            operation=operation, path=path, destination=destination,
+        )
+        return await GatewayClient(settings).get_windows_directory_plan(agent_id, body)
+
+    @server.tool()
+    async def get_file_replacement_status(
+        agent_id: str,
+        transaction_id: Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")],
+    ) -> ReplacementStatusResult:
+        """Inspect a Windows replacement transaction without committing or restoring."""
+        return await GatewayClient(settings).get_file_replacement_status(
+            agent_id, transaction_id,
+        )
+
+    @server.tool()
+    async def prepare_file_replacement(
+        agent_id: str,
+        path: str,
+        expected_sha256: str,
+        sha256: str,
+        size: Annotated[int, Field(ge=0, le=262144)],
+        data_base64: Annotated[str, Field(max_length=349528)],
+        approval_id: str,
+        approval_secret: str,
+    ) -> ReplacementPrepareResult:
+        """Prepare an approved Windows replacement candidate and backup, never overwrite."""
+        body = ReplacementPrepareBody(
+            path=path, expected_sha256=expected_sha256, sha256=sha256,
+            size=size, data_base64=data_base64,
+            approval_id=approval_id, approval_secret=approval_secret,
+        )
+        return await GatewayClient(settings).prepare_file_replacement(agent_id, body)
+
+    @server.tool()
     async def start_file_upload(
         agent_id: str,
         path: str,
@@ -1079,8 +1176,10 @@ def build_mcp(settings: Settings) -> MCPServer:
         expected_sha256: Annotated[
             str | None, Field(pattern=r"^[0-9a-f]{64}$")
         ] = None,
+        approval_id: str | None = None,
+        approval_secret: str | None = None,
     ) -> UploadStartResult:
-        """Start a resumable bounded upload session for a large file."""
+        """Start an upload. Approved Windows create-only uploads require operator approval."""
         return await GatewayClient(settings).start_upload_transfer(
             agent_id,
             path,
@@ -1088,6 +1187,8 @@ def build_mcp(settings: Settings) -> MCPServer:
             sha256,
             overwrite=overwrite,
             expected_sha256=expected_sha256,
+            **({"approval_id": approval_id} if approval_id is not None else {}),
+            **({"approval_secret": approval_secret} if approval_secret is not None else {}),
         )
 
     @server.tool()
@@ -1349,8 +1450,54 @@ def build_mcp(settings: Settings) -> MCPServer:
         return await GatewayClient(settings).process_info(agent_id, pid)
 
     @server.tool()
+    async def launchd_service_control(
+        agent_id: str, label: str, domain: LaunchdControlDomain,
+        action: LaunchdControlAction, expected_state: LaunchdExpectedState,
+        approval_id: str, approval_secret: str, expected_pid: int | None = None,
+    ) -> LaunchdControlResult:
+        """Start/restart an allowlisted LaunchAgent using an external one-use approval.
+
+        Restart terminates the old instance. Reconcile uncertain outcomes; never retry blindly.
+        """
+        return await GatewayClient(settings).launchd_service_control(
+            agent_id, label, domain, action, expected_state,
+            approval_id, approval_secret, expected_pid,
+        )
+
+    @server.tool()
+    async def launchd_service_config(
+        agent_id: str, label: str, domain: LaunchdDomain = "system",
+    ) -> LaunchdConfigResult:
+        """Read observed launchd configuration flags; unknown values are not false."""
+        return await GatewayClient(settings).launchd_service_config(agent_id, label, domain)
+
+    @server.tool()
+    async def list_launchd_services(
+        agent_id: str, domain: LaunchdDomain = "system", limit: int = 100,
+    ) -> LaunchdListResult:
+        """Read a bounded launchd list; missing PID does not imply a stopped service."""
+        return await GatewayClient(settings).list_launchd_services(agent_id, domain, limit=limit)
+
+    @server.tool()
+    async def launchd_service_status(
+        agent_id: str, label: str, domain: LaunchdDomain = "system",
+    ) -> LaunchdStatusResult:
+        """Inspect one opt-in macOS launchd service; user/gui mean the Agent's own UID."""
+        return await GatewayClient(settings).launchd_service_status(agent_id, label, domain)
+
+    @server.tool()
+    async def windows_service_config(agent_id: str, name: str) -> WindowsServiceConfigResult:
+        """Read sanitized opt-in SCM configuration, excluding command lines and account names."""
+        return await GatewayClient(settings).windows_service_config(agent_id, name)
+
+    @server.tool()
+    async def list_windows_services(agent_id: str, limit: int = 100) -> WindowsServiceListResult:
+        """Read a bounded first page of opt-in Windows SCM services. No service actions."""
+        return await GatewayClient(settings).list_windows_services(agent_id, limit=limit)
+
+    @server.tool()
     async def service_status(agent_id: str, unit: str) -> ServiceStatusResult:
-        """Read systemd service state using a fixed systemctl show query."""
+        """Read service state using systemd or opt-in Windows SCM inspection."""
         return await GatewayClient(settings).service_status(agent_id, unit)
 
     @server.tool()
@@ -1387,6 +1534,19 @@ def build_mcp(settings: Settings) -> MCPServer:
             signal,
             approval_id,
             approval_secret,
+        )
+
+    @server.tool()
+    async def windows_service_control(
+        agent_id: str, name: str, action: ServiceAction,
+        expected_state: WindowsServiceState, approval_id: str, approval_secret: str,
+    ) -> WindowsServiceControlResult:
+        """Control one allowlisted Windows service with an external one-use approval.
+
+        Uncertain outcomes require read-only reconciliation, never automatic retry.
+        """
+        return await GatewayClient(settings).windows_service_control(
+            agent_id, name, action, expected_state, approval_id, approval_secret,
         )
 
     @server.tool()

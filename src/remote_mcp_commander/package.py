@@ -325,7 +325,7 @@ def _materialize_source(root: Path, snapshot: GitSnapshot) -> None:
 
 
 def _sha256_file(path: Path) -> tuple[str, int]:
-    flags = os.O_RDONLY | int(getattr(os, "O_NOFOLLOW", 0))
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
         fd = os.open(path, flags)
     except OSError as exc:
@@ -337,11 +337,17 @@ def _sha256_file(path: Path) -> tuple[str, int]:
             raise PackagingError(f"artifact is not a regular file: {path.name}")
         if before.st_size < 1 or before.st_size > MAX_ARTIFACT_BYTES:
             raise PackagingError(f"artifact size is outside allowed bounds: {path.name}")
+        total = 0
         while True:
             chunk = os.read(fd, 1024 * 1024)
             if not chunk:
                 break
+            total += len(chunk)
+            if total > before.st_size:
+                raise PackagingError("artifact grew during hash")
             digest.update(chunk)
+        if total != before.st_size:
+            raise PackagingError("artifact byte count differs from file size")
         after = os.fstat(fd)
         identity_before = (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns)
         identity_after = (after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns)
@@ -353,7 +359,7 @@ def _sha256_file(path: Path) -> tuple[str, int]:
 
 
 def _read_small_regular(path: Path, *, limit: int, label: str) -> bytes:
-    flags = os.O_RDONLY | int(getattr(os, "O_NOFOLLOW", 0))
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
         fd = os.open(path, flags)
     except OSError as exc:
@@ -425,6 +431,12 @@ def _build_wheel(
         "PIP_NO_INDEX": "1",
         "PIP_DISABLE_PIP_VERSION_CHECK": "1",
     }
+    if os.name == "nt":
+        system_root = os.environ.get("SystemRoot")
+        if not system_root or not Path(system_root).is_absolute():
+            raise PackagingError("Windows system root unavailable")
+        env["SystemRoot"] = system_root
+        env["WINDIR"] = system_root
     _run(
         [
             builder_python,
@@ -568,7 +580,7 @@ def load_package_manifest(bundle: Path) -> PackageManifest:
 
 
 def _verify_source_artifact(path: Path, record: ArtifactRecord, manifest: PackageManifest) -> None:
-    flags = os.O_RDONLY | int(getattr(os, "O_NOFOLLOW", 0))
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
         fd = os.open(path, flags)
     except OSError as exc:

@@ -1,6 +1,7 @@
 from pathlib import Path
 
 from remote_mcp_commander.agent import capabilities
+from remote_mcp_commander.agent.platform_adapter import adapter_for
 from remote_mcp_commander.config import Settings
 from remote_mcp_commander.protocol import AgentHello
 
@@ -115,7 +116,9 @@ def test_git_capability_requires_allowed_root(monkeypatch) -> None:
 
 
 def test_pty_capability_requires_dedicated_allowlist_and_posix(monkeypatch) -> None:
-    monkeypatch.setattr(capabilities.os, "name", "posix")
+    monkeypatch.setattr(
+        capabilities, "native_adapter", lambda: adapter_for("Linux", "posix")
+    )
     monkeypatch.setattr(
         capabilities,
         "resolve_pty_executable",
@@ -211,3 +214,30 @@ def test_pdf_rewrite_capability_requires_all_fixed_tools(monkeypatch, tmp_path: 
 
     assert "pdf.render" in result
     assert "pdf.rewrite" not in result
+
+
+def test_windows_directory_plan_capability_is_separately_opted_in(
+    monkeypatch, tmp_path: Path,
+) -> None:
+    monkeypatch.setattr(capabilities, "native_adapter", lambda: adapter_for("Windows", "nt"))
+    monkeypatch.setattr(capabilities, "resolve_generic_executable", lambda *a, **kw: None)
+    key = "filesystem.windows_directory_plan"
+    for mode in ("hardened", "personal"):
+        for read_enabled in (False, True):
+            for plan_enabled in (False, True):
+                settings = make_settings(
+                    operation_mode=mode, windows_verified_read_enabled=read_enabled,
+                    windows_directory_plan_enabled=plan_enabled,
+                )
+                result = capabilities.detect_capabilities(settings, [tmp_path])
+                assert (key in result) == (
+                    mode == "personal" and read_enabled and plan_enabled
+                )
+                assert "filesystem.mutate" not in result
+                assert "filesystem.tree_mutate" not in result
+    assert key not in capabilities.detect_capabilities(
+        make_settings(
+            operation_mode="personal", windows_verified_read_enabled=True,
+            windows_directory_plan_enabled=True,
+        ), [],
+    )

@@ -1,0 +1,99 @@
+name: CPython 3.14.11 source qualification
+on:
+  push:
+    branches: [feat/cross-platform-foundation]
+    paths:
+      - '.github/workflows/python314-source-qualification.yml'
+      - 'scripts/qualify_python314_inventory.py'
+      - 'scripts/qualify_python_reference.py'
+      - 'src/remote_mcp_commander/native_linux_linkage.py'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  source-reference:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    env:
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify fixed official source artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/python314-verifier"
+          "$RUNNER_TEMP/python314-verifier/bin/python" -m pip install --disable-pip-version-check --no-input --index-url https://pypi.org/simple 'sigstore==4.6.0'
+          mkdir -m 700 "$RUNNER_TEMP/python314-source"
+          cd "$RUNNER_TEMP/python314-source"
+          base=https://www.python.org/ftp/python/3.14.11
+          curl --fail --silent --show-error --proto '=https' --max-time 120 --max-filesize 134217728 -o Python-3.14.11.tgz "$base/Python-3.14.11.tgz"
+          curl --fail --silent --show-error --proto '=https' --max-time 30 --max-filesize 4194304 -o Python-3.14.11.tgz.sigstore "$base/Python-3.14.11.tgz.sigstore"
+          echo 'f5ef0f2eee3292c1f4bc08318f5325fa1fbb050d1f1182ec44f261492281a1c4  Python-3.14.11.tgz' | shasum -a 256 --check
+          "$RUNNER_TEMP/python314-verifier/bin/python" -m sigstore verify identity --offline --bundle Python-3.14.11.tgz.sigstore --cert-identity hugo@python.org --cert-oidc-issuer https://github.com/login/oauth Python-3.14.11.tgz
+          echo PY31411_SOURCE_SIGNATURE_PASS
+      - name: Build isolated upstream interpreter and check standard library
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/python314-source"
+          echo 'f5ef0f2eee3292c1f4bc08318f5325fa1fbb050d1f1182ec44f261492281a1c4  Python-3.14.11.tgz' | shasum -a 256 --check
+          tar -xzf Python-3.14.11.tgz --no-same-owner
+          cd Python-3.14.11
+          configure_args=()
+          if [[ "$RUNNER_OS" == macOS ]]; then
+            openssl_prefix="$(brew --prefix openssl@3)"
+            test -f "$openssl_prefix/include/openssl/ssl.h"
+            configure_args+=("--with-openssl=$openssl_prefix" "--with-openssl-rpath=auto")
+          fi
+          ./configure --prefix="$RUNNER_TEMP/python314-reference" --without-ensurepip --disable-shared "${configure_args[@]}"
+          make -j2
+          make -j2 altinstall
+          "$RUNNER_TEMP/python314-reference/bin/python3.14" -I -B -c "import sys, ssl, sqlite3, hashlib, json; assert sys.version_info[:3] == (3, 14, 11); print('PY31411_STDLIB_SMOKE_PASS', sys.version, ssl.OPENSSL_VERSION, sqlite3.sqlite_version)"
+          echo 'Upstream interpreter smoke only; no project release or activation authorization.'
+      - name: Capture hosted reference inventory with separate Python 3.11
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --disable-pip-version-check --no-input ".[dev,packaging]"
+          python -B scripts/qualify_python314_inventory.py capture
+      - name: Exact-version project compatibility qualification
+        shell: bash
+        run: |
+          set -euo pipefail
+          reference="$RUNNER_TEMP/python314-reference/bin/python3.14"
+          "$reference" -I -B -m venv "$RUNNER_TEMP/python314-probe"
+          candidate="$RUNNER_TEMP/python314-probe/bin/python"
+          "$candidate" -I -B -c "import sys; assert sys.version_info[:3] == (3, 14, 11); print('PY31411_EXACT_PROJECT_PROBE')"
+          "$candidate" -m pip install --disable-pip-version-check --no-input --index-url https://pypi.org/simple ".[dev,packaging]"
+          "$candidate" -m pip check
+          "$candidate" -m compileall -q src
+          "$candidate" -I -B -c "import ssl, sqlite3, cryptography, pydantic, psutil, fastapi, mcp, websockets; import remote_mcp_commander.native_bootstrap, remote_mcp_commander.native_install; print('PY31411_PROJECT_IMPORT_PASS')"
+          "$candidate" -m pytest -q -W error::DeprecationWarning:remote_mcp_commander.native_bootstrap tests/test_native_bootstrap.py tests/test_native_python_publisher.py tests/test_native_linux_linkage.py tests/test_native_install.py tests/test_native_install_review.py tests/test_native_activation.py tests/test_native_runtime_targets.py tests/test_runtime_release_policy.py
+          "$candidate" -I -B -c "from remote_mcp_commander.package import BUILDER_PYTHON_MINOR; from remote_mcp_commander.runtime_lock import SUPPORTED_PYTHON; assert BUILDER_PYTHON_MINOR == SUPPORTED_PYTHON == '3.11'"
+          echo PY31411_EXACT_PROJECT_PROBE_PASS
+      - name: Package and installed-file integrity regression
+        shell: bash
+        run: |
+          set -euo pipefail
+          candidate="$RUNNER_TEMP/python314-probe/bin/python"
+          "$candidate" -m pytest -q tests/test_native_candidate_audit.py
+          "$candidate" -m pytest -q tests/test_package.py -k "packaging_extra_matches_build_toolchain or package_manifest_rejects_duplicate_json_keys"
+          echo PY31411_INTEGRITY_REGRESSION_PASS
+      - name: Verify unchanged reference after compatibility tests
+        shell: bash
+        run: python -B scripts/qualify_python314_inventory.py verify
+      - uses: actions/upload-artifact@v4
+        with:
+          name: python314-reference-evidence-${{ matrix.os }}
+          path: ${{ runner.temp }}/python314-reference-evidence/
+          if-no-files-found: error

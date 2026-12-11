@@ -47,6 +47,14 @@ from remote_mcp_commander.protocol import (
     FileWriteResult,
     GitStatusResult,
     ImagePreviewResult,
+    LaunchdConfigResult,
+    LaunchdControlAction,
+    LaunchdControlDomain,
+    LaunchdControlResult,
+    LaunchdDomain,
+    LaunchdExpectedState,
+    LaunchdListResult,
+    LaunchdStatusResult,
     OperatorConfigSnapshot,
     OperatorConfigUpdateResult,
     PathMutationResult,
@@ -70,6 +78,11 @@ from remote_mcp_commander.protocol import (
     PtySessionOutput,
     PtySessionResizeResult,
     PtySessionSnapshot,
+    ReplacementCommitIntentBody,
+    ReplacementCommitIntentResult,
+    ReplacementPrepareBody,
+    ReplacementPrepareResult,
+    ReplacementStatusResult,
     RuntimeSessionFilter,
     ServiceActionResult,
     ServiceLogsResult,
@@ -86,6 +99,13 @@ from remote_mcp_commander.protocol import (
     UploadFinishResult,
     UploadStartResult,
     UsageStatsResult,
+    WindowsDirectoryIntentBody,
+    WindowsDirectoryIntentResult,
+    WindowsDirectoryPlanBody,
+    WindowsDirectoryPlanResult,
+    WindowsServiceConfigResult,
+    WindowsServiceControlResult,
+    WindowsServiceListResult,
     XlsxRangeEditBody,
 )
 
@@ -789,6 +809,51 @@ class GatewayClient:
         )
         return BinaryWriteResult.model_validate(payload)
 
+    async def request_file_replacement_commit_intent(
+        self, agent_id: str, body: ReplacementCommitIntentBody,
+    ) -> ReplacementCommitIntentResult:
+        payload = await self._request(
+            "POST", f"/api/v1/agents/{agent_id}/files/replacement/commit-intent",
+            json_body=body.model_dump(), timeout_s=self.settings.transfer_request_timeout_s,
+        )
+        return ReplacementCommitIntentResult.model_validate(payload)
+
+    async def request_windows_directory_intent(
+        self, agent_id: str, body: WindowsDirectoryIntentBody,
+    ) -> WindowsDirectoryIntentResult:
+        payload = await self._request(
+            "POST", f"/api/v1/agents/{agent_id}/directories/windows/intent",
+            json_body=body.model_dump(), timeout_s=self.settings.transfer_request_timeout_s,
+        )
+        return WindowsDirectoryIntentResult.model_validate(payload)
+
+    async def get_windows_directory_plan(
+        self, agent_id: str, body: WindowsDirectoryPlanBody,
+    ) -> WindowsDirectoryPlanResult:
+        payload = await self._request(
+            "POST", f"/api/v1/agents/{agent_id}/directories/windows/plan",
+            json_body=body.model_dump(), timeout_s=self.settings.transfer_request_timeout_s,
+        )
+        return WindowsDirectoryPlanResult.model_validate(payload)
+
+    async def get_file_replacement_status(
+        self, agent_id: str, transaction_id: str,
+    ) -> ReplacementStatusResult:
+        payload = await self._request(
+            "GET", f"/api/v1/agents/{agent_id}/files/replacement/{transaction_id}",
+            timeout_s=self.settings.transfer_request_timeout_s,
+        )
+        return ReplacementStatusResult.model_validate(payload)
+
+    async def prepare_file_replacement(
+        self, agent_id: str, body: ReplacementPrepareBody,
+    ) -> ReplacementPrepareResult:
+        payload = await self._request(
+            "POST", f"/api/v1/agents/{agent_id}/files/replacement/prepare",
+            json_body=body.model_dump(), timeout_s=self.settings.transfer_request_timeout_s,
+        )
+        return ReplacementPrepareResult.model_validate(payload)
+
     async def start_upload_transfer(
         self,
         agent_id: str,
@@ -798,6 +863,8 @@ class GatewayClient:
         *,
         overwrite: bool = False,
         expected_sha256: str | None = None,
+        approval_id: str | None = None,
+        approval_secret: str | None = None,
     ) -> UploadStartResult:
         payload = await self._request(
             "POST",
@@ -808,6 +875,8 @@ class GatewayClient:
                 "sha256": sha256,
                 "overwrite": overwrite,
                 "expected_sha256": expected_sha256,
+                **({"approval_id": approval_id} if approval_id is not None else {}),
+                **({"approval_secret": approval_secret} if approval_secret is not None else {}),
             },
             timeout_s=self.settings.transfer_request_timeout_s,
         )
@@ -1146,6 +1215,66 @@ class GatewayClient:
         )
         return ProcessInfoResult.model_validate(payload)
 
+    async def launchd_service_control(
+        self, agent_id: str, label: str, domain: LaunchdControlDomain,
+        action: LaunchdControlAction, expected_state: LaunchdExpectedState,
+        approval_id: str, approval_secret: str, expected_pid: int | None = None,
+    ) -> LaunchdControlResult:
+        payload = await self._request(
+            "POST", f"/api/v1/agents/{agent_id}/services/macos/control",
+            json_body={
+                "label": label, "domain": domain, "action": action,
+                "expected_state": expected_state, "expected_pid": expected_pid,
+                "approval_id": approval_id, "approval_secret": approval_secret,
+            },
+        )
+        return LaunchdControlResult.model_validate(payload)
+
+    async def launchd_service_config(
+        self, agent_id: str, label: str, domain: LaunchdDomain = "system",
+    ) -> LaunchdConfigResult:
+        payload = await self._request(
+            "POST", f"/api/v1/agents/{agent_id}/services/macos/config",
+            json_body={"label": label, "domain": domain},
+        )
+        return LaunchdConfigResult.model_validate(payload)
+
+    async def list_launchd_services(
+        self, agent_id: str, domain: LaunchdDomain = "system", *, limit: int = 100,
+    ) -> LaunchdListResult:
+        payload = await self._request(
+            "POST", f"/api/v1/agents/{agent_id}/services/macos/list",
+            json_body={"domain": domain, "limit": limit},
+        )
+        return LaunchdListResult.model_validate(payload)
+
+    async def launchd_service_status(
+        self, agent_id: str, label: str, domain: LaunchdDomain = "system",
+    ) -> LaunchdStatusResult:
+        payload = await self._request(
+            "POST", f"/api/v1/agents/{agent_id}/services/macos/status",
+            json_body={"label": label, "domain": domain},
+        )
+        return LaunchdStatusResult.model_validate(payload)
+
+    async def windows_service_config(
+        self, agent_id: str, name: str,
+    ) -> WindowsServiceConfigResult:
+        payload = await self._request(
+            "POST", f"/api/v1/agents/{agent_id}/services/windows/config",
+            json_body={"name": name},
+        )
+        return WindowsServiceConfigResult.model_validate(payload)
+
+    async def list_windows_services(
+        self, agent_id: str, *, limit: int = 100,
+    ) -> WindowsServiceListResult:
+        payload = await self._request(
+            "POST", f"/api/v1/agents/{agent_id}/services/windows/list",
+            json_body={"limit": limit},
+        )
+        return WindowsServiceListResult.model_validate(payload)
+
     async def service_status(self, agent_id: str, unit: str) -> ServiceStatusResult:
         payload = await self._request(
             "POST",
@@ -1195,6 +1324,19 @@ class GatewayClient:
             },
         )
         return ProcessSignalResult.model_validate(payload)
+
+    async def windows_service_control(
+        self, agent_id: str, name: str, action: str, expected_state: str,
+        approval_id: str, approval_secret: str,
+    ) -> WindowsServiceControlResult:
+        payload = await self._request(
+            "POST", f"/api/v1/agents/{agent_id}/services/windows/control",
+            json_body={
+                "name": name, "action": action, "expected_state": expected_state,
+                "approval_id": approval_id, "approval_secret": approval_secret,
+            },
+        )
+        return WindowsServiceControlResult.model_validate(payload)
 
     async def service_action(
         self,

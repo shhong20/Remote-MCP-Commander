@@ -8,6 +8,14 @@ from pathlib import Path
 
 from remote_mcp_commander.agent.env_policy import merge_command_env
 from remote_mcp_commander.agent.file_ops import resolve_allowed_directory
+from remote_mcp_commander.agent.native_commands import (
+    WINDOWS_STDIN_PROFILE,
+    is_windows,
+    native_launch_args,
+    validate_native_options,
+)
+from remote_mcp_commander.agent.windows_devtools import VERSION_PROFILES
+from remote_mcp_commander.agent.windows_job_async import run_job_capture
 from remote_mcp_commander.policy import (
     TRUSTED_GENERIC_EXEC_PATH,
     resolve_generic_executable,
@@ -72,26 +80,67 @@ async def execute_argv(
     env_overrides: dict[str, str] | None = None,
     cwd: str | None = None,
     roots: list[Path] | None = None,
+    windows_tool_registry_json: str = "{}",
 ) -> CommandResult:
-    executable = Path(argv[0]).name
     policy_error = validate_generic_argv(
         argv, mode=policy_mode, personal_allowlist=allowlist
     )
     if policy_error is not None:
         return CommandResult(request_id=request_id, rejected=True, error=policy_error)
+    executable = Path(argv[0]).name
+    native_error = validate_native_options(argv, cwd=cwd, env=env_overrides)
+    if native_error is not None:
+        return CommandResult(request_id=request_id, rejected=True, error=native_error)
     if executable not in allowlist:
         return CommandResult(
             request_id=request_id,
             rejected=True,
             error=f"executable not allowed: {executable}",
         )
-    resolved = resolve_generic_executable(executable, search_path=exec_search_path)
+    if executable in VERSION_PROFILES:
+        resolved = await asyncio.to_thread(
+            resolve_generic_executable, executable, search_path=exec_search_path,
+            windows_tool_registry_json=windows_tool_registry_json,
+        )
+    else:
+        resolved = resolve_generic_executable(executable, search_path=exec_search_path)
     if resolved is None:
         return CommandResult(
             request_id=request_id,
             rejected=True,
             error=f"executable not found in trusted path: {executable}",
         )
+    if executable == WINDOWS_STDIN_PROFILE:
+        return CommandResult(
+            request_id=request_id, rejected=True, error="use a command session for stdin",
+        )
+    if is_windows():
+        # Only validated native read-only profiles reach this branch. Never
+        # fall back to a subprocess outside the job if native creation fails.
+        try:
+            result = await run_job_capture(
+                Path(resolved), native_launch_args(argv),
+                timeout_s=timeout_s, max_output_bytes=max_output_bytes
+            )
+            return CommandResult(
+                request_id=request_id,
+                returncode=result.returncode,
+                stdout=result.stdout.decode("utf-8", errors="replace"),
+                stderr=result.stderr.decode("utf-8", errors="replace"),
+                stdout_truncated=result.stdout_truncated,
+                stderr_truncated=result.stderr_truncated,
+                timed_out=result.timed_out,
+                error="execution timed out" if result.timed_out else None,
+            )
+        except asyncio.CancelledError:
+            raise
+        except (OSError, RuntimeError, ValueError) as exc:
+            return CommandResult(
+                request_id=request_id,
+                rejected=True,
+                error=f"Windows native execution failed: {type(exc).__name__}",
+            )
+
     try:
         resolved_cwd = resolve_allowed_directory(cwd, roots or []) if cwd is not None else None
         process_env = merge_command_env(
@@ -106,6 +155,7 @@ async def execute_argv(
         process = await asyncio.create_subprocess_exec(
             resolved,
             *argv[1:],
+            close_fds=True,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
             env=process_env,

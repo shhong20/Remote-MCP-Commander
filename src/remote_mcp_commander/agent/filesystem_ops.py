@@ -7,6 +7,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from remote_mcp_commander.agent.file_ops import resolve_allowed_path
+from remote_mcp_commander.agent.windows_directory_handles import (
+    list_verified_directory,
+    verified_file_info,
+)
+from remote_mcp_commander.agent.windows_directory_tree import list_verified_tree
 from remote_mcp_commander.protocol import (
     DirectoryEntry,
     DirectoryListResult,
@@ -49,8 +54,16 @@ def _list_directory_sync(
     *,
     roots: list[Path],
     limit: int,
+    windows_read_enabled: bool = False,
 ) -> DirectoryListResult:
     try:
+        if os.name == "nt":
+            if not windows_read_enabled:
+                raise PermissionError("Windows verified directory reads are disabled")
+            path, entries, truncated = list_verified_directory(raw_path, roots, limit=limit)
+            return DirectoryListResult(
+                request_id=request_id, path=path, entries=entries, truncated=truncated,
+            )
         path = resolve_allowed_path(raw_path, roots).resolve(strict=True)
         if not path.is_dir():
             return DirectoryListResult(
@@ -97,6 +110,7 @@ async def list_directory(
     *,
     roots: list[Path],
     limit: int,
+    windows_read_enabled: bool = False,
 ) -> DirectoryListResult:
     return await asyncio.to_thread(
         _list_directory_sync,
@@ -104,6 +118,7 @@ async def list_directory(
         raw_path,
         roots=roots,
         limit=limit,
+        windows_read_enabled=windows_read_enabled,
     )
 
 
@@ -122,8 +137,14 @@ def _lstat_allowed_path(raw_path: str, roots: list[Path]) -> tuple[Path, os.stat
     return candidate, candidate.lstat()
 
 
-def _file_info_sync(request_id: str, raw_path: str, *, roots: list[Path]) -> FileInfoResult:
+def _file_info_sync(
+    request_id: str, raw_path: str, *, roots: list[Path], windows_read_enabled: bool = False,
+) -> FileInfoResult:
     try:
+        if os.name == "nt":
+            if not windows_read_enabled:
+                raise PermissionError("Windows verified file metadata is disabled")
+            return verified_file_info(request_id, raw_path, roots)
         path, metadata = _lstat_allowed_path(raw_path, roots)
         kind = _kind(metadata.st_mode)
         return FileInfoResult(
@@ -138,12 +159,15 @@ def _file_info_sync(request_id: str, raw_path: str, *, roots: list[Path]) -> Fil
         return FileInfoResult(request_id=request_id, rejected=True, error=str(exc))
 
 
-async def file_info(request_id: str, raw_path: str, *, roots: list[Path]) -> FileInfoResult:
+async def file_info(
+    request_id: str, raw_path: str, *, roots: list[Path], windows_read_enabled: bool = False,
+) -> FileInfoResult:
     return await asyncio.to_thread(
         _file_info_sync,
         request_id,
         raw_path,
         roots=roots,
+        windows_read_enabled=windows_read_enabled,
     )
 
 
@@ -156,8 +180,16 @@ def _list_directory_tree_sync(
     include_hidden: bool,
     per_directory_limit: int,
     max_entries: int,
+    windows_read_enabled: bool = False,
 ) -> DirectoryTreeResult:
     try:
+        if os.name == "nt":
+            if not windows_read_enabled:
+                raise PermissionError("Windows verified directory tree reads are disabled")
+            return list_verified_tree(
+                request_id, raw_path, roots, depth=depth, include_hidden=include_hidden,
+                per_directory_limit=per_directory_limit, max_entries=max_entries,
+            )
         root = resolve_allowed_path(raw_path, roots).resolve(strict=True)
         if not root.is_dir() or not _inside_roots(root, roots):
             raise PermissionError("tree root must be a directory inside allowed roots")
@@ -257,13 +289,16 @@ async def list_directory_tree(
     include_hidden: bool,
     per_directory_limit: int,
     max_entries: int,
+    windows_read_enabled: bool = False,
 ) -> DirectoryTreeResult:
     return await asyncio.to_thread(
         _list_directory_tree_sync,
         request_id,
         raw_path,
-        roots=roots,        depth=depth,
+        roots=roots,
+        depth=depth,
         include_hidden=include_hidden,
         per_directory_limit=per_directory_limit,
         max_entries=max_entries,
+        windows_read_enabled=windows_read_enabled,
     )

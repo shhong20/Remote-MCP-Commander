@@ -6,6 +6,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 import pytest
@@ -13,6 +14,8 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from remote_mcp_commander.native_candidate import install_runtime_candidate
+from remote_mcp_commander.native_candidate_audit import audit_candidate
 from remote_mcp_commander.package import build_bundle
 from remote_mcp_commander.package_signing import sign_package_bundle
 from remote_mcp_commander.runtime_lock import (
@@ -35,10 +38,10 @@ from remote_mcp_commander.runtime_signing import (
 )
 
 
-def _write_project(root: Path) -> None:
+def _write_project(root: Path, version: str = "1.2.3") -> None:
     package = root / "src" / "remote_mcp_commander"
     package.mkdir(parents=True)
-    (package / "__init__.py").write_text('__version__ = "1.2.3"\n')
+    (package / "__init__.py").write_text(f'__version__ = "{version}"\n')
     (package / "protocol.py").write_text("PROTOCOL_MIN_SUPPORTED = 1\nPROTOCOL_MAX_SUPPORTED = 1\n")
     (root / "README.md").write_text("# runtime fixture\n")
     (root / "pyproject.toml").write_text(
@@ -50,7 +53,7 @@ def _write_project(root: Path) -> None:
                 "",
                 "[project]",
                 'name = "remote-mcp-commander"',
-                'version = "1.2.3"',
+                f'version = "{version}"',
                 'description = "runtime lock fixture"',
                 'requires-python = ">=3.11"',
                 "dependencies = []",
@@ -107,10 +110,10 @@ def _make_keypair(root: Path) -> tuple[Path, Path]:
     return private_path, trusted
 
 
-def _build_fixture(root: Path) -> tuple[Path, Path, Path]:
+def _build_fixture(root: Path, version: str = "1.2.3") -> tuple[Path, Path, Path]:
     repo = root / "repo"
     repo.mkdir()
-    _write_project(repo)
+    _write_project(repo, version)
     commit = _commit_repo(repo)
     package_bundle = root / "package-bundle"
     build_bundle(repo=repo, commit=commit, output=package_bundle, builder_python=sys.executable)
@@ -219,7 +222,13 @@ def test_runtime_lock_rejects_target_change(
     if os.name != "nt":
         path.chmod(0o644)
     payload = json.loads(path.read_text())
-    payload["target"]["platform_tag"] = "other-linux-x86_64"
+    if payload["target"]["system"] == "darwin":
+        current = payload["target"]["platform_tag"]
+        payload["target"]["platform_tag"] = (
+            "macosx-99.0-" + current.rsplit("-", 1)[1]
+        )
+    else:
+        payload["target"]["platform_tag"] = "other-linux-x86_64"
     path.write_text(json.dumps(payload, sort_keys=True, separators=(",", ":")) + "\n")
     if os.name != "nt":
         path.chmod(0o444)
@@ -574,3 +583,71 @@ def test_runtime_cli_sign_and_verify_trusted(
     )
     payload = json.loads(capsys.readouterr().out)
     assert payload["signature"]["key_id"] == "runtime-2026"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX native candidate audit")
+def test_candidate_audit_round_trip(runtime_fixture, tmp_path):
+    if os.getuid() == 0:
+        pytest.skip("ordinary POSIX user required")
+    package, package_trust, runtime = _copy_fixture(runtime_fixture, tmp_path)
+    private, runtime_trust = _make_runtime_keypair(tmp_path / "runtime-keys")
+    sign_runtime_bundle(
+        runtime, package_bundle=package, trusted_package_keys=package_trust,
+        key_id="runtime-2026", private_key_path=private,
+    )
+    with tempfile.TemporaryDirectory(dir=Path.home()) as raw:
+        destination = Path(raw) / "candidate"
+        options = dict(
+            destination=destination, runtime_bundle=runtime, package_bundle=package,
+            trusted_package_keys=package_trust, trusted_runtime_keys=runtime_trust,
+        )
+        installed = install_runtime_candidate(**options)
+        assert installed["ok"] and not installed["activated"]
+        result = audit_candidate(**options)
+        assert result["ok"] and result["signed_payload_files"] > 0
+        assert not result["activation_ready"]
+        assert audit_candidate(
+            **options, expected_inventory_sha256=result["inventory_sha256"],
+        )["baseline_matched"]
+        from native_install_lifecycle_fixture import exercise_review_and_service
+
+        def write_config(path, data):
+            path.write_bytes(data)
+            path.chmod(0o600)
+
+        exercise_review_and_service(Path(raw), options, result, write_config)
+        (destination / "extra").write_bytes(b"change")
+        with pytest.raises(RuntimeLockError, match="inventory digest mismatch"):
+            audit_candidate(**options, expected_inventory_sha256=result["inventory_sha256"])
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX two-version signed fixture")
+def test_native_two_version_transition_round_trip(runtime_fixture, tmp_path):
+    if os.getuid() == 0:
+        pytest.skip("ordinary POSIX user required")
+    from native_install_lifecycle_fixture import exercise_two_version_transition
+
+    def signed_options(fixture, folder):
+        folder.mkdir()
+        package, package_trust, runtime = _copy_fixture(fixture, folder)
+        private, runtime_trust = _make_runtime_keypair(folder / "runtime-keys")
+        sign_runtime_bundle(
+            runtime, package_bundle=package, trusted_package_keys=package_trust,
+            key_id="runtime-2026", private_key_path=private,
+        )
+        return dict(
+            runtime_bundle=runtime, package_bundle=package,
+            trusted_package_keys=package_trust, trusted_runtime_keys=runtime_trust,
+        )
+
+    newer_root = tmp_path / "newer-build"
+    newer_root.mkdir()
+    newer = _build_fixture(newer_root, version="1.2.4")
+    old_options = signed_options(runtime_fixture, tmp_path / "old-signed")
+    new_options = signed_options(newer, tmp_path / "new-signed")
+    with tempfile.TemporaryDirectory(dir=Path.home()) as raw:
+        def write_config(path, data):
+            path.write_bytes(data)
+            path.chmod(0o600)
+
+        exercise_two_version_transition(Path(raw), old_options, new_options, write_config)

@@ -238,3 +238,61 @@ async def test_pty_rejects_partial_approval_fields() -> None:
         assert exc_info.value.status_code == 422
     finally:
         gateway.connections.pop("server-01", None)
+
+
+@pytest.mark.asyncio
+async def test_windows_pty_requires_explicit_policy_and_real_approval(monkeypatch) -> None:
+    from remote_mcp_commander.protocol import ApprovalCreateBody
+
+    payloads = []
+
+    class Socket(FakePtyWebSocket):
+        async def send_text(self, raw: str) -> None:
+            payloads.append(json.loads(raw))
+            await super().send_text(raw)
+
+    gateway.approval_store.cache_clear()
+    connection = gateway.AgentConnection(websocket=Socket())  # type: ignore[arg-type]
+    connection.platform = "Windows-11"
+    connection.capabilities = ["command.pty", "command.pty_windows_fixed"]
+    gateway.connections["server-01"] = connection
+    monkeypatch.setattr(gateway, "audit", lambda *args, **kwargs: None)
+    monkeypatch.setattr(gateway, "audit_required", lambda *args, **kwargs: None)
+    settings = Settings(
+        operation_mode="personal", windows_conpty_enabled=True,
+        pty_agent_policies_json='{"server-01":["windows-terminal-echo","cmd"]}',
+    )
+    argv = ["windows-terminal-echo"]
+    target = gateway.pty_approval_target(argv)
+    try:
+        ticket = await gateway.create_approval(
+            ApprovalCreateBody(agent_id="server-01", operation="pty.start", target=target),
+            settings,
+        )
+        body = PtySessionStartBody(
+            argv=argv, approval_id=ticket.approval_id, approval_secret=ticket.approval_secret,
+        )
+        for invalid, policy in [
+            (body, settings.model_copy(update={"windows_conpty_enabled": False})),
+            (body, settings.model_copy(update={"pty_agent_policies_json": "{}"})),
+            (body.model_copy(update={"argv": ["cmd"]}), settings),
+            (body.model_copy(update={"argv": argv + ["unexpected"]}), settings),
+            (body.model_copy(update={"cwd": "C:/"}), settings),
+            (body.model_copy(update={"env": {"PATH": "bad"}}), settings),
+            (PtySessionStartBody(argv=argv), settings),
+        ]:
+            with pytest.raises(HTTPException) as exc:
+                await gateway.start_pty_session("server-01", invalid, policy)
+            assert exc.value.status_code == 403
+        assert not payloads
+        result = await gateway.start_pty_session("server-01", body, settings)
+        assert result.state == "running"
+        assert payloads[0]["approved_start"] is True
+        assert "approval_secret" not in payloads[0] and "approval_id" not in payloads[0]
+        with pytest.raises(HTTPException) as exc:
+            await gateway.start_pty_session("server-01", body, settings)
+        assert exc.value.status_code == 403
+        assert len(payloads) == 1
+    finally:
+        gateway.connections.pop("server-01", None)
+        gateway.approval_store.cache_clear()

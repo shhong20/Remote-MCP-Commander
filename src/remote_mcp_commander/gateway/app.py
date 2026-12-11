@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
+import hashlib
 import re
 import secrets
 import uuid
@@ -25,8 +28,18 @@ from fastapi import (
 )
 
 from remote_mcp_commander import __version__
+from remote_mcp_commander.agent.windows_conpty_policy import validate_windows_conpty_profile
 from remote_mcp_commander.config import Settings, apply_operator_overrides, get_settings
-from remote_mcp_commander.gateway.approvals import ApprovalError, ApprovalStore
+from remote_mcp_commander.gateway.approvals import (
+    ApprovalError,
+    ApprovalStore,
+    directory_intent_approval_target,
+    launchd_control_target,
+    replacement_commit_approval_target,
+    replacement_prepare_approval_target,
+    upload_create_approval_target,
+    windows_service_control_target,
+)
 from remote_mcp_commander.gateway.audit import (
     audit,
     audit_required,
@@ -161,6 +174,18 @@ from remote_mcp_commander.protocol import (
     ImagePreviewBody,
     ImagePreviewRequest,
     ImagePreviewResult,
+    LaunchdConfigBody,
+    LaunchdConfigRequest,
+    LaunchdConfigResult,
+    LaunchdControlBody,
+    LaunchdControlRequest,
+    LaunchdControlResult,
+    LaunchdListBody,
+    LaunchdListRequest,
+    LaunchdListResult,
+    LaunchdStatusBody,
+    LaunchdStatusRequest,
+    LaunchdStatusResult,
     OperatorConfigSetBody,
     OperatorConfigSnapshot,
     OperatorConfigUpdateResult,
@@ -215,6 +240,14 @@ from remote_mcp_commander.protocol import (
     PtySessionStatusRequest,
     RegisteredDevice,
     RegisteredDeviceList,
+    ReplacementCommitIntentBody,
+    ReplacementCommitIntentRequest,
+    ReplacementCommitIntentResult,
+    ReplacementPrepareBody,
+    ReplacementPrepareRequest,
+    ReplacementPrepareResult,
+    ReplacementStatusRequest,
+    ReplacementStatusResult,
     RevokeResult,
     ServiceActionBody,
     ServiceActionRequest,
@@ -252,6 +285,21 @@ from remote_mcp_commander.protocol import (
     UploadStartRequest,
     UploadStartResult,
     UsageStatsResult,
+    WindowsDirectoryIntentBody,
+    WindowsDirectoryIntentRequest,
+    WindowsDirectoryIntentResult,
+    WindowsDirectoryPlanBody,
+    WindowsDirectoryPlanRequest,
+    WindowsDirectoryPlanResult,
+    WindowsServiceConfigBody,
+    WindowsServiceConfigRequest,
+    WindowsServiceConfigResult,
+    WindowsServiceControlBody,
+    WindowsServiceControlRequest,
+    WindowsServiceControlResult,
+    WindowsServiceListBody,
+    WindowsServiceListRequest,
+    WindowsServiceListResult,
     XlsxRangeEditBody,
     XlsxRangeEditRequest,
 )
@@ -267,6 +315,11 @@ AgentReply = (
     | BinaryReadResult
     | BinaryWriteResult
     | UploadStartResult
+    | ReplacementPrepareResult
+    | ReplacementCommitIntentResult
+    | ReplacementStatusResult
+    | WindowsDirectoryPlanResult
+    | WindowsDirectoryIntentResult
     | UploadChunkResult
     | UploadFinishResult
     | DownloadStartResult
@@ -297,6 +350,13 @@ AgentReply = (
     | ProcessListResult
     | ProcessInfoResult
     | ServiceStatusResult
+    | WindowsServiceListResult
+    | WindowsServiceConfigResult
+    | LaunchdConfigResult
+    | LaunchdControlResult
+    | LaunchdListResult
+    | LaunchdStatusResult
+    | WindowsServiceControlResult
     | ProcessTerminateResult
     | ProcessSignalResult
     | ServiceActionResult
@@ -431,6 +491,18 @@ def validate_command_session_id(session_id: str) -> None:
 def validate_approval_target(operation: str, target: str) -> None:
     if operation == "process.terminate" or operation.startswith("process.signal."):
         valid = PROCESS_APPROVAL_TARGET_RE.fullmatch(target) is not None
+    elif operation == "filesystem.windows_directory.intent":
+        valid = re.fullmatch(r"directory-intent-sha256:[a-f0-9]{64}", target) is not None
+    elif operation == "file.replacement.commit":
+        valid = re.fullmatch(r"replacement-commit-sha256:[a-f0-9]{64}", target) is not None
+    elif operation == "file.replacement.prepare":
+        valid = re.fullmatch(r"replacement-prepare-sha256:[a-f0-9]{64}", target) is not None
+    elif operation == "file.upload.create":
+        valid = re.fullmatch(r"upload-sha256:[a-f0-9]{64}", target) is not None
+    elif operation.startswith("service.macos_launchd."):
+        valid = re.fullmatch(r"launchd-sha256:[a-f0-9]{64}", target) is not None
+    elif operation.startswith("service.windows_scm."):
+        valid = re.fullmatch(r"windows-scm-sha256:[a-f0-9]{64}", target) is not None
     elif operation == "pty.start":
         valid = PTY_APPROVAL_TARGET_RE.fullmatch(target) is not None
     else:
@@ -1286,6 +1358,22 @@ async def start_pty_session(
     if connection is None:
         raise HTTPException(status_code=404, detail="agent not connected")
     require_agent_capability(connection, "command.pty")
+    windows_terminal = (
+        "command.pty_windows_fixed" in connection.capabilities
+        or (connection.platform or "").lower().startswith("windows")
+    )
+    if windows_terminal:
+        require_agent_capability(connection, "command.pty_windows_fixed")
+        if not settings.personal_mode or not settings.windows_conpty_enabled:
+            raise HTTPException(status_code=403, detail="Windows terminal is disabled by Gateway")
+        error = validate_windows_conpty_profile(body.argv, cwd=body.cwd, env=body.env)
+        if error is not None:
+            raise HTTPException(status_code=403, detail=error)
+        policy = settings.pty_agent_policies.get(agent_id)
+        if policy is None or body.argv[0] not in policy:
+            raise HTTPException(
+                status_code=403, detail="explicit Windows PTY Agent policy required",
+            )
     if body.cwd is not None:
         require_agent_capability(connection, "command.cwd")
     if body.env:
@@ -1299,7 +1387,9 @@ async def start_pty_session(
             status_code=422, detail="both PTY approval fields are required together"
         )
 
-    approval_required = not settings.personal_mode or settings.personal_pty_approval_required
+    approval_required = (
+        windows_terminal or not settings.personal_mode or settings.personal_pty_approval_required
+    )
     grant = None
     if approval_required or has_approval_id:
         if body.approval_id is None or body.approval_secret is None:
@@ -1352,10 +1442,14 @@ async def start_pty_session(
             env=body.env,
             columns=body.columns,
             rows=body.rows,
+            approved_start=windows_terminal and grant is not None,
         )
-        await connection.websocket.send_text(request.model_dump_json())
+        wire = request.model_dump_json(exclude=None if windows_terminal else {"approved_start"})
+        await connection.websocket.send_text(wire)
         reply = await asyncio.wait_for(future, timeout=settings.request_timeout_s)
-        if not isinstance(reply, PtySessionSnapshot):
+        if not isinstance(reply, PtySessionSnapshot) or (
+            windows_terminal and (reply.request_id != request_id or reply.session_id != session_id)
+        ):
             raise HTTPException(status_code=502, detail="unexpected agent response")
         audit(
             "pty_session_started",
@@ -2435,6 +2529,261 @@ async def write_binary_file(
 
 
 @app.post(
+    "/api/v1/agents/{agent_id}/directories/windows/plan",
+    dependencies=[Depends(require_control_token)],
+)
+async def get_windows_directory_plan(
+    agent_id: str, body: WindowsDirectoryPlanBody, settings: SettingsDep,
+) -> WindowsDirectoryPlanResult:
+    if not settings.personal_mode:
+        raise HTTPException(status_code=403, detail="directory planning requires personal mode")
+    connection = connections.get(agent_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="agent not connected")
+    require_agent_capability(connection, "filesystem.windows_directory_plan")
+    request_id = uuid.uuid4().hex
+    future = pending_request(connection, request_id)
+    try:
+        request = WindowsDirectoryPlanRequest(request_id=request_id, **body.model_dump())
+        await connection.websocket.send_text(request.model_dump_json())
+        reply = await asyncio.wait_for(future, timeout=settings.transfer_request_timeout_s)
+        if not isinstance(reply, WindowsDirectoryPlanResult) or (
+            reply.request_id != request_id or reply.operation != body.operation
+            or reply.path != body.path or reply.destination != body.destination
+            or (not reply.rejected and reply.plan_sha256 is None)
+        ):
+            raise HTTPException(status_code=502, detail="unexpected agent response")
+        audit(
+            "windows_directory_plan_read", agent_id=agent_id,
+            operation=body.operation, rejected=reply.rejected,
+        )
+        return reply
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="directory planning timed out") from exc
+    except ConnectionError as exc:
+        raise HTTPException(status_code=503, detail="agent disconnected") from exc
+    finally:
+        connection.pending.pop(request_id, None)
+
+
+@app.get(
+    "/api/v1/agents/{agent_id}/files/replacement/{transaction_id}",
+    dependencies=[Depends(require_control_token)],
+)
+async def get_file_replacement_status(
+    agent_id: str, transaction_id: str, settings: SettingsDep,
+) -> ReplacementStatusResult:
+    validate_command_session_id(transaction_id)
+    connection = connections.get(agent_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="agent not connected")
+    require_agent_capability(connection, "file.replacement.status")
+    if not re.fullmatch(r"[0-9a-f]{32}", transaction_id):
+        raise HTTPException(status_code=422, detail="invalid replacement transaction ID")
+    request_id = uuid.uuid4().hex
+    future = pending_request(connection, request_id)
+    try:
+        request = ReplacementStatusRequest(
+            request_id=request_id, transaction_id=transaction_id,
+        )
+        await connection.websocket.send_text(request.model_dump_json())
+        reply = await asyncio.wait_for(future, timeout=settings.transfer_request_timeout_s)
+        if not isinstance(reply, ReplacementStatusResult) or (
+            reply.transaction_id != transaction_id
+        ):
+            raise HTTPException(status_code=502, detail="unexpected agent response")
+        audit(
+            "replacement_status_read", agent_id=agent_id,
+            transaction_id=transaction_id, rejected=reply.rejected,
+        )
+        return reply
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="replacement status timed out") from exc
+    except ConnectionError as exc:
+        raise HTTPException(status_code=503, detail="agent disconnected") from exc
+    finally:
+        connection.pending.pop(request_id, None)
+
+
+@app.post(
+    "/api/v1/agents/{agent_id}/directories/windows/intent",
+    dependencies=[Depends(require_control_token)],
+)
+async def request_windows_directory_intent(
+    agent_id: str, body: WindowsDirectoryIntentBody, settings: SettingsDep,
+) -> WindowsDirectoryIntentResult:
+    if not settings.personal_mode:
+        raise HTTPException(status_code=403, detail="directory intent requires personal mode")
+    connection = connections.get(agent_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="agent not connected")
+    require_agent_capability(connection, "filesystem.windows_directory_intent")
+    target = directory_intent_approval_target(body.plan_sha256)
+    try:
+        grant = await approval_store().consume(
+            approval_id=body.approval_id, secret=body.approval_secret, agent_id=agent_id,
+            operation="filesystem.windows_directory.intent", target=target,
+        )
+    except ApprovalError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    audit_required(
+        "approval_consumed", approval_id=grant.approval_id, agent_id=agent_id,
+        operation=grant.operation, target=grant.target,
+    )
+    request_id = uuid.uuid4().hex
+    future = pending_request(connection, request_id)
+    try:
+        request = WindowsDirectoryIntentRequest(
+            request_id=request_id, operation=body.operation, path=body.path,
+            destination=body.destination, plan_sha256=body.plan_sha256, approved_intent=True,
+        )
+        await connection.websocket.send_text(request.model_dump_json())
+        reply = await asyncio.wait_for(future, timeout=settings.transfer_request_timeout_s)
+        if not isinstance(reply, WindowsDirectoryIntentResult) or (
+            reply.request_id != request_id
+            or (reply.recorded and (
+                reply.rejected or reply.intent_id != request_id
+                or reply.plan_sha256 != body.plan_sha256 or reply.expires_at is None
+            ))
+        ):
+            raise HTTPException(status_code=502, detail="unexpected agent response")
+        audit(
+            "windows_directory_intent_recorded", agent_id=agent_id,
+            intent_id=reply.intent_id, recorded=reply.recorded, rejected=reply.rejected,
+        )
+        return reply
+    except TimeoutError as exc:
+        raise HTTPException(
+            status_code=504, detail="intent outcome uncertain; inspect local journal",
+        ) from exc
+    except ConnectionError as exc:
+        raise HTTPException(
+            status_code=503, detail="agent disconnected; inspect local journal",
+        ) from exc
+    finally:
+        connection.pending.pop(request_id, None)
+
+
+@app.post(
+    "/api/v1/agents/{agent_id}/files/replacement/commit-intent",
+    dependencies=[Depends(require_control_token)],
+)
+async def request_file_replacement_commit_intent(
+    agent_id: str, body: ReplacementCommitIntentBody, settings: SettingsDep,
+) -> ReplacementCommitIntentResult:
+    connection = connections.get(agent_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="agent not connected")
+    require_agent_capability(connection, "file.replacement.commit_intent")
+    target = replacement_commit_approval_target(body.binding_sha256)
+    try:
+        grant = await approval_store().consume(
+            approval_id=body.approval_id, secret=body.approval_secret,
+            agent_id=agent_id, operation="file.replacement.commit", target=target,
+        )
+    except ApprovalError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    audit_required(
+        "approval_consumed", approval_id=grant.approval_id, agent_id=agent_id,
+        operation=grant.operation, target=grant.target,
+    )
+    request_id = uuid.uuid4().hex
+    future = pending_request(connection, request_id)
+    try:
+        request = ReplacementCommitIntentRequest(
+            request_id=request_id, transaction_id=body.transaction_id,
+            binding_sha256=body.binding_sha256, approved_intent=True,
+        )
+        await connection.websocket.send_text(request.model_dump_json())
+        reply = await asyncio.wait_for(future, timeout=settings.transfer_request_timeout_s)
+        if not isinstance(reply, ReplacementCommitIntentResult) or (
+            reply.transaction_id != body.transaction_id
+            or (reply.recorded and reply.binding_sha256 != body.binding_sha256)
+        ):
+            raise HTTPException(status_code=502, detail="unexpected agent response")
+        audit(
+            "replacement_commit_intent_recorded", agent_id=agent_id,
+            transaction_id=body.transaction_id, recorded=reply.recorded,
+            rejected=reply.rejected,
+        )
+        return reply
+    except TimeoutError as exc:
+        raise HTTPException(
+            status_code=504, detail="intent outcome uncertain; inspect local journal",
+        ) from exc
+    except ConnectionError as exc:
+        raise HTTPException(
+            status_code=503, detail="agent disconnected; inspect local journal",
+        ) from exc
+    finally:
+        connection.pending.pop(request_id, None)
+
+
+@app.post(
+    "/api/v1/agents/{agent_id}/files/replacement/prepare",
+    dependencies=[Depends(require_control_token)],
+)
+async def prepare_file_replacement(
+    agent_id: str, body: ReplacementPrepareBody, settings: SettingsDep,
+) -> ReplacementPrepareResult:
+    connection = connections.get(agent_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="agent not connected")
+    require_agent_capability(connection, "file.replacement.prepare")
+    try:
+        data = base64.b64decode(body.data_base64, validate=True)
+    except (ValueError, binascii.Error) as exc:
+        raise HTTPException(status_code=422, detail="invalid replacement data") from exc
+    if (
+        body.expected_sha256 == body.sha256 or len(data) != body.size
+        or hashlib.sha256(data).hexdigest() != body.sha256
+    ):
+        raise HTTPException(status_code=422, detail="replacement content mismatch")
+    target = replacement_prepare_approval_target(
+        body.path, body.expected_sha256, body.sha256, body.size,
+    )
+    try:
+        grant = await approval_store().consume(
+            approval_id=body.approval_id, secret=body.approval_secret,
+            agent_id=agent_id, operation="file.replacement.prepare", target=target,
+        )
+    except ApprovalError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    audit_required(
+        "approval_consumed", approval_id=grant.approval_id, agent_id=agent_id,
+        operation=grant.operation, target=grant.target,
+    )
+    request_id = uuid.uuid4().hex
+    future = pending_request(connection, request_id)
+    try:
+        request = ReplacementPrepareRequest(
+            request_id=request_id, approved_prepare=True,
+            **body.model_dump(exclude={"approval_id", "approval_secret"}),
+        )
+        await connection.websocket.send_text(request.model_dump_json())
+        reply = await asyncio.wait_for(
+            future, timeout=settings.transfer_request_timeout_s,
+        )
+        if not isinstance(reply, ReplacementPrepareResult):
+            raise HTTPException(status_code=502, detail="unexpected agent response")
+        audit(
+            "replacement_prepared", agent_id=agent_id, target=target,
+            transaction_id=reply.transaction_id, rejected=reply.rejected,
+        )
+        return reply
+    except TimeoutError as exc:
+        raise HTTPException(
+            status_code=504, detail="preparation outcome uncertain; inspect local journal",
+        ) from exc
+    except ConnectionError as exc:
+        raise HTTPException(
+            status_code=503, detail="agent disconnected; inspect local journal",
+        ) from exc
+    finally:
+        connection.pending.pop(request_id, None)
+
+
+@app.post(
     "/api/v1/agents/{agent_id}/files/transfers/upload",
     dependencies=[Depends(require_control_token)],
 )
@@ -2444,7 +2793,28 @@ async def start_upload_transfer(
     connection = connections.get(agent_id)
     if connection is None:
         raise HTTPException(status_code=404, detail="agent not connected")
-    require_agent_capability(connection, "file.transfer_upload")
+    approved_create = "file.transfer_upload_approved_create" in connection.capabilities
+    if approved_create:
+        if body.overwrite or body.expected_sha256 is not None or body.size > 16 * 1048576:
+            raise HTTPException(
+                status_code=403, detail="approved upload is create-only and bounded",
+            )
+        if body.approval_id is None or body.approval_secret is None:
+            raise HTTPException(status_code=403, detail="upload approval is required")
+        target = upload_create_approval_target(body.path, body.size, body.sha256)
+        try:
+            grant = await approval_store().consume(
+                approval_id=body.approval_id, secret=body.approval_secret,
+                agent_id=agent_id, operation="file.upload.create", target=target,
+            )
+        except ApprovalError as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        audit_required(
+            "approval_consumed", approval_id=grant.approval_id, agent_id=agent_id,
+            operation=grant.operation, target=grant.target,
+        )
+    else:
+        require_agent_capability(connection, "file.transfer_upload")
     session_id = uuid.uuid4().hex
     request_id = uuid.uuid4().hex
     audit_required(
@@ -2458,7 +2828,9 @@ async def start_upload_transfer(
     future = pending_request(connection, request_id)
     try:
         request = UploadStartRequest(
-            request_id=request_id, session_id=session_id, **body.model_dump()
+            request_id=request_id, session_id=session_id,
+            approved_create=approved_create,
+            **body.model_dump(exclude={"approval_id", "approval_secret"}),
         )
         await connection.websocket.send_text(request.model_dump_json())
         reply = await asyncio.wait_for(
@@ -2497,7 +2869,8 @@ async def upload_transfer_chunk(
     connection = connections.get(agent_id)
     if connection is None:
         raise HTTPException(status_code=404, detail="agent not connected")
-    require_agent_capability(connection, "file.transfer_upload")
+    if "file.transfer_upload_approved_create" not in connection.capabilities:
+        require_agent_capability(connection, "file.transfer_upload")
     request_id = uuid.uuid4().hex
     future = pending_request(connection, request_id)
     try:
@@ -2539,7 +2912,8 @@ async def finish_upload_transfer(
     connection = connections.get(agent_id)
     if connection is None:
         raise HTTPException(status_code=404, detail="agent not connected")
-    require_agent_capability(connection, "file.transfer_upload")
+    if "file.transfer_upload_approved_create" not in connection.capabilities:
+        require_agent_capability(connection, "file.transfer_upload")
     audit_required(
         "file_upload_finish_requested",
         agent_id=agent_id,
@@ -2670,7 +3044,9 @@ async def transfer_status(
     connection = connections.get(agent_id)
     if connection is None:
         raise HTTPException(status_code=404, detail="agent not connected")
-    if not {"file.transfer_upload", "file.transfer_download"}.intersection(
+    if not {
+        "file.transfer_upload", "file.transfer_upload_approved_create", "file.transfer_download",
+    }.intersection(
         connection.capabilities
     ):
         raise HTTPException(status_code=409, detail="agent does not advertise file transfer")
@@ -2704,7 +3080,9 @@ async def close_transfer(
     connection = connections.get(agent_id)
     if connection is None:
         raise HTTPException(status_code=404, detail="agent not connected")
-    if not {"file.transfer_upload", "file.transfer_download"}.intersection(
+    if not {
+        "file.transfer_upload", "file.transfer_upload_approved_create", "file.transfer_download",
+    }.intersection(
         connection.capabilities
     ):
         raise HTTPException(status_code=409, detail="agent does not advertise file transfer")
@@ -3387,6 +3765,289 @@ async def get_process_info(
 
 
 @app.post(
+    "/api/v1/agents/{agent_id}/services/macos/control",
+    dependencies=[Depends(require_control_token)],
+)
+async def control_launchd_service(
+    agent_id: str, body: LaunchdControlBody, settings: SettingsDep,
+) -> LaunchdControlResult:
+    connection = connections.get(agent_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="agent not connected")
+    if not (
+        settings.personal_mode and settings.macos_launchd_read_enabled
+        and settings.macos_launchd_control_enabled
+    ):
+        raise HTTPException(status_code=403, detail="macOS launchd control disabled")
+    try:
+        allowed = settings.macos_launchd_control_services
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail="invalid launchd policy") from exc
+    if (body.domain, body.label) not in allowed:
+        raise HTTPException(status_code=403, detail="service is not allowlisted")
+    if not (connection.platform or "").lower().startswith(("macos-", "darwin-")):
+        raise HTTPException(status_code=409, detail="launchd requires a macOS Agent")
+    require_agent_capability(connection, "service.control_macos_launchd")
+    operation = f"service.macos_launchd.{body.action}"
+    target = launchd_control_target(
+        body.domain, body.label, body.action, body.expected_state, body.expected_pid,
+    )
+    try:
+        grant = await approval_store().consume(
+            approval_id=body.approval_id, secret=body.approval_secret,
+            agent_id=agent_id, operation=operation, target=target,
+        )
+    except ApprovalError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    audit_required(
+        "approval_consumed", approval_id=grant.approval_id,
+        agent_id=agent_id, operation=operation, target=target,
+    )
+    request_id = uuid.uuid4().hex
+    future = pending_request(connection, request_id)
+    identity = dict(
+        request_id=request_id, label=body.label, domain=body.domain, action=body.action,
+    )
+    try:
+        request = LaunchdControlRequest(
+            **identity, expected_state=body.expected_state,
+            expected_pid=body.expected_pid, approved=True,
+        )
+        await connection.websocket.send_text(request.model_dump_json())
+        reply = await asyncio.wait_for(future, timeout=settings.request_timeout_s)
+        if (
+            not isinstance(reply, LaunchdControlResult)
+            or reply.request_id != request_id or reply.label != body.label
+            or reply.domain != body.domain or reply.action != body.action
+            or (reply.outcome == "completed" and (
+                reply.initial_state != body.expected_state or reply.initial_pid != body.expected_pid
+            ))
+        ):
+            reply = LaunchdControlResult(**identity, outcome="uncertain", error="uncertain")
+    except (TimeoutError, ConnectionError, RuntimeError, OSError):
+        reply = LaunchdControlResult(**identity, outcome="uncertain", error="uncertain")
+    finally:
+        connection.pending.pop(request_id, None)
+    audit_required(
+        "launchd_service_control", agent_id=agent_id, operation=operation,
+        target=target, outcome=reply.outcome, dispatched=reply.dispatched,
+    )
+    return reply
+
+
+@app.post(
+    "/api/v1/agents/{agent_id}/services/macos/config",
+    dependencies=[Depends(require_control_token)],
+)
+async def get_launchd_service_config(
+    agent_id: str, body: LaunchdConfigBody, settings: SettingsDep,
+) -> LaunchdConfigResult:
+    connection = connections.get(agent_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="agent not connected")
+    if not (
+        settings.personal_mode and settings.macos_launchd_read_enabled
+        and settings.macos_launchd_config_enabled
+    ):
+        raise HTTPException(status_code=403, detail="macOS launchd configuration disabled")
+    if not (connection.platform or "").lower().startswith(("macos-", "darwin-")):
+        raise HTTPException(status_code=409, detail="launchd requires a macOS Agent")
+    require_agent_capability(connection, "service.config_macos_launchd")
+    request_id = uuid.uuid4().hex
+    future = pending_request(connection, request_id)
+    try:
+        request = LaunchdConfigRequest(
+            request_id=request_id, label=body.label, domain=body.domain,
+        )
+        await connection.websocket.send_text(request.model_dump_json())
+        reply = await asyncio.wait_for(future, timeout=settings.request_timeout_s)
+        if (
+            not isinstance(reply, LaunchdConfigResult)
+            or reply.request_id != request_id or reply.label != body.label
+            or reply.domain != body.domain
+        ):
+            raise HTTPException(status_code=502, detail="unexpected launchd config response")
+        audit(
+            "launchd_config_read", agent_id=agent_id, domain=body.domain,
+            rejected=reply.rejected,
+        )
+        return reply
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="agent launchd config timed out") from exc
+    except ConnectionError as exc:
+        raise HTTPException(status_code=503, detail="agent disconnected") from exc
+    finally:
+        connection.pending.pop(request_id, None)
+
+
+@app.post(
+    "/api/v1/agents/{agent_id}/services/macos/list",
+    dependencies=[Depends(require_control_token)],
+)
+async def get_launchd_services(
+    agent_id: str, body: LaunchdListBody, settings: SettingsDep,
+) -> LaunchdListResult:
+    connection = connections.get(agent_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="agent not connected")
+    if not (
+        settings.personal_mode and settings.macos_launchd_read_enabled
+        and settings.macos_launchd_list_enabled
+    ):
+        raise HTTPException(status_code=403, detail="macOS launchd listing disabled")
+    if not (connection.platform or "").lower().startswith(("macos-", "darwin-")):
+        raise HTTPException(status_code=409, detail="launchd requires a macOS Agent")
+    require_agent_capability(connection, "service.list_macos_launchd")
+    request_id = uuid.uuid4().hex
+    future = pending_request(connection, request_id)
+    try:
+        request = LaunchdListRequest(
+            request_id=request_id, domain=body.domain, limit=body.limit,
+        )
+        await connection.websocket.send_text(request.model_dump_json())
+        reply = await asyncio.wait_for(future, timeout=settings.request_timeout_s)
+        if (
+            not isinstance(reply, LaunchdListResult)
+            or reply.request_id != request_id or reply.domain != body.domain
+            or len(reply.services) > body.limit
+        ):
+            raise HTTPException(status_code=502, detail="unexpected launchd list response")
+        audit(
+            "launchd_list_read", agent_id=agent_id, domain=body.domain,
+            count=len(reply.services), truncated=reply.truncated,
+            unparsed=reply.unparsed, rejected=reply.rejected,
+        )
+        return reply
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="agent launchd list timed out") from exc
+    except ConnectionError as exc:
+        raise HTTPException(status_code=503, detail="agent disconnected") from exc
+    finally:
+        connection.pending.pop(request_id, None)
+
+
+@app.post(
+    "/api/v1/agents/{agent_id}/services/macos/status",
+    dependencies=[Depends(require_control_token)],
+)
+async def get_launchd_service_status(
+    agent_id: str, body: LaunchdStatusBody, settings: SettingsDep,
+) -> LaunchdStatusResult:
+    connection = connections.get(agent_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="agent not connected")
+    if not (settings.personal_mode and settings.macos_launchd_read_enabled):
+        raise HTTPException(status_code=403, detail="macOS launchd inspection disabled")
+    if not (connection.platform or "").lower().startswith(("macos-", "darwin-")):
+        raise HTTPException(status_code=409, detail="launchd requires a macOS Agent")
+    require_agent_capability(connection, "service.status_macos_launchd")
+    request_id = uuid.uuid4().hex
+    future = pending_request(connection, request_id)
+    try:
+        request = LaunchdStatusRequest(
+            request_id=request_id, label=body.label, domain=body.domain,
+        )
+        await connection.websocket.send_text(request.model_dump_json())
+        reply = await asyncio.wait_for(future, timeout=settings.request_timeout_s)
+        if (
+            not isinstance(reply, LaunchdStatusResult)
+            or reply.request_id != request_id or reply.label != body.label
+            or reply.domain != body.domain
+        ):
+            raise HTTPException(status_code=502, detail="unexpected launchd response")
+        audit(
+            "launchd_status_read", agent_id=agent_id, domain=body.domain,
+            rejected=reply.rejected,
+        )
+        return reply
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="agent launchd query timed out") from exc
+    except ConnectionError as exc:
+        raise HTTPException(status_code=503, detail="agent disconnected") from exc
+    finally:
+        connection.pending.pop(request_id, None)
+
+
+@app.post(
+    "/api/v1/agents/{agent_id}/services/windows/config",
+    dependencies=[Depends(require_control_token)],
+)
+async def get_windows_service_config(
+    agent_id: str, body: WindowsServiceConfigBody, settings: SettingsDep,
+) -> WindowsServiceConfigResult:
+    connection = connections.get(agent_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="agent not connected")
+    if not (
+        settings.personal_mode and settings.windows_scm_read_enabled
+        and settings.windows_scm_config_enabled
+    ):
+        raise HTTPException(status_code=403, detail="Windows SCM configuration disabled")
+    require_agent_capability(connection, "service.config_windows_scm")
+    if not (connection.platform or "").lower().startswith("windows"):
+        raise HTTPException(status_code=409, detail="Windows SCM requires a Windows Agent")
+    request_id = uuid.uuid4().hex
+    future = pending_request(connection, request_id)
+    try:
+        request = WindowsServiceConfigRequest(request_id=request_id, name=body.name)
+        await connection.websocket.send_text(request.model_dump_json())
+        reply = await asyncio.wait_for(future, timeout=settings.request_timeout_s)
+        if (
+            not isinstance(reply, WindowsServiceConfigResult)
+            or reply.request_id != request_id or reply.name != body.name
+            or (reply.configuration is not None and reply.configuration.name != body.name)
+        ):
+            raise HTTPException(status_code=502, detail="unexpected agent SCM config response")
+        audit("windows_service_config_read", agent_id=agent_id, rejected=reply.rejected)
+        return reply
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="agent SCM config timed out") from exc
+    except ConnectionError as exc:
+        raise HTTPException(status_code=503, detail="agent disconnected") from exc
+    finally:
+        connection.pending.pop(request_id, None)
+
+
+@app.post(
+    "/api/v1/agents/{agent_id}/services/windows/list",
+    dependencies=[Depends(require_control_token)],
+)
+async def get_windows_services(
+    agent_id: str, body: WindowsServiceListBody, settings: SettingsDep,
+) -> WindowsServiceListResult:
+    connection = connections.get(agent_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="agent not connected")
+    if not settings.personal_mode or not settings.windows_scm_read_enabled:
+        raise HTTPException(status_code=403, detail="Windows SCM inspection disabled by Gateway")
+    require_agent_capability(connection, "service.list_windows_scm")
+    if not (connection.platform or "").lower().startswith("windows"):
+        raise HTTPException(status_code=409, detail="Windows SCM requires a Windows Agent")
+    request_id = uuid.uuid4().hex
+    future = pending_request(connection, request_id)
+    try:
+        request = WindowsServiceListRequest(request_id=request_id, limit=body.limit)
+        await connection.websocket.send_text(request.model_dump_json())
+        reply = await asyncio.wait_for(future, timeout=settings.request_timeout_s)
+        if (
+            not isinstance(reply, WindowsServiceListResult)
+            or reply.request_id != request_id or len(reply.services) > body.limit
+        ):
+            raise HTTPException(status_code=502, detail="unexpected agent service list response")
+        audit(
+            "windows_services_listed", agent_id=agent_id, count=len(reply.services),
+            truncated=reply.truncated, rejected=reply.rejected,
+        )
+        return reply
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="agent SCM list timed out") from exc
+    except ConnectionError as exc:
+        raise HTTPException(status_code=503, detail="agent disconnected") from exc
+    finally:
+        connection.pending.pop(request_id, None)
+
+
+@app.post(
     "/api/v1/agents/{agent_id}/services/status",
     dependencies=[Depends(require_control_token)],
 )
@@ -3555,6 +4216,76 @@ async def signal_agent_process(
         raise HTTPException(status_code=504, detail="agent process signal timed out") from exc
     except ConnectionError as exc:
         raise HTTPException(status_code=503, detail="agent disconnected") from exc
+    finally:
+        connection.pending.pop(request_id, None)
+
+
+@app.post(
+    "/api/v1/agents/{agent_id}/services/windows/control",
+    dependencies=[Depends(require_control_token)],
+)
+async def control_windows_service(
+    agent_id: str, body: WindowsServiceControlBody, settings: SettingsDep,
+) -> WindowsServiceControlResult:
+    connection = connections.get(agent_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="agent not connected")
+    if not (
+        settings.personal_mode and settings.windows_scm_read_enabled
+        and settings.windows_scm_control_enabled
+    ):
+        raise HTTPException(status_code=403, detail="Windows SCM control disabled")
+    try:
+        allowed = settings.windows_scm_control_services
+    except ValueError as exc:
+        raise HTTPException(status_code=403, detail="invalid SCM control policy") from exc
+    if body.name.lower() not in allowed:
+        raise HTTPException(status_code=403, detail="service is not allowlisted")
+    if not (connection.platform or "").lower().startswith("windows"):
+        raise HTTPException(status_code=409, detail="Windows SCM requires a Windows Agent")
+    require_agent_capability(connection, "service.control_windows_scm")
+    operation = f"service.windows_scm.{body.action}"
+    target = windows_service_control_target(body.name, body.action, body.expected_state)
+    try:
+        grant = await approval_store().consume(
+            approval_id=body.approval_id, secret=body.approval_secret,
+            agent_id=agent_id, operation=operation, target=target,
+        )
+    except ApprovalError as exc:
+        raise HTTPException(status_code=403, detail=str(exc)) from exc
+    audit_required(
+        "approval_consumed", approval_id=grant.approval_id,
+        agent_id=agent_id, operation=operation, target=target,
+    )
+    request_id = uuid.uuid4().hex
+    future = pending_request(connection, request_id)
+    try:
+        request = WindowsServiceControlRequest(
+            request_id=request_id, name=body.name, action=body.action,
+            expected_state=body.expected_state, approved=True,
+        )
+        await connection.websocket.send_text(request.model_dump_json())
+        reply = await asyncio.wait_for(future, timeout=settings.request_timeout_s)
+        if (
+            not isinstance(reply, WindowsServiceControlResult)
+            or reply.request_id != request_id or reply.name != body.name
+            or reply.action != body.action
+        ):
+            raise HTTPException(status_code=502, detail="unexpected SCM response; reconcile state")
+        audit_required(
+            "windows_service_control", agent_id=agent_id, operation=operation,
+            target=target, outcome=reply.outcome, dispatched=reply.dispatched,
+        )
+        return reply
+    except (TimeoutError, ConnectionError):
+        audit_required(
+            "windows_service_control", agent_id=agent_id, operation=operation,
+            target=target, outcome="uncertain", dispatched=None,
+        )
+        return WindowsServiceControlResult(
+            request_id=request_id, name=body.name, action=body.action,
+            outcome="uncertain", error="SCM response unavailable; reconcile state before retry",
+        )
     finally:
         connection.pending.pop(request_id, None)
 
@@ -3776,6 +4507,16 @@ async def agent_socket(websocket: WebSocket, agent_id: str) -> None:
                 reply = BinaryReadResult.model_validate(payload)
             elif message_type == "binary_write_result":
                 reply = BinaryWriteResult.model_validate(payload)
+            elif message_type == "file_replacement_commit_intent_result":
+                reply = ReplacementCommitIntentResult.model_validate(payload)
+            elif message_type == "directory_windows_intent_result":
+                reply = WindowsDirectoryIntentResult.model_validate(payload)
+            elif message_type == "directory_windows_plan_result":
+                reply = WindowsDirectoryPlanResult.model_validate(payload)
+            elif message_type == "file_replacement_status_result":
+                reply = ReplacementStatusResult.model_validate(payload)
+            elif message_type == "file_replacement_prepare_result":
+                reply = ReplacementPrepareResult.model_validate(payload)
             elif message_type == "upload_start_result":
                 reply = UploadStartResult.model_validate(payload)
             elif message_type == "upload_chunk_result":
@@ -3834,6 +4575,20 @@ async def agent_socket(websocket: WebSocket, agent_id: str) -> None:
                 reply = ProcessListResult.model_validate(payload)
             elif message_type == "process_info_result":
                 reply = ProcessInfoResult.model_validate(payload)
+            elif message_type == "windows_service_control_result":
+                reply = WindowsServiceControlResult.model_validate(payload)
+            elif message_type == "launchd_control_result":
+                reply = LaunchdControlResult.model_validate(payload)
+            elif message_type == "launchd_config_result":
+                reply = LaunchdConfigResult.model_validate(payload)
+            elif message_type == "launchd_list_result":
+                reply = LaunchdListResult.model_validate(payload)
+            elif message_type == "launchd_status_result":
+                reply = LaunchdStatusResult.model_validate(payload)
+            elif message_type == "windows_service_config_result":
+                reply = WindowsServiceConfigResult.model_validate(payload)
+            elif message_type == "windows_service_list_result":
+                reply = WindowsServiceListResult.model_validate(payload)
             elif message_type == "service_status_result":
                 reply = ServiceStatusResult.model_validate(payload)
             elif message_type == "process_terminate_result":

@@ -304,6 +304,7 @@ def _render_markdown_to_temp_pdf(
             str(temp_dir),
             str(fodt_path),
         ],
+        close_fds=True,
         stdin=subprocess.DEVNULL,
         capture_output=True,
         timeout=_remaining_timeout(deadline, 75.0),

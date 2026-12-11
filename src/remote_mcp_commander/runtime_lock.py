@@ -58,10 +58,24 @@ class RuntimeTarget(BaseModel):
 
     implementation: Literal["cpython"] = SUPPORTED_IMPLEMENTATION
     python_version: Literal["3.11"] = SUPPORTED_PYTHON
-    system: Literal["linux"] = SUPPORTED_SYSTEM
-    machine: Literal["x86_64"] = SUPPORTED_MACHINE
+    system: Literal["linux", "darwin", "windows"] = SUPPORTED_SYSTEM
+    machine: Literal["x86_64", "arm64"] = SUPPORTED_MACHINE
     platform_tag: str = Field(min_length=1, max_length=256)
     pip_version: Literal["26.2.1"] = SUPPORTED_PIP
+
+    @model_validator(mode="after")
+    def validate_native_target(self) -> RuntimeTarget:
+        if self.system == "linux":
+            if self.machine != "x86_64":
+                raise ValueError("unsupported Linux runtime architecture")
+            # Preserve the existing v1 Linux target contract and exact comparison.
+        elif self.system == "darwin":
+            match = re.fullmatch(r"macosx-\d+\.\d+-(x86_64|arm64|universal2)", self.platform_tag)
+            if match is None or match[1] not in {self.machine, "universal2"}:
+                raise ValueError("incompatible macOS runtime platform tag")
+        elif self.machine != "x86_64" or self.platform_tag != "win-amd64":
+            raise ValueError("unsupported Windows runtime target")
+        return self
 
 
 class LockedWheel(BaseModel):
@@ -134,7 +148,8 @@ def _run(
     return result.stdout
 
 
-def _runtime_target(python_executable: str) -> RuntimeTarget:
+def inspect_runtime_target(python_executable: str) -> RuntimeTarget:
+    """Inspect the selected interpreter without downloading or installing wheels."""
     script = (
         "import importlib.metadata as m,json,platform,sys,sysconfig;"
         "print(json.dumps({"
@@ -151,11 +166,23 @@ def _runtime_target(python_executable: str) -> RuntimeTarget:
     )
     try:
         payload = json.loads(raw.decode("utf-8"))
+        if payload.get("system") == "windows" and payload.get("machine") == "amd64":
+            payload["machine"] = "x86_64"
         target = RuntimeTarget.model_validate(payload)
     except Exception as exc:
         raise RuntimeLockError(
-            "runtime target must be CPython 3.11 on Linux x86_64 with pip 26.2.1"
+            "unsupported CPython 3.11 runtime target or pip resolver version (requires 26.2.1)"
         ) from exc
+    return target
+
+
+def _runtime_target(python_executable: str) -> RuntimeTarget:
+    target = inspect_runtime_target(python_executable)
+    # Native Windows trust-store and wheelhouse ACL/reparse validation is a
+    # separate gate. Do not accidentally enable signing or intake via the
+    # broadened target schema alone.
+    if target.system == "windows":
+        raise RuntimeLockError("Windows runtime intake requires native trust-path verification")
     return target
 
 
@@ -449,13 +476,13 @@ def _offline_resolution(
     return resolved
 
 
-def verify_runtime_bundle(
+def _verify_runtime_inputs(
     *,
     runtime_bundle: Path,
     package_bundle: Path,
     trusted_package_keys: Path,
-    python_executable: str = sys.executable,
-) -> RuntimeLock:
+    current_target: RuntimeTarget,
+) -> tuple[RuntimeLock, LockedWheel]:
     runtime_input = runtime_bundle.expanduser()
     if runtime_input.is_symlink():
         raise RuntimeLockError("runtime bundle must not be a symlink")
@@ -471,7 +498,6 @@ def verify_runtime_bundle(
         raise RuntimeLockError("runtime bundle file set is invalid")
 
     lock = load_runtime_lock(runtime_bundle)
-    current_target = _runtime_target(python_executable)
     if current_target != lock.target:
         raise RuntimeLockError("runtime target does not match the lock")
 
@@ -499,6 +525,27 @@ def verify_runtime_bundle(
     if records != lock.wheels:
         raise RuntimeLockError("runtime wheelhouse does not match the lock")
     package_record = _package_wheel_record(package_manifest, records)
+    if {item.name for item in runtime_bundle.iterdir()} not in allowed_sets:
+        raise RuntimeLockError("runtime bundle changed during verification")
+    return lock, package_record
+
+
+def verify_runtime_bundle(
+    *,
+    runtime_bundle: Path,
+    package_bundle: Path,
+    trusted_package_keys: Path,
+    python_executable: str = sys.executable,
+) -> RuntimeLock:
+    lock, package_record = _verify_runtime_inputs(
+        runtime_bundle=runtime_bundle, package_bundle=package_bundle,
+        trusted_package_keys=trusted_package_keys,
+        current_target=_runtime_target(python_executable),
+    )
+    runtime_bundle = runtime_bundle.expanduser().resolve(strict=True)
+    wheelhouse = runtime_bundle / WHEELHOUSE_DIRNAME
+    expected = {RUNTIME_LOCK_FILENAME, WHEELHOUSE_DIRNAME}
+    allowed_sets = (expected, expected | {RUNTIME_SIGNATURE_FILENAME})
     resolved = _offline_resolution(
         python_executable=python_executable,
         wheelhouse=wheelhouse,
@@ -531,6 +578,16 @@ def main(argv: list[str] | None = None) -> int:
         description="Lock, sign, and verify Remote MCP Commander runtime wheels"
     )
     subparsers = parser.add_subparsers(dest="action", required=True)
+    target_parser = subparsers.add_parser("target")
+    target_parser.add_argument("--python", default=sys.executable)
+    target_parser.add_argument("--json", action="store_true", dest="json_output")
+    windows_parser = subparsers.add_parser("verify-windows-inputs")
+    windows_parser.add_argument("--runtime-bundle", required=True)
+    windows_parser.add_argument("--package-bundle", required=True)
+    windows_parser.add_argument("--trusted-package-keys", required=True)
+    windows_parser.add_argument("--trusted-runtime-keys", required=True)
+    windows_parser.add_argument("--verify-dependencies", action="store_true")
+    windows_parser.add_argument("--json", action="store_true", dest="json_output")
     lock_parser = subparsers.add_parser("lock")
     lock_parser.add_argument("--package-bundle", required=True)
     lock_parser.add_argument("--trusted-package-keys", required=True)
@@ -567,6 +624,27 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     try:
+        if args.action == "target":
+            target = inspect_runtime_target(args.python)
+            payload = target.model_dump(mode="json")
+            payload["runtime_intake_enabled"] = target.system != "windows"
+            if args.json_output:
+                print(json.dumps(payload, sort_keys=True))
+            else:
+                print(json.dumps(payload, sort_keys=True, indent=2))
+            return 0
+        if args.action == "verify-windows-inputs":
+            from remote_mcp_commander.windows_runtime_inputs import verify_windows_signed_inputs
+
+            result = verify_windows_signed_inputs(
+                runtime_bundle=Path(args.runtime_bundle),
+                package_bundle=Path(args.package_bundle),
+                trusted_package_keys=Path(args.trusted_package_keys),
+                trusted_runtime_keys=Path(args.trusted_runtime_keys),
+                verify_dependencies=args.verify_dependencies,
+            )
+            print(json.dumps(result, sort_keys=True, indent=None if args.json_output else 2))
+            return 0
         if args.action == "lock":
             lock = create_runtime_bundle(
                 package_bundle=Path(args.package_bundle),

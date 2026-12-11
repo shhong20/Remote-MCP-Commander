@@ -4,13 +4,18 @@ import asyncio
 import json
 import platform
 import socket
+import sqlite3
 
 import websockets
 
 from remote_mcp_commander import __version__
 from remote_mcp_commander.agent.archive_ops import create_archive, extract_archive, inspect_archive
 from remote_mcp_commander.agent.binary_ops import read_binary_file, write_binary_file
-from remote_mcp_commander.agent.capabilities import detect_capabilities, discover_commands
+from remote_mcp_commander.agent.capabilities import (
+    detect_capabilities,
+    discover_commands,
+    native_file_request_allowed,
+)
 from remote_mcp_commander.agent.diagnostics import lookup_port, service_logs, system_health
 from remote_mcp_commander.agent.document_edit_ops import edit_xlsx_range, replace_docx_text
 from remote_mcp_commander.agent.document_ops import preview_document
@@ -46,16 +51,37 @@ from remote_mcp_commander.agent.search_session_ops import (
 )
 from remote_mcp_commander.agent.session_ops import CommandSessionManager
 from remote_mcp_commander.agent.system_ops import (
+    launchd_service_config,
+    launchd_service_control,
+    launchd_service_status,
+    list_launchd_services,
     list_processes,
+    list_windows_services,
     process_info,
     service_action,
     service_status,
     signal_process,
     terminate_process,
+    windows_service_config,
+    windows_service_control,
 )
 from remote_mcp_commander.agent.transfer_ops import FileTransferManager
 from remote_mcp_commander.agent.tree_ops import inspect_tree, mutate_tree
-from remote_mcp_commander.config import get_settings
+from remote_mcp_commander.agent.windows_commit_intent import CommitIntentStore
+from remote_mcp_commander.agent.windows_conpty_sessions import WindowsPtySessionManager
+from remote_mcp_commander.agent.windows_directory_intent import (
+    DirectoryIntentStore,
+    record_directory_intent,
+)
+from remote_mcp_commander.agent.windows_directory_remote import plan_windows_directory
+from remote_mcp_commander.agent.windows_recovery_journal import RecoveryJournal
+from remote_mcp_commander.agent.windows_remote_prepare import (
+    configured_recovery_journal_path,
+    inspect_approved_replacement,
+    prepare_approved_replacement,
+    record_remote_commit_intent,
+)
+from remote_mcp_commander.config import Settings, get_settings
 from remote_mcp_commander.protocol import (
     PROTOCOL_MAX_SUPPORTED,
     PROTOCOL_MIN_SUPPORTED,
@@ -98,6 +124,10 @@ from remote_mcp_commander.protocol import (
     GitStatusRequest,
     Heartbeat,
     ImagePreviewRequest,
+    LaunchdConfigRequest,
+    LaunchdControlRequest,
+    LaunchdListRequest,
+    LaunchdStatusRequest,
     PathMutationRequest,
     PdfComposeRequest,
     PdfRenderRequest,
@@ -117,6 +147,9 @@ from remote_mcp_commander.protocol import (
     PtySessionResizeRequest,
     PtySessionStartRequest,
     PtySessionStatusRequest,
+    ReplacementCommitIntentRequest,
+    ReplacementPrepareRequest,
+    ReplacementStatusRequest,
     ServiceActionRequest,
     ServiceLogsRequest,
     ServiceStatusRequest,
@@ -132,6 +165,11 @@ from remote_mcp_commander.protocol import (
     UploadChunkRequest,
     UploadFinishRequest,
     UploadStartRequest,
+    WindowsDirectoryIntentRequest,
+    WindowsDirectoryPlanRequest,
+    WindowsServiceConfigRequest,
+    WindowsServiceControlRequest,
+    WindowsServiceListRequest,
     XlsxRangeEditRequest,
 )
 
@@ -142,12 +180,53 @@ async def heartbeat_loop(websocket: websockets.ClientConnection, agent_id: str) 
         await websocket.send(Heartbeat(agent_id=agent_id).model_dump_json())
 
 
+def agent_hello(settings: Settings, capabilities: list[str]) -> AgentHello:
+    return AgentHello(
+        agent_id=settings.agent_id,
+        hostname=socket.gethostname(),
+        platform=platform.platform(),
+        version=__version__,
+        protocol_min=PROTOCOL_MIN_SUPPORTED,
+        protocol_max=PROTOCOL_MAX_SUPPORTED,
+        capabilities=capabilities,
+    )
+
+
 async def agent_loop() -> None:
     settings = get_settings()
     token = settings.load_agent_token()
     settings.validate_agent_security(token)
     headers = {"Authorization": f"Bearer {token}"}
     roots = allowed_roots(settings.allowed_roots)
+    recovery_journal = None
+    commit_intent_store = None
+    directory_intent_store = None
+    if settings.personal_mode and settings.windows_verified_read_enabled and (
+        settings.windows_replacement_prepare_enabled
+    ):
+        database = configured_recovery_journal_path(settings.windows_recovery_journal_path, roots)
+        if database is not None:
+            try:
+                recovery_journal = RecoveryJournal(database)
+            except (OSError, ValueError, sqlite3.Error):
+                recovery_journal = None
+
+    if recovery_journal is not None and settings.windows_commit_intent_enabled:
+        try:
+            commit_intent_store = CommitIntentStore(recovery_journal)
+        except (OSError, ValueError, sqlite3.Error):
+            commit_intent_store = None
+
+    if (
+        settings.personal_mode and settings.windows_verified_read_enabled
+        and settings.windows_directory_plan_enabled and settings.windows_directory_intent_enabled
+    ):
+        database = configured_recovery_journal_path(settings.windows_recovery_journal_path, roots)
+        if database is not None:
+            try:
+                directory_intent_store = DirectoryIntentStore(RecoveryJournal(database))
+            except (OSError, ValueError, sqlite3.Error):
+                directory_intent_store = None
 
     while True:
         try:
@@ -169,19 +248,24 @@ async def agent_loop() -> None:
                     policy_mode=settings.operation_mode,
                     child_env=settings.command_environment,
                     roots=roots,
+                    windows_tool_registry_json=settings.windows_tool_registry_json,
                 )
-                pty_sessions = PtySessionManager(
-                    allowlist=settings.pty_executable_allowlist,
-                    timeout_s=settings.pty_timeout_s,
-                    max_output_bytes=settings.max_output_bytes,
-                    max_input_bytes=settings.pty_input_max_bytes,
-                    max_active=settings.pty_max_active,
-                    history_limit=settings.session_history_limit,
-                    exec_search_path=settings.command_search_path,
-                    child_env=settings.command_environment,
-                    personal_mode=settings.personal_mode,
-                    roots=roots,
-                )
+                pty_sessions: PtySessionManager | WindowsPtySessionManager
+                if platform.system() == "Windows":
+                    pty_sessions = WindowsPtySessionManager(settings)
+                else:
+                    pty_sessions = PtySessionManager(
+                        allowlist=settings.pty_executable_allowlist,
+                        timeout_s=settings.pty_timeout_s,
+                        max_output_bytes=settings.max_output_bytes,
+                        max_input_bytes=settings.pty_input_max_bytes,
+                        max_active=settings.pty_max_active,
+                        history_limit=settings.session_history_limit,
+                        exec_search_path=settings.command_search_path,
+                        child_env=settings.command_environment,
+                        personal_mode=settings.personal_mode,
+                        roots=roots,
+                    )
                 one_shot = OneShotCommandDispatcher(
                     allowlist=settings.executable_allowlist,
                     timeout_s=settings.exec_timeout_s,
@@ -191,8 +275,11 @@ async def agent_loop() -> None:
                     policy_mode=settings.operation_mode,
                     child_env=settings.command_environment,
                     roots=roots,
+                    windows_tool_registry_json=settings.windows_tool_registry_json,
                 )
-                search_sessions = FileSearchSessionManager(roots=roots)
+                search_sessions = FileSearchSessionManager(
+                    roots=roots, windows_read_enabled=settings.windows_verified_read_enabled,
+                )
                 search_starts = FileSearchStartDispatcher(search_sessions)
                 line_waits = LineOutputWaitDispatcher(sessions, pty_sessions)
                 transfers = FileTransferManager(
@@ -200,16 +287,25 @@ async def agent_loop() -> None:
                     max_bytes=settings.transfer_max_bytes,
                     ttl_s=settings.transfer_session_ttl_s,
                     max_active=settings.transfer_max_active,
+                    windows_read_enabled=settings.windows_verified_read_enabled,
+                    windows_upload_enabled=(
+                        settings.windows_approved_upload_enabled and settings.personal_mode
+                    ),
                 )
-                hello = AgentHello(
-                    agent_id=settings.agent_id,
-                    hostname=socket.gethostname(),
-                    platform=platform.platform(),
-                    version=__version__,
-                    protocol_min=PROTOCOL_MIN_SUPPORTED,
-                    protocol_max=PROTOCOL_MAX_SUPPORTED,
-                    capabilities=detect_capabilities(settings, roots),
-                )
+                capabilities = detect_capabilities(settings, roots)
+                if recovery_journal is None:
+                    capabilities = [
+                        cap for cap in capabilities if not cap.startswith("file.replacement.")
+                    ]
+                if commit_intent_store is None:
+                    capabilities = [
+                        cap for cap in capabilities if cap != "file.replacement.commit_intent"
+                    ]
+                if directory_intent_store is None:
+                    capabilities = [
+                        cap for cap in capabilities if cap != "filesystem.windows_directory_intent"
+                    ]
+                hello = agent_hello(settings, capabilities)
                 await websocket.send(hello.model_dump_json())
                 heartbeat_task = asyncio.create_task(heartbeat_loop(websocket, settings.agent_id))
                 transfer_reaper_task = asyncio.create_task(transfers.reaper_loop())
@@ -217,6 +313,22 @@ async def agent_loop() -> None:
                     async for raw in websocket:
                         payload = json.loads(raw)
                         message_type = payload.get("type")
+                        if isinstance(message_type, str) and not native_file_request_allowed(
+                            message_type,
+                            family=platform.system().lower(),
+                            verified_read_enabled=settings.windows_verified_read_enabled,
+                            replacement_prepare_enabled=(recovery_journal is not None),
+                            commit_intent_enabled=(commit_intent_store is not None),
+                            directory_intent_enabled=(directory_intent_store is not None),
+                            directory_plan_enabled=(
+                                settings.windows_directory_plan_enabled and settings.personal_mode
+                            ),
+                            approved_upload_enabled=(
+                                settings.windows_approved_upload_enabled and settings.personal_mode
+                            ),
+                        ):
+                            await websocket.close(code=1008, reason="unverified filesystem request")
+                            break
                         if message_type == "ping_request":
                             ping = PingRequest.model_validate(payload)
                             await websocket.send(
@@ -393,15 +505,19 @@ async def agent_loop() -> None:
 
                         if message_type == "pty_session_start_request":
                             request = PtySessionStartRequest.model_validate(payload)
-                            result = await pty_sessions.start(
-                                request.request_id,
-                                request.session_id,
-                                request.argv,
-                                cwd=request.cwd,
-                                env_overrides=request.env,
-                                columns=request.columns,
-                                rows=request.rows,
-                            )
+                            if isinstance(pty_sessions, WindowsPtySessionManager):
+                                result = await pty_sessions.start(
+                                    request.request_id, request.session_id, request.argv,
+                                    approved_start=request.approved_start, cwd=request.cwd,
+                                    env_overrides=request.env, columns=request.columns,
+                                    rows=request.rows,
+                                )
+                            else:
+                                result = await pty_sessions.start(
+                                    request.request_id, request.session_id, request.argv,
+                                    cwd=request.cwd, env_overrides=request.env,
+                                    columns=request.columns, rows=request.rows,
+                                )
                             await websocket.send(result.model_dump_json())
                             continue
 
@@ -484,6 +600,7 @@ async def agent_loop() -> None:
                                 request.request_id,
                                 request.path,
                                 roots=roots,
+                                windows_read_enabled=settings.windows_verified_read_enabled,
                                 limit=request.limit,
                             )
                             await websocket.send(result.model_dump_json())
@@ -495,6 +612,7 @@ async def agent_loop() -> None:
                                 request.request_id,
                                 request.path,
                                 roots=roots,
+                                windows_read_enabled=settings.windows_verified_read_enabled,
                                 depth=request.depth,
                                 include_hidden=request.include_hidden,
                                 per_directory_limit=request.per_directory_limit,
@@ -509,6 +627,7 @@ async def agent_loop() -> None:
                                 request.request_id,
                                 request.path,
                                 roots=roots,
+                                windows_read_enabled=settings.windows_verified_read_enabled,
                             )
                             await websocket.send(result.model_dump_json())
                             continue
@@ -522,6 +641,7 @@ async def agent_loop() -> None:
                                 offset=request.offset,
                                 max_bytes=request.max_bytes,
                                 max_file_bytes=settings.file_max_bytes,
+                                windows_read_enabled=settings.windows_verified_read_enabled,
                             )
                             await websocket.send(result.model_dump_json())
                             continue
@@ -535,6 +655,7 @@ async def agent_loop() -> None:
                                 offset=request.offset,
                                 max_bytes=request.max_bytes,
                                 max_file_bytes=settings.file_max_bytes,
+                                windows_read_enabled=settings.windows_verified_read_enabled,
                             )
                             await websocket.send(result.model_dump_json())
                             continue
@@ -553,6 +674,56 @@ async def agent_loop() -> None:
                             await websocket.send(result.model_dump_json())
                             continue
 
+                        if message_type == "file_replacement_commit_intent_request":
+                            request = ReplacementCommitIntentRequest.model_validate(payload)
+                            result = await asyncio.to_thread(
+                                record_remote_commit_intent, request, roots=roots,
+                                store=commit_intent_store, enabled=commit_intent_store is not None,
+                            )
+                            await websocket.send(result.model_dump_json())
+                            continue
+
+                        if message_type == "directory_windows_intent_request":
+                            request = WindowsDirectoryIntentRequest.model_validate(payload)
+                            result = await asyncio.to_thread(
+                                record_directory_intent, request, roots=roots,
+                                store=directory_intent_store,
+                                enabled=directory_intent_store is not None,
+                            )
+                            await websocket.send(result.model_dump_json())
+                            continue
+
+                        if message_type == "directory_windows_plan_request":
+                            request = WindowsDirectoryPlanRequest.model_validate(payload)
+                            result = await asyncio.to_thread(
+                                plan_windows_directory, request, roots=roots,
+                                enabled=(
+                                    settings.windows_verified_read_enabled
+                                    and settings.windows_directory_plan_enabled
+                                    and settings.personal_mode
+                                ),
+                            )
+                            await websocket.send(result.model_dump_json())
+                            continue
+
+                        if message_type == "file_replacement_status_request":
+                            request = ReplacementStatusRequest.model_validate(payload)
+                            result = await asyncio.to_thread(
+                                inspect_approved_replacement, request, roots=roots,
+                                journal=recovery_journal, enabled=recovery_journal is not None,
+                            )
+                            await websocket.send(result.model_dump_json())
+                            continue
+
+                        if message_type == "file_replacement_prepare_request":
+                            request = ReplacementPrepareRequest.model_validate(payload)
+                            result = await asyncio.to_thread(
+                                prepare_approved_replacement, request, roots=roots,
+                                journal=recovery_journal, enabled=recovery_journal is not None,
+                            )
+                            await websocket.send(result.model_dump_json())
+                            continue
+
                         if message_type == "upload_start_request":
                             request = UploadStartRequest.model_validate(payload)
                             result = await transfers.start_upload(
@@ -563,6 +734,7 @@ async def agent_loop() -> None:
                                 sha256=request.sha256,
                                 overwrite=request.overwrite,
                                 expected_sha256=request.expected_sha256,
+                                approved_create=request.approved_create,
                             )
                             await websocket.send(result.model_dump_json())
                             continue
@@ -744,6 +916,7 @@ async def agent_loop() -> None:
                                 max_bytes_per_file=request.max_bytes_per_file,
                                 max_total_bytes=request.max_total_bytes,
                                 max_file_bytes=settings.file_max_bytes,
+                                windows_read_enabled=settings.windows_verified_read_enabled,
                             )
                             await websocket.send(result.model_dump_json())
                             continue
@@ -793,6 +966,7 @@ async def agent_loop() -> None:
                                 request.root,
                                 request.query,
                                 roots=roots,
+                                windows_read_enabled=settings.windows_verified_read_enabled,
                                 mode=request.mode,
                                 file_glob=request.file_glob,
                                 case_sensitive=request.case_sensitive,
@@ -917,10 +1091,68 @@ async def agent_loop() -> None:
                             await websocket.send(result.model_dump_json())
                             continue
 
+                        if message_type == "windows_service_control_request":
+                            request = WindowsServiceControlRequest.model_validate(payload)
+                            result = await windows_service_control(
+                                request, settings,
+                            )
+                            await websocket.send(result.model_dump_json())
+                            continue
+
+                        if message_type == "launchd_control_request":
+                            request = LaunchdControlRequest.model_validate(payload)
+                            result = await launchd_service_control(request, settings)
+                            await websocket.send(result.model_dump_json())
+                            continue
+
+                        if message_type == "launchd_config_request":
+                            request = LaunchdConfigRequest.model_validate(payload)
+                            result = await launchd_service_config(request, settings)
+                            await websocket.send(result.model_dump_json())
+                            continue
+
+                        if message_type == "launchd_list_request":
+                            request = LaunchdListRequest.model_validate(payload)
+                            result = await list_launchd_services(request, settings)
+                            await websocket.send(result.model_dump_json())
+                            continue
+
+                        if message_type == "launchd_status_request":
+                            request = LaunchdStatusRequest.model_validate(payload)
+                            result = await launchd_service_status(request, settings)
+                            await websocket.send(result.model_dump_json())
+                            continue
+
+                        if message_type == "windows_service_config_request":
+                            request = WindowsServiceConfigRequest.model_validate(payload)
+                            result = await windows_service_config(
+                                request.request_id, request.name, settings.exec_timeout_s,
+                                enabled=(
+                                    settings.personal_mode and settings.windows_scm_read_enabled
+                                    and settings.windows_scm_config_enabled
+                                ),
+                            )
+                            await websocket.send(result.model_dump_json())
+                            continue
+
+                        if message_type == "windows_service_list_request":
+                            request = WindowsServiceListRequest.model_validate(payload)
+                            result = await list_windows_services(
+                                request.request_id, request.limit, settings.exec_timeout_s,
+                                windows_scm_enabled=(
+                                    settings.personal_mode and settings.windows_scm_read_enabled
+                                ),
+                            )
+                            await websocket.send(result.model_dump_json())
+                            continue
+
                         if message_type == "service_status_request":
                             request = ServiceStatusRequest.model_validate(payload)
                             result = await service_status(
-                                request.request_id, request.unit, settings.exec_timeout_s
+                                request.request_id, request.unit, settings.exec_timeout_s,
+                                windows_scm_enabled=(
+                                    settings.personal_mode and settings.windows_scm_read_enabled
+                                ),
                             )
                             await websocket.send(result.model_dump_json())
                             continue

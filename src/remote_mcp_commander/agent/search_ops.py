@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 
 from remote_mcp_commander.agent.file_ops import resolve_allowed_path
+from remote_mcp_commander.agent.windows_search import search_verified_windows
 from remote_mcp_commander.protocol import FileSearchMatch, FileSearchResult
 
 MAX_SCAN_FILES = 10_000
@@ -28,8 +29,17 @@ def _search_sync(
     case_sensitive: bool,
     max_results: int,
     include_hidden: bool = True,
+    windows_read_enabled: bool = False,
 ) -> FileSearchResult:
     try:
+        if os.name == "nt":
+            if not windows_read_enabled:
+                raise PermissionError("Windows verified file search is disabled")
+            return search_verified_windows(
+                request_id, raw_root, query, roots=roots, mode=mode, file_glob=file_glob,
+                case_sensitive=case_sensitive, max_results=max_results,
+                include_hidden=include_hidden,
+            )
         root = resolve_allowed_path(raw_root, roots).resolve(strict=True)
         if not root.is_dir() or not _inside(root, roots):
             raise PermissionError("search root must be a directory inside allowed roots")
@@ -107,6 +117,7 @@ async def search_files(
     case_sensitive: bool,
     max_results: int,
     include_hidden: bool = True,
+    windows_read_enabled: bool = False,
 ) -> FileSearchResult:
     return await asyncio.to_thread(
         _search_sync,
@@ -119,4 +130,5 @@ async def search_files(
         case_sensitive=case_sensitive,
         max_results=max_results,
         include_hidden=include_hidden,
+        windows_read_enabled=windows_read_enabled,
     )

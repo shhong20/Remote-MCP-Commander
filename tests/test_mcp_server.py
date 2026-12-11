@@ -83,6 +83,11 @@ async def test_mcp_exposes_minimal_remote_tools() -> None:
         "read_files",
         "write_file",
         "write_binary",
+        "prepare_file_replacement",
+        "request_file_replacement_commit_intent",
+        "get_file_replacement_status",
+        "plan_windows_directory",
+        "request_windows_directory_intent",
         "start_file_upload",
         "upload_file_chunk",
         "finish_file_upload",
@@ -108,6 +113,13 @@ async def test_mcp_exposes_minimal_remote_tools() -> None:
         "list_processes",
         "process_info",
         "service_status",
+        "list_windows_services",
+        "windows_service_config",
+        "launchd_service_status",
+        "launchd_service_config",
+        "launchd_service_control",
+        "list_launchd_services",
+        "windows_service_control",
         "terminate_process",
         "signal_process",
         "signal_session",
@@ -1186,3 +1198,36 @@ async def test_mutate_many_paths_isolates_transport_error(monkeypatch) -> None:
     assert result.results[0].error == "gateway request failed"
     assert result.results[1].result is not None
     assert result.results[1].result.changed is True
+
+
+@pytest.mark.asyncio
+async def test_replacement_tool_contract_is_prepare_and_read_only() -> None:
+    server = build_mcp(make_settings())
+    async with Client(server) as client:
+        result = await client.list_tools()
+    schemas = {tool.name: tool.input_schema for tool in result.tools}
+    assert {name for name in schemas if "replacement" in name} == {
+        "prepare_file_replacement", "get_file_replacement_status",
+        "request_file_replacement_commit_intent",
+    }
+    prepare = schemas["prepare_file_replacement"]
+    assert set(prepare["required"]) == {
+        "agent_id", "path", "expected_sha256", "sha256", "size",
+        "data_base64", "approval_id", "approval_secret",
+    }
+    assert prepare["properties"]["size"]["maximum"] == 262144
+    status = schemas["get_file_replacement_status"]
+    assert set(status["properties"]) == {"agent_id", "transaction_id"}
+    assert set(status["required"]) == {"agent_id", "transaction_id"}
+
+
+@pytest.mark.asyncio
+async def test_windows_directory_plan_tool_has_no_execution_arguments() -> None:
+    server = build_mcp(make_settings())
+    async with Client(server) as client:
+        result = await client.list_tools()
+    schemas = {tool.name: tool.input_schema for tool in result.tools}
+    assert "plan_windows_directory" in schemas
+    schema = schemas["plan_windows_directory"]
+    assert set(schema["properties"]) == {"agent_id", "operation", "path", "destination"}
+    assert set(schema["required"]) == {"agent_id", "operation", "path"}

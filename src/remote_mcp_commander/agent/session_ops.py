@@ -10,8 +10,17 @@ from pathlib import Path
 
 from remote_mcp_commander.agent.env_policy import merge_command_env
 from remote_mcp_commander.agent.file_ops import resolve_allowed_directory
+from remote_mcp_commander.agent.native_commands import (
+    WINDOWS_STDIN_PROFILE,
+    is_windows,
+    native_launch_args,
+    validate_native_options,
+    windows_launch_context,
+)
 from remote_mcp_commander.agent.output_lines import wait_for_line_page
 from remote_mcp_commander.agent.system_ops import process_create_time_ms, process_signal_value
+from remote_mcp_commander.agent.windows_devtools import VERSION_PROFILES
+from remote_mcp_commander.agent.windows_job_async import NativeJobSession, _Capture
 from remote_mcp_commander.policy import (
     TRUSTED_GENERIC_EXEC_PATH,
     resolve_generic_executable,
@@ -35,7 +44,7 @@ from remote_mcp_commander.protocol import (
 class _CommandSession:
     session_id: str
     executable: str
-    process: asyncio.subprocess.Process
+    process: asyncio.subprocess.Process | NativeJobSession
     started_at: datetime
     create_time_ms: int | None = None
     cwd: str | None = None
@@ -69,6 +78,7 @@ class CommandSessionManager:
         policy_mode: str = "hardened",
         child_env: dict[str, str] | None = None,
         roots: list[Path] | None = None,
+        windows_tool_registry_json: str = "{}",
     ) -> None:
         self.allowlist = allowlist
         self.timeout_s = timeout_s
@@ -80,6 +90,7 @@ class CommandSessionManager:
         self.policy_mode = policy_mode
         self.child_env = child_env or {"PATH": exec_search_path}
         self.roots = roots or []
+        self.windows_tool_registry_json = windows_tool_registry_json
         self._sessions: dict[str, _CommandSession] = {}
         self._lock = asyncio.Lock()
 
@@ -140,6 +151,9 @@ class CommandSessionManager:
         )
         if policy_error is not None:
             return self._error_snapshot(request_id, session_id, policy_error)
+        native_error = validate_native_options(argv, cwd=cwd, env=env_overrides)
+        if native_error is not None:
+            return self._error_snapshot(request_id, session_id, native_error)
         executable = Path(argv[0]).name
         if executable not in self.allowlist:
             return self._error_snapshot(
@@ -147,7 +161,13 @@ class CommandSessionManager:
                 session_id,
                 f"executable not allowed: {executable}",
             )
-        resolved = resolve_generic_executable(executable, search_path=self.exec_search_path)
+        if executable in VERSION_PROFILES:
+            resolved = await asyncio.to_thread(
+                resolve_generic_executable, executable, search_path=self.exec_search_path,
+                windows_tool_registry_json=self.windows_tool_registry_json,
+            )
+        else:
+            resolved = resolve_generic_executable(executable, search_path=self.exec_search_path)
         if resolved is None:
             return self._error_snapshot(
                 request_id,
@@ -158,12 +178,17 @@ class CommandSessionManager:
             if timeout_s is not None and not 1.0 <= timeout_s <= 3600.0:
                 raise ValueError("session timeout must be between 1 and 3600 seconds")
             effective_timeout = timeout_s or self.timeout_s
-            resolved_cwd = resolve_allowed_directory(cwd, self.roots) if cwd is not None else None
-            process_env = merge_command_env(
-                self.child_env,
-                env_overrides or {},
-                personal_mode=self.policy_mode == "personal",
-            )
+            if is_windows():
+                resolved_cwd, process_env = windows_launch_context()
+            else:
+                resolved_cwd = (
+                    resolve_allowed_directory(cwd, self.roots) if cwd is not None else None
+                )
+                process_env = merge_command_env(
+                    self.child_env,
+                    env_overrides or {},
+                    personal_mode=self.policy_mode == "personal",
+                )
         except (OSError, PermissionError, ValueError) as exc:
             return self._error_snapshot(request_id, session_id, str(exc))
 
@@ -179,16 +204,25 @@ class CommandSessionManager:
             if session_id in self._sessions:
                 return self._error_snapshot(request_id, session_id, "session already exists")
             try:
-                process = await asyncio.create_subprocess_exec(
-                    resolved,
-                    *argv[1:],
-                    stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                    env=process_env,
-                    cwd=resolved_cwd,
-                    start_new_session=(os.name == "posix"),
-                )
+                if is_windows():
+                    if executable == WINDOWS_STDIN_PROFILE:
+                        process = NativeJobSession(
+                            Path(resolved), native_launch_args(argv), interactive=True,
+                        )
+                    else:
+                        process = NativeJobSession(Path(resolved), native_launch_args(argv))
+                else:
+                    process = await asyncio.create_subprocess_exec(
+                        resolved,
+                        *argv[1:],
+                        close_fds=True,
+                        stdin=asyncio.subprocess.PIPE,
+                        stdout=asyncio.subprocess.PIPE,
+                        stderr=asyncio.subprocess.PIPE,
+                        env=process_env,
+                        cwd=resolved_cwd,
+                        start_new_session=(os.name == "posix"),
+                    )
             except FileNotFoundError:
                 return self._error_snapshot(request_id, session_id, "executable not found")
             except Exception as exc:  # defensive OS boundary
@@ -206,6 +240,9 @@ class CommandSessionManager:
                 create_time_ms=process_create_time_ms(process.pid),
                 cwd=str(resolved_cwd) if resolved_cwd is not None else None,
                 timeout_s=effective_timeout,
+                stdin_closed=(
+                    isinstance(process, NativeJobSession) and executable != WINDOWS_STDIN_PROFILE
+                ),
             )
             self._sessions[session_id] = session
             session.task = asyncio.create_task(self._run(session))
@@ -249,6 +286,9 @@ class CommandSessionManager:
         return None
 
     async def _terminate_process(self, session: _CommandSession) -> None:
+        if isinstance(session.process, NativeJobSession):
+            session.process.terminate()
+            return
         if session.process.returncode is not None:
             return
         try:
@@ -270,7 +310,62 @@ class CommandSessionManager:
                 pass
             await session.process.wait()
 
+    async def _run_native(self, session: _CommandSession, process: NativeJobSession) -> None:
+        decoders = {
+            name: codecs.getincrementaldecoder("utf-8")(errors="replace")
+            for name in ("stdout", "stderr")
+        }
+        offsets = {"stdout": 0, "stderr": 0}
+
+        def progress(stdout: _Capture, stderr: _Capture) -> None:
+            for name, capture in (("stdout", stdout), ("stderr", stderr)):
+                offset = offsets[name]
+                if len(capture.data) > offset:
+                    text = decoders[name].decode(bytes(capture.data[offset:]), final=False)
+                    offsets[name] = len(capture.data)
+                    setattr(session, name, getattr(session, name) + text)
+                    getattr(session, f"{name}_event").set()
+                if capture.truncated and not getattr(session, f"{name}_truncated"):
+                    setattr(session, f"{name}_truncated", True)
+                    getattr(session, f"{name}_event").set()
+
+        state: CommandSessionState = "failed"
+        error: str | None = None
+        try:
+            result = await process.capture(
+                timeout_s=session.timeout_s,
+                max_output_bytes=self.max_output_bytes,
+                progress=progress,
+            )
+            if session.cancel_requested:
+                state, error = "cancelled", "session cancelled"
+            elif result.timed_out:
+                state, error = "timed_out", "session timed out"
+            else:
+                state = "completed"
+        except asyncio.CancelledError:
+            state, error = "cancelled", "session cancelled"
+        except Exception as exc:
+            error = f"native session failed: {type(exc).__name__}"
+        finally:
+            try:
+                process.close()
+            except OSError as exc:
+                state, error = "failed", f"native session cleanup failed: {type(exc).__name__}"
+            for name, decoder in decoders.items():
+                setattr(session, name, getattr(session, name) + decoder.decode(b"", final=True))
+            session.returncode = process.returncode
+            session.stdin_closed = True
+            session.state = state
+            session.error = error
+            session.finished_at = datetime.now(UTC)
+            session.stdout_event.set()
+            session.stderr_event.set()
+
     async def _run(self, session: _CommandSession) -> None:
+        if isinstance(session.process, NativeJobSession):
+            await self._run_native(session, session.process)
+            return
         assert session.process.stdout is not None
         assert session.process.stderr is not None
         stdout_task = asyncio.create_task(
@@ -341,6 +436,37 @@ class CommandSessionManager:
                 request_id=request_id, session_id=session_id, rejected=True,
                 error="input exceeds size limit",
             )
+        if isinstance(session.process, NativeJobSession):
+            if (
+                session.executable != WINDOWS_STDIN_PROFILE
+                or session.stdin_closed or session.state != "running"
+            ):
+                return CommandSessionInputResult(
+                    request_id=request_id, session_id=session_id, rejected=True,
+                    error="session stdin is not writable",
+                )
+            if len(encoded) > 16384:
+                return CommandSessionInputResult(
+                    request_id=request_id, session_id=session_id, rejected=True,
+                    error="input exceeds native size limit",
+                )
+            try:
+                result = await session.process.write_input(encoded, timeout_s=1.0)
+            except (OSError, RuntimeError, ValueError) as exc:
+                return CommandSessionInputResult(
+                    request_id=request_id, session_id=session_id, rejected=True,
+                    error=f"native stdin failed: {type(exc).__name__}",
+                )
+            if result.closed:
+                session.stdin_closed = True
+            error = (
+                "native stdin timed out; retry only unaccepted bytes" if result.timed_out
+                else "session stdin is closed" if result.closed else None
+            )
+            return CommandSessionInputResult(
+                request_id=request_id, session_id=session_id,
+                accepted_bytes=result.accepted_bytes, rejected=error is not None, error=error,
+            )
         writer = session.process.stdin
         if session.state != "running" or writer is None or session.stdin_closed:
             return CommandSessionInputResult(
@@ -372,6 +498,18 @@ class CommandSessionManager:
         if session.stdin_closed:
             return CommandSessionStdinCloseResult(
                 request_id=request_id, session_id=session_id, closed=True
+            )
+        if isinstance(session.process, NativeJobSession):
+            try:
+                session.process.close_input()
+            except OSError:
+                return CommandSessionStdinCloseResult(
+                    request_id=request_id, session_id=session_id, rejected=True,
+                    error="native stdin close failed",
+                )
+            session.stdin_closed = True
+            return CommandSessionStdinCloseResult(
+                request_id=request_id, session_id=session_id, closed=True,
             )
         writer = session.process.stdin
         if writer is None:
@@ -516,6 +654,13 @@ class CommandSessionManager:
             return SessionSignalResult(
                 request_id=request_id, session_id=session_id, kind="command",
                 signal=requested_signal, rejected=True, error="session not found",
+            )
+        if isinstance(session.process, NativeJobSession):
+            return SessionSignalResult(
+                request_id=request_id, session_id=session_id, kind="command",
+                signal=requested_signal, pid=session.process.pid,
+                create_time_ms=session.create_time_ms, rejected=True,
+                error="native Windows session signals are unavailable; use session cancel",
             )
         if session.state != "running" or session.process.returncode is not None:
             return SessionSignalResult(

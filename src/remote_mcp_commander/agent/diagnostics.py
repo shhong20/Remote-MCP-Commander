@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 
 import psutil
 
+from remote_mcp_commander.agent.platform_adapter import native_adapter, native_system_disk_root
 from remote_mcp_commander.agent.system_ops import SERVICE_UNIT_RE
 from remote_mcp_commander.protocol import (
     PortListener,
@@ -19,13 +20,17 @@ TRUSTED_SYSTEM_PATH = "/usr/bin:/bin"
 _MAX_PORT_LISTENERS = 50
 
 
+def system_disk_root() -> str:
+    return native_system_disk_root()
+
+
 def _system_health_sync(request_id: str) -> SystemHealthResult:
     try:
         boot_timestamp = psutil.boot_time()
         now = datetime.now(UTC)
         memory = psutil.virtual_memory()
         swap = psutil.swap_memory()
-        disk = psutil.disk_usage("/")
+        disk = psutil.disk_usage(system_disk_root())
         try:
             load_1m, load_5m, load_15m = os.getloadavg()
         except (AttributeError, OSError):
@@ -49,7 +54,7 @@ def _system_health_sync(request_id: str) -> SystemHealthResult:
             disk_free=disk.free,
             disk_percent=disk.percent,
         )
-    except (OSError, RuntimeError) as exc:
+    except (OSError, RuntimeError, ValueError) as exc:
         return SystemHealthResult(request_id=request_id, rejected=True, error=str(exc))
 
 
@@ -128,7 +133,11 @@ async def service_logs(
             rejected=True,
             error="invalid service unit name",
         )
-    journalctl = shutil.which("journalctl", path=TRUSTED_SYSTEM_PATH)
+    journalctl = (
+        shutil.which("journalctl", path=TRUSTED_SYSTEM_PATH)
+        if native_adapter().supports_systemd
+        else None
+    )
     if journalctl is None:
         return ServiceLogsResult(
             request_id=request_id,
@@ -143,6 +152,7 @@ async def service_logs(
         f"--lines={lines}",
         "--no-pager",
         "--output=short-iso",
+        close_fds=True,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         env={"PATH": TRUSTED_SYSTEM_PATH, "SYSTEMD_PAGER": "cat", "PAGER": "cat"},

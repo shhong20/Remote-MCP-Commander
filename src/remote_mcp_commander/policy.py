@@ -6,6 +6,15 @@ import re
 import shutil
 from pathlib import Path
 
+from remote_mcp_commander.agent.native_commands import (
+    WINDOWS_POWERSHELL_PROFILE,
+    WINDOWS_STDIN_PROFILE,
+    is_windows,
+    resolve_windows_command,
+    validate_powershell_profile,
+)
+from remote_mcp_commander.agent.windows_devtools import VERSION_PROFILES, resolve_registered_tool
+
 SAFE_GENERIC_EXECUTABLES = frozenset({"echo", "hostname", "uptime", "whoami"})
 NO_ARGUMENT_EXECUTABLES = frozenset({"hostname", "uptime", "whoami"})
 PERSONAL_GENERIC_EXECUTABLES = frozenset(
@@ -147,6 +156,12 @@ def validate_generic_argv(
         if mode == "hardened":
             return f"executable has no safe generic profile: {executable}"
         return f"executable has no personal generic profile: {executable}"
+    if executable in VERSION_PROFILES and len(argv) != 1:
+        return "Windows version profiles take no arguments"
+    if executable == WINDOWS_STDIN_PROFILE and len(argv) != 1:
+        return "windows-stdin-echo takes no arguments"
+    if executable == WINDOWS_POWERSHELL_PROFILE:
+        return validate_powershell_profile(argv)
     if mode == "hardened" and executable in NO_ARGUMENT_EXECUTABLES and len(argv) != 1:
         return f"arguments are not permitted for generic {executable}"
     return None
@@ -182,8 +197,17 @@ def pty_approval_target(
 
 
 def resolve_generic_executable(
-    executable: str, *, search_path: str = TRUSTED_GENERIC_EXEC_PATH
+    executable: str, *, search_path: str = TRUSTED_GENERIC_EXEC_PATH,
+    windows_tool_registry_json: str = "{}",
 ) -> str | None:
     if executable != Path(executable).name or "/" in executable or "\\" in executable:
+        return None
+    if executable in VERSION_PROFILES:
+        if not is_windows():
+            return None
+        return resolve_registered_tool(executable, windows_tool_registry_json)
+    if is_windows():
+        return resolve_windows_command(executable)
+    if executable in {WINDOWS_POWERSHELL_PROFILE, WINDOWS_STDIN_PROFILE}:
         return None
     return shutil.which(executable, path=search_path)

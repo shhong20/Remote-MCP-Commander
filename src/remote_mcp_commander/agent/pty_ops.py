@@ -14,6 +14,7 @@ from pathlib import Path
 from remote_mcp_commander.agent.env_policy import merge_command_env
 from remote_mcp_commander.agent.file_ops import resolve_allowed_directory
 from remote_mcp_commander.agent.output_lines import wait_for_line_page
+from remote_mcp_commander.agent.platform_adapter import native_adapter
 from remote_mcp_commander.agent.system_ops import process_create_time_ms, process_signal_value
 from remote_mcp_commander.policy import TRUSTED_GENERIC_EXEC_PATH, validate_pty_argv
 from remote_mcp_commander.protocol import (
@@ -57,7 +58,7 @@ def resolve_pty_executable(name: str, *, search_path: str) -> str | None:
     if candidate is None:
         return None
     resolved = Path(candidate).resolve()
-    trusted_directories = {Path(item).resolve() for item in search_path.split(":") if item}
+    trusted_directories = {Path(item).resolve() for item in search_path.split(os.pathsep) if item}
     if resolved.parent not in trusted_directories or not resolved.is_file():
         return None
     return str(resolved)
@@ -156,7 +157,7 @@ class PtySessionManager:
         columns: int,
         rows: int,
     ) -> PtySessionSnapshot:
-        if os.name != "posix":
+        if not native_adapter().supports_posix_pty:
             return self._error_snapshot(
                 request_id, session_id, "PTY sessions are supported only on POSIX Agents"
             )
@@ -202,6 +203,7 @@ class PtySessionManager:
                 process = await asyncio.create_subprocess_exec(
                     resolved,
                     *argv[1:],
+                    close_fds=True,
                     stdin=slave_fd,
                     stdout=slave_fd,
                     stderr=slave_fd,

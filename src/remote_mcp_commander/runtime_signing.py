@@ -58,7 +58,7 @@ def _safe_file_bytes(
 ) -> bytes:
     if path.is_symlink():
         raise RuntimeSigningError(f"{label} must be a regular non-symlink file")
-    flags = os.O_RDONLY | int(getattr(os, "O_NOFOLLOW", 0))
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     try:
         fd = os.open(path, flags)
     except OSError as exc:
@@ -120,7 +120,10 @@ def _write_readonly_json(path: Path, payload: dict[str, object]) -> None:
     if len(data) > MAX_SIGNATURE_BYTES:
         raise RuntimeSigningError("runtime signature exceeds the size limit")
     temp = path.parent / f".{path.name}.tmp.{os.getpid()}.{uuid.uuid4().hex}"
-    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | int(getattr(os, "O_NOFOLLOW", 0))
+    flags = (
+        os.O_WRONLY | os.O_CREAT | os.O_EXCL
+        | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    )
     try:
         fd = os.open(temp, flags, 0o600)
         try:
@@ -251,14 +254,9 @@ def sign_runtime_bundle(
     return load_runtime_signature(resolved_bundle)
 
 
-def verify_signed_runtime_bundle(
-    runtime_bundle: Path,
-    *,
-    package_bundle: Path,
-    trusted_package_keys: Path,
-    trusted_runtime_keys: Path,
-    python_executable: str = sys.executable,
-) -> tuple[RuntimeLock, RuntimeSignature]:
+def _verify_lock_signature(
+    runtime_bundle: Path, trusted_runtime_keys: Path,
+) -> tuple[Path, RuntimeSignature, str]:
     resolved_bundle = _resolve_runtime_bundle(runtime_bundle)
     trust_input = trusted_runtime_keys.expanduser()
     if trust_input.is_symlink():
@@ -282,14 +280,34 @@ def verify_signed_runtime_bundle(
     except (InvalidSignature, ValueError) as exc:
         raise RuntimeSigningError("runtime lock signature verification failed") from exc
 
+    return resolved_bundle, signature, lock_sha256
+
+
+def _assert_lock_signature_unchanged(
+    resolved_bundle: Path, signature: RuntimeSignature, lock_sha256: str,
+) -> None:
+    if hashlib.sha256(_lock_bytes(resolved_bundle)).hexdigest() != lock_sha256:
+        raise RuntimeSigningError("runtime lock changed during signed verification")
+    if load_runtime_signature(resolved_bundle) != signature:
+        raise RuntimeSigningError("runtime signature changed during signed verification")
+
+
+def verify_signed_runtime_bundle(
+    runtime_bundle: Path,
+    *,
+    package_bundle: Path,
+    trusted_package_keys: Path,
+    trusted_runtime_keys: Path,
+    python_executable: str = sys.executable,
+) -> tuple[RuntimeLock, RuntimeSignature]:
+    resolved_bundle, signature, lock_sha256 = _verify_lock_signature(
+        runtime_bundle, trusted_runtime_keys,
+    )
     lock = verify_runtime_bundle(
         runtime_bundle=resolved_bundle,
         package_bundle=package_bundle,
         trusted_package_keys=trusted_package_keys,
         python_executable=python_executable,
     )
-    if hashlib.sha256(_lock_bytes(resolved_bundle)).hexdigest() != lock_sha256:
-        raise RuntimeSigningError("runtime lock changed during signed verification")
-    if load_runtime_signature(resolved_bundle) != signature:
-        raise RuntimeSigningError("runtime signature changed during signed verification")
+    _assert_lock_signature_unchanged(resolved_bundle, signature, lock_sha256)
     return lock, signature

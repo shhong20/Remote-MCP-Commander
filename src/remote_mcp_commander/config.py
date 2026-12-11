@@ -26,6 +26,7 @@ class Settings(BaseSettings):
 
     agent_token: str = ""
     agent_token_file: str = "~/.remote-mcp-commander/agent-token"
+    native_credential_storage_enabled: bool = False
     agent_tokens_json: str = "{}"
     agent_policies_json: str = "{}"
     control_token: str = ""
@@ -52,6 +53,24 @@ class Settings(BaseSettings):
     operation_mode: Literal["hardened", "personal"] = "hardened"
     gateway_ws: str = "ws://127.0.0.1:8765/ws/agent/server-01"
     allowed_executables: str = "echo,hostname,whoami,uptime"
+    windows_tool_registry_json: str = "{}"
+    windows_verified_read_enabled: bool = False
+    windows_conpty_enabled: bool = False
+    macos_launchd_read_enabled: bool = False
+    macos_launchd_list_enabled: bool = False
+    macos_launchd_config_enabled: bool = False
+    macos_launchd_control_enabled: bool = False
+    macos_launchd_control_services_json: str = "[]"
+    windows_scm_read_enabled: bool = False
+    windows_scm_config_enabled: bool = False
+    windows_scm_control_enabled: bool = False
+    windows_scm_control_services_json: str = "[]"
+    windows_directory_plan_enabled: bool = False
+    windows_directory_intent_enabled: bool = False
+    windows_approved_upload_enabled: bool = False
+    windows_replacement_prepare_enabled: bool = False
+    windows_commit_intent_enabled: bool = False
+    windows_recovery_journal_path: str = ""
     max_output_bytes: int = Field(default=65_536, ge=1_024, le=262_144)
     exec_timeout_s: float = Field(default=10.0, ge=0.1, le=60.0)
     session_timeout_s: float = Field(default=300.0, ge=1.0, le=3600.0)
@@ -144,6 +163,10 @@ class Settings(BaseSettings):
         return configured
 
     @property
+    def explicit_pty_executable_allowlist(self) -> set[str]:
+        return {item.strip() for item in self.pty_allowed_executables.split(",") if item.strip()}
+
+    @property
     def pty_agent_policies(self) -> dict[str, set[str]]:
         data = json.loads(self.pty_agent_policies_json)
         if not isinstance(data, dict):
@@ -173,6 +196,36 @@ class Settings(BaseSettings):
                 raise ValueError(f"policy for {agent_id} must be a JSON array")
             policies[str(agent_id)] = {str(item) for item in executables}
         return policies
+
+    @property
+    def macos_launchd_control_services(self) -> frozenset[tuple[str, str]]:
+        data = json.loads(self.macos_launchd_control_services_json)
+        if not isinstance(data, list) or len(data) > 128:
+            raise ValueError("invalid launchd control allowlist")
+        result = set()
+        for item in data:
+            if (
+                not isinstance(item, list) or len(item) != 2
+                or not isinstance(item[0], str) or item[0] not in {"user", "gui"}
+                or not isinstance(item[1], str)
+                or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,255}", item[1])
+                or item[1].lower().startswith("com.apple.")
+            ):
+                raise ValueError("invalid launchd control allowlist entry")
+            result.add((item[0], item[1]))
+        return frozenset(result)
+
+    @property
+    def windows_scm_control_services(self) -> frozenset[str]:
+        import re
+
+        data = json.loads(self.windows_scm_control_services_json)
+        if not isinstance(data, list) or len(data) > 128 or not all(
+            isinstance(item, str) and re.fullmatch(r"[A-Za-z0-9_.@:-]{1,256}", item)
+            for item in data
+        ):
+            raise ValueError("invalid Windows SCM control allowlist")
+        return frozenset(item.lower() for item in data)
 
     @property
     def allowed_roots(self) -> list[str]:
@@ -206,6 +259,12 @@ class Settings(BaseSettings):
         return self.agent_token or None
 
     def load_agent_token(self) -> str:
+        if self.native_credential_storage_enabled:
+            from remote_mcp_commander.agent.credential_store import read_token
+
+            if self.agent_token:
+                raise ValueError("native credential storage requires a file, not an inline token")
+            return read_token(self.agent_token_path)
         if self.agent_token:
             return self.agent_token
         path = self.agent_token_path

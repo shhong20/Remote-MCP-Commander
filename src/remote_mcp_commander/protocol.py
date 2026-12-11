@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, StrictFloat, StrictInt, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, model_validator
 
 PROTOCOL_MIN_SUPPORTED = 1
 PROTOCOL_MAX_SUPPORTED = 1
@@ -265,6 +265,7 @@ class UploadStartRequest(BaseModel):
     size: int = Field(ge=0, le=1_073_741_824)
     sha256: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
     overwrite: bool = False
+    approved_create: bool = False
     expected_sha256: str | None = Field(
         default=None, min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$"
     )
@@ -402,11 +403,166 @@ class TransferCloseResult(BaseModel):
     error: str | None = None
 
 
+class ReplacementPrepareSpec(BaseModel):
+    """A bounded full-content replacement proposal, never a commit command."""
+
+    model_config = ConfigDict(extra="forbid")
+    path: str = Field(min_length=1, max_length=4096)
+    expected_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    size: int = Field(ge=0, le=262144)
+    data_base64: str = Field(max_length=349528)
+
+
+class ReplacementPrepareBody(ReplacementPrepareSpec):
+    approval_id: str = Field(min_length=8, max_length=256)
+    approval_secret: str = Field(min_length=16, max_length=512)
+
+
+class ReplacementPrepareRequest(ReplacementPrepareSpec):
+    type: Literal["file_replacement_prepare_request"] = "file_replacement_prepare_request"
+    request_id: str
+    approved_prepare: bool = False
+
+
+class ReplacementPrepareResult(BaseModel):
+    type: Literal["file_replacement_prepare_result"] = "file_replacement_prepare_result"
+    request_id: str
+    transaction_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    state: Literal["prepared"] | None = None
+    rejected: bool = False
+    error: str = ""
+
+
+ReplacementArtifactState = Literal["original", "replacement", "changed", "missing", "unavailable"]
+
+
+class ReplacementCommitIntentRequest(BaseModel):
+    """An approved intent for local review, not a remote execution command."""
+
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["file_replacement_commit_intent_request"] = (
+        "file_replacement_commit_intent_request"
+    )
+    request_id: str
+    transaction_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    binding_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    approved_intent: bool = False
+
+
+class ReplacementCommitIntentBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    transaction_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    binding_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    approval_id: str = Field(min_length=8, max_length=256)
+    approval_secret: str = Field(min_length=16, max_length=512)
+
+
+class ReplacementCommitIntentResult(BaseModel):
+    type: Literal["file_replacement_commit_intent_result"] = (
+        "file_replacement_commit_intent_result"
+    )
+    request_id: str
+    transaction_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    binding_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    expires_at: float | None = None
+    recorded: bool = False
+    rejected: bool = False
+    error: str = ""
+
+
+class WindowsDirectoryPlanBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    operation: Literal["mkdir", "copy"]
+    path: FilePath
+    destination: FilePath | None = None
+
+    @model_validator(mode="after")
+    def validate_destination(self) -> WindowsDirectoryPlanBody:
+        if (self.operation == "copy") != (self.destination is not None):
+            raise ValueError("destination is required for copy and forbidden for mkdir")
+        return self
+
+
+class WindowsDirectoryPlanRequest(WindowsDirectoryPlanBody):
+    type: Literal["directory_windows_plan_request"] = "directory_windows_plan_request"
+    request_id: str
+
+
+class WindowsDirectoryPlanResult(BaseModel):
+    type: Literal["directory_windows_plan_result"] = "directory_windows_plan_result"
+    request_id: str
+    operation: Literal["mkdir", "copy"]
+    path: FilePath
+    destination: FilePath | None = None
+    plan_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    directory_count: int = Field(default=0, ge=0, le=64)
+    file_count: int = Field(default=0, ge=0, le=64)
+    total_bytes: int = Field(default=0, ge=0, le=64 * 1048576)
+    rejected: bool = False
+    error: str = ""
+
+
+class WindowsDirectoryIntentBody(WindowsDirectoryPlanBody):
+    plan_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    approval_id: str = Field(min_length=8, max_length=256)
+    approval_secret: str = Field(min_length=16, max_length=512)
+
+
+class WindowsDirectoryIntentRequest(WindowsDirectoryPlanBody):
+    type: Literal["directory_windows_intent_request"] = "directory_windows_intent_request"
+    request_id: str
+    plan_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    approved_intent: bool = False
+
+
+class WindowsDirectoryIntentResult(BaseModel):
+    type: Literal["directory_windows_intent_result"] = "directory_windows_intent_result"
+    request_id: str
+    intent_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
+    plan_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    expires_at: float | None = None
+    recorded: bool = False
+    rejected: bool = False
+    error: str = ""
+
+
+class ReplacementStatusRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    type: Literal["file_replacement_status_request"] = "file_replacement_status_request"
+    request_id: str
+    transaction_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+
+
+class ReplacementStatusResult(BaseModel):
+    type: Literal["file_replacement_status_result"] = "file_replacement_status_result"
+    request_id: str
+    transaction_id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    state: Literal[
+        "planned", "backup_ready", "prepared", "aborted", "review_required",
+        "replace_started", "replaced", "restore_started", "restored", "restore_review_required",
+    ] | None = None
+    original: ReplacementArtifactState | None = None
+    recovery: ReplacementArtifactState | None = None
+    candidate: ReplacementArtifactState | None = None
+    native_backup: ReplacementArtifactState | None = None
+    original_identity_matches: bool | None = None
+    expected_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    candidate_size: int | None = Field(default=None, ge=0, le=16 * 1048576)
+    ready_for_review: bool = False
+    commit_binding_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    rejected: bool = False
+    error: str = ""
+
+
 class UploadStartBody(BaseModel):
     path: str = Field(min_length=1, max_length=4096)
     size: int = Field(ge=0, le=1_073_741_824)
     sha256: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
     overwrite: bool = False
+    approval_id: str | None = Field(default=None, min_length=8, max_length=256)
+    approval_secret: str | None = Field(default=None, min_length=16, max_length=512)
     expected_sha256: str | None = Field(
         default=None, min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$"
     )
@@ -1547,6 +1703,177 @@ class ProcessListBody(BaseModel):
     limit: int = Field(default=100, ge=1, le=500)
 
 
+LaunchdDomain = Literal["system", "user", "gui"]
+LaunchdState = Literal[
+    "running", "not_running", "waiting", "spawn_scheduled",
+    "starting", "stopping", "exited", "unknown",
+]
+
+
+class LaunchdStatusBody(BaseModel):
+    label: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,255}$")
+    domain: LaunchdDomain = "system"
+
+
+class LaunchdStatusRequest(LaunchdStatusBody):
+    type: Literal["launchd_status_request"] = "launchd_status_request"
+    request_id: str
+
+
+class LaunchdStatusResult(LaunchdStatusBody):
+    type: Literal["launchd_status_result"] = "launchd_status_result"
+    request_id: str
+    state: LaunchdState = "unknown"
+    pid: int | None = Field(default=None, gt=0, le=0x7fffffff)
+    rejected: bool = False
+    error: Literal["disabled", "busy", "unavailable", "timed_out"] | None = None
+
+    @model_validator(mode="after")
+    def validate_observation(self):
+        if self.rejected:
+            if self.state != "unknown" or self.pid is not None or self.error is None:
+                raise ValueError("invalid rejected launchd observation")
+        elif self.error is not None or (self.state == "running") != (self.pid is not None):
+            raise ValueError("invalid launchd observation")
+        return self
+
+
+class LaunchdListBody(BaseModel):
+    domain: LaunchdDomain = "system"
+    limit: int = Field(default=100, ge=1, le=500)
+
+
+class LaunchdListRequest(LaunchdListBody):
+    type: Literal["launchd_list_request"] = "launchd_list_request"
+    request_id: str
+
+
+class LaunchdServiceInfo(BaseModel):
+    label: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,255}$")
+    pid: int | None = Field(default=None, gt=0, le=0x7fffffff)
+
+
+class LaunchdListResult(BaseModel):
+    type: Literal["launchd_list_result"] = "launchd_list_result"
+    request_id: str
+    domain: LaunchdDomain
+    services: list[LaunchdServiceInfo] = Field(default_factory=list, max_length=500)
+    truncated: bool = False
+    unparsed: bool = False
+    rejected: bool = False
+    error: Literal["disabled", "busy", "unavailable", "timed_out"] | None = None
+
+    @model_validator(mode="after")
+    def validate_listing(self):
+        if self.rejected:
+            if self.services or self.truncated or self.unparsed or self.error is None:
+                raise ValueError("invalid rejected launchd listing")
+        elif self.error is not None or len({item.label for item in self.services}) != len(
+            self.services
+        ):
+            raise ValueError("invalid launchd listing")
+        return self
+
+
+class LaunchdConfigBody(LaunchdStatusBody):
+    pass
+
+
+class LaunchdConfigRequest(LaunchdConfigBody):
+    type: Literal["launchd_config_request"] = "launchd_config_request"
+    request_id: str
+
+
+class LaunchdConfigResult(LaunchdConfigBody):
+    type: Literal["launchd_config_result"] = "launchd_config_result"
+    request_id: str
+    service_type: Literal["launch_daemon", "launch_agent", "submitted", "unknown"] = "unknown"
+    run_at_load: Literal[True] | None = None
+    keep_alive: Literal[True] | None = None
+    binary_configured: Literal[True] | None = None
+    arguments_configured: Literal[True] | None = None
+    rejected: bool = False
+    error: Literal["disabled", "busy", "unavailable", "timed_out"] | None = None
+
+    @model_validator(mode="after")
+    def validate_configuration(self):
+        if self.rejected:
+            if (
+                self.service_type != "unknown" or self.error is None
+                or any(value is not None for value in (
+                    self.run_at_load, self.keep_alive,
+                    self.binary_configured, self.arguments_configured,
+                ))
+            ):
+                raise ValueError("invalid rejected launchd configuration")
+        elif self.error is not None:
+            raise ValueError("invalid launchd configuration")
+        return self
+
+
+class WindowsServiceConfigBody(BaseModel):
+    name: str = Field(min_length=1, max_length=256)
+
+
+class WindowsServiceConfigRequest(WindowsServiceConfigBody):
+    type: Literal["windows_service_config_request"] = "windows_service_config_request"
+    request_id: str
+
+
+class WindowsServiceConfiguration(BaseModel):
+    name: str = Field(min_length=1, max_length=256)
+    service_type: int = Field(ge=0, le=0xffffffff)
+    start_type: Literal["boot", "system", "automatic", "manual", "disabled", "unknown"]
+    delayed_auto_start: bool | None = None
+    error_control: int = Field(ge=0, le=0xffffffff)
+    account_type: Literal[
+        "local_system", "local_service", "network_service", "virtual_service",
+        "custom", "unspecified",
+    ]
+    dependencies: list[Annotated[str, Field(min_length=1, max_length=256)]] = Field(
+        default_factory=list, max_length=128,
+    )
+    binary_configured: bool
+
+
+class WindowsServiceConfigResult(BaseModel):
+    type: Literal["windows_service_config_result"] = "windows_service_config_result"
+    request_id: str
+    name: str = Field(min_length=1, max_length=256)
+    configuration: WindowsServiceConfiguration | None = None
+    rejected: bool = False
+    error: str | None = None
+
+
+class WindowsServiceInfo(BaseModel):
+    name: str = Field(min_length=1, max_length=256)
+    display_name: str | None = Field(default=None, max_length=256)
+    state: Literal[
+        "stopped", "start_pending", "stop_pending", "running",
+        "continue_pending", "pause_pending", "paused", "unknown",
+    ]
+    pid: int | None = Field(default=None, gt=0)
+    service_type: int = Field(ge=0, le=0xffffffff)
+
+
+class WindowsServiceListBody(BaseModel):
+    limit: int = Field(default=100, ge=1, le=500)
+
+
+class WindowsServiceListRequest(WindowsServiceListBody):
+    type: Literal["windows_service_list_request"] = "windows_service_list_request"
+    request_id: str
+
+
+class WindowsServiceListResult(BaseModel):
+    type: Literal["windows_service_list_result"] = "windows_service_list_result"
+    request_id: str
+    services: list[WindowsServiceInfo] = Field(default_factory=list, max_length=500)
+    truncated: bool = False
+    rejected: bool = False
+    error: str | None = None
+
+
 class ServiceStatusRequest(BaseModel):
     type: Literal["service_status_request"] = "service_status_request"
     request_id: str
@@ -1674,6 +2001,11 @@ class GitStatusBody(BaseModel):
 
 
 MutationOperation = Literal[
+    "file.upload.create",
+    "file.replacement.prepare",
+    "file.replacement.commit",
+    "filesystem.windows_directory.intent",
+    "pty.start",
     "process.terminate",
     "process.signal.term",
     "process.signal.kill",
@@ -1682,6 +2014,11 @@ MutationOperation = Literal[
     "service.start",
     "service.stop",
     "service.restart",
+    "service.windows_scm.start",
+    "service.windows_scm.stop",
+    "service.windows_scm.restart",
+    "service.macos_launchd.start",
+    "service.macos_launchd.restart",
 ]
 ServiceAction = Literal["start", "stop", "restart"]
 
@@ -1704,6 +2041,81 @@ class ApprovalTicket(BaseModel):
 class ApprovalUse(BaseModel):
     approval_id: str = Field(min_length=8, max_length=256)
     approval_secret: str = Field(min_length=16, max_length=512)
+
+
+LaunchdControlAction = Literal["start", "restart"]
+LaunchdControlDomain = Literal["user", "gui"]
+LaunchdExpectedState = Literal["not_running", "waiting", "running"]
+
+
+class LaunchdControlTarget(BaseModel):
+    label: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,255}$")
+    domain: LaunchdControlDomain
+    action: LaunchdControlAction
+    expected_state: LaunchdExpectedState
+    expected_pid: StrictInt | None = Field(default=None, ge=2, le=0x7fffffff)
+
+    @model_validator(mode="after")
+    def validate_target(self):
+        if self.label.lower().startswith("com.apple."):
+            raise ValueError("Apple service control is not supported")
+        if self.action == "start":
+            if self.expected_state == "running" or self.expected_pid is not None:
+                raise ValueError("start requires non-running state without PID")
+        elif self.expected_state != "running" or self.expected_pid is None:
+            raise ValueError("restart requires running state and PID")
+        return self
+
+
+class LaunchdControlBody(LaunchdControlTarget, ApprovalUse):
+    pass
+
+
+class LaunchdControlRequest(LaunchdControlTarget):
+    type: Literal["launchd_control_request"] = "launchd_control_request"
+    request_id: str
+    approved: Literal[True]
+
+
+class LaunchdControlResult(BaseModel):
+    type: Literal["launchd_control_result"] = "launchd_control_result"
+    request_id: str
+    label: str = Field(pattern=r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,255}$")
+    domain: LaunchdControlDomain
+    action: LaunchdControlAction
+    initial_state: LaunchdState = "unknown"
+    initial_pid: StrictInt | None = Field(default=None, gt=0, le=0x7fffffff)
+    final_state: LaunchdState = "unknown"
+    final_pid: StrictInt | None = Field(default=None, gt=0, le=0x7fffffff)
+    outcome: Literal["completed", "rejected", "uncertain"]
+    dispatched: bool | None = None
+    error: Literal["disabled", "not_allowlisted", "precondition", "uncertain"] | None = None
+
+    @model_validator(mode="after")
+    def validate_result(self):
+        for state, pid in (
+            (self.initial_state, self.initial_pid), (self.final_state, self.final_pid),
+        ):
+            if (state == "running") != (pid is not None):
+                raise ValueError("inconsistent launchd observation")
+        if self.outcome == "completed":
+            if (
+                self.dispatched is not True or self.error is not None
+                or self.final_state != "running"
+                or (self.action == "start" and self.initial_state not in {"waiting", "not_running"})
+                or (self.action == "restart" and (
+                    self.initial_state != "running" or self.initial_pid == self.final_pid
+                ))
+            ):
+                raise ValueError("invalid completed launchd control")
+        elif self.outcome == "rejected":
+            if self.dispatched is not False or self.error not in {
+                "disabled", "not_allowlisted", "precondition",
+            } or self.initial_state != "unknown" or self.final_state != "unknown":
+                raise ValueError("invalid rejected launchd control")
+        elif self.dispatched is False or self.error != "uncertain":
+            raise ValueError("invalid uncertain launchd control")
+        return self
 
 
 class ProcessTerminateRequest(BaseModel):
@@ -1778,6 +2190,36 @@ class ServiceActionResult(BaseModel):
 class ServiceActionBody(ApprovalUse):
     unit: str = Field(min_length=1, max_length=256)
     action: ServiceAction
+
+
+WindowsServiceState = Literal["running", "stopped"]
+
+
+class WindowsServiceControlBody(ApprovalUse):
+    name: str = Field(pattern=r"^[A-Za-z0-9_.@:-]{1,256}$")
+    action: ServiceAction
+    expected_state: WindowsServiceState
+
+
+class WindowsServiceControlRequest(BaseModel):
+    type: Literal["windows_service_control_request"] = "windows_service_control_request"
+    request_id: str
+    name: str = Field(pattern=r"^[A-Za-z0-9_.@:-]{1,256}$")
+    action: ServiceAction
+    expected_state: WindowsServiceState
+    approved: bool = False
+
+
+class WindowsServiceControlResult(BaseModel):
+    type: Literal["windows_service_control_result"] = "windows_service_control_result"
+    request_id: str
+    name: str
+    action: ServiceAction
+    initial_state: str | None = None
+    final_state: str | None = None
+    outcome: Literal["completed", "no_change", "incomplete", "uncertain", "rejected"]
+    dispatched: bool | None = None
+    error: str | None = None
 
 
 class AuditQueryResult(BaseModel):
@@ -2118,6 +2560,7 @@ class CommandSessionOutputBody(BaseModel):
 
 class PtySessionStartRequest(BaseModel):
     type: Literal["pty_session_start_request"] = "pty_session_start_request"
+    approved_start: bool = Field(default=False, strict=True)
     request_id: str
     session_id: str = Field(pattern=SESSION_ID_PATTERN)
     argv: list[CommandArg] = Field(min_length=1, max_length=64)

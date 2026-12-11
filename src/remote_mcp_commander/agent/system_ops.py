@@ -5,10 +5,41 @@ import os
 import re
 import shutil
 import signal as signal_module
+import time
+from threading import Lock
 
 import psutil
 
+from remote_mcp_commander.agent.macos_launchd import LaunchdQueryError
+from remote_mcp_commander.agent.macos_launchd import (
+    enumerate_services as enumerate_launchd_services,
+)
+from remote_mcp_commander.agent.macos_launchd import query_service as query_launchd_service
+from remote_mcp_commander.agent.macos_launchd import (
+    query_service_configuration as query_launchd_configuration,
+)
+from remote_mcp_commander.agent.macos_launchd_control import (
+    ControlRejected as LaunchdControlRejected,
+)
+from remote_mcp_commander.agent.macos_launchd_control import control_service as control_launchd
+from remote_mcp_commander.agent.platform_adapter import native_adapter
+from remote_mcp_commander.agent.windows_scm import (
+    enumerate_services,
+    query_service,
+    query_service_configuration,
+)
+from remote_mcp_commander.agent.windows_scm_control import ControlRejected, control_service
+from remote_mcp_commander.config import Settings
 from remote_mcp_commander.protocol import (
+    LaunchdConfigRequest,
+    LaunchdConfigResult,
+    LaunchdControlRequest,
+    LaunchdControlResult,
+    LaunchdListRequest,
+    LaunchdListResult,
+    LaunchdServiceInfo,
+    LaunchdStatusRequest,
+    LaunchdStatusResult,
     ProcessInfo,
     ProcessInfoResult,
     ProcessListResult,
@@ -18,6 +49,12 @@ from remote_mcp_commander.protocol import (
     ServiceAction,
     ServiceActionResult,
     ServiceStatusResult,
+    WindowsServiceConfigResult,
+    WindowsServiceConfiguration,
+    WindowsServiceControlRequest,
+    WindowsServiceControlResult,
+    WindowsServiceInfo,
+    WindowsServiceListResult,
 )
 
 SERVICE_UNIT_RE = re.compile(r"^[A-Za-z0-9_.@:-]{1,256}$")
@@ -33,7 +70,7 @@ def process_create_time_ms(pid: int) -> int | None:
 def process_signal_value(requested_signal: ProcessSignal) -> int | None:
     return {
         "term": signal_module.SIGTERM,
-        "kill": signal_module.SIGKILL,
+        "kill": getattr(signal_module, "SIGKILL", None),
         "int": signal_module.SIGINT,
         "hup": getattr(signal_module, "SIGHUP", None),
     }[requested_signal]
@@ -115,7 +152,346 @@ async def process_info(request_id: str, pid: int) -> ProcessInfoResult:
     return await asyncio.to_thread(_process_info_sync, request_id, pid)
 
 
-async def service_status(request_id: str, unit: str, timeout_s: float) -> ServiceStatusResult:
+_LAUNCHD_QUERY_LOCK = Lock()
+
+
+def _launchd_once(operation, *args, deadline, **kwargs):
+    if not _LAUNCHD_QUERY_LOCK.acquire(blocking=False):
+        raise RuntimeError("launchd query busy")
+    try:
+        remaining = deadline - time.monotonic()
+        if remaining < 0.1:
+            raise TimeoutError
+        return operation(*args, timeout=min(remaining, 15.0), **kwargs)
+    finally:
+        _LAUNCHD_QUERY_LOCK.release()
+
+
+async def launchd_service_status(
+    request: LaunchdStatusRequest, settings: Settings,
+) -> LaunchdStatusResult:
+    identity = dict(
+        request_id=request.request_id, label=request.label, domain=request.domain,
+    )
+    if not (
+        native_adapter().family == "macos" and settings.personal_mode
+        and settings.macos_launchd_read_enabled
+    ):
+        return LaunchdStatusResult(**identity, rejected=True, error="disabled")
+    timeout = min(settings.exec_timeout_s, 15.0)
+    try:
+        item = await asyncio.wait_for(
+            asyncio.to_thread(
+                _launchd_once, query_launchd_service, request.label, request.domain,
+                deadline=time.monotonic() + timeout,
+            ), timeout=timeout,
+        )
+        return LaunchdStatusResult(**identity, state=item.state, pid=item.pid)
+    except TimeoutError:
+        error = "timed_out"
+    except (LaunchdQueryError, OSError, ValueError):
+        error = "unavailable"
+    except RuntimeError:
+        error = "busy"
+    return LaunchdStatusResult(**identity, rejected=True, error=error)
+
+
+async def list_launchd_services(
+    request: LaunchdListRequest, settings: Settings,
+) -> LaunchdListResult:
+    identity = dict(request_id=request.request_id, domain=request.domain)
+    if not (
+        native_adapter().family == "macos" and settings.personal_mode
+        and settings.macos_launchd_read_enabled and settings.macos_launchd_list_enabled
+    ):
+        return LaunchdListResult(**identity, rejected=True, error="disabled")
+    timeout = min(settings.exec_timeout_s, 15.0)
+    try:
+        page = await asyncio.wait_for(
+            asyncio.to_thread(
+                _launchd_once, enumerate_launchd_services, request.domain,
+                limit=request.limit, deadline=time.monotonic() + timeout,
+            ), timeout=timeout,
+        )
+        if len(page.services) > request.limit:
+            raise ValueError("launchd result exceeds requested limit")
+        return LaunchdListResult(
+            **identity, truncated=page.truncated, unparsed=page.unparsed,
+            services=[
+                LaunchdServiceInfo(label=item.label, pid=item.pid) for item in page.services
+            ],
+        )
+    except TimeoutError:
+        error = "timed_out"
+    except (LaunchdQueryError, OSError, ValueError):
+        error = "unavailable"
+    except RuntimeError:
+        error = "busy"
+    return LaunchdListResult(**identity, rejected=True, error=error)
+
+
+async def launchd_service_config(
+    request: LaunchdConfigRequest, settings: Settings,
+) -> LaunchdConfigResult:
+    identity = dict(
+        request_id=request.request_id, label=request.label, domain=request.domain,
+    )
+    if not (
+        native_adapter().family == "macos" and settings.personal_mode
+        and settings.macos_launchd_read_enabled and settings.macos_launchd_config_enabled
+    ):
+        return LaunchdConfigResult(**identity, rejected=True, error="disabled")
+    timeout = min(settings.exec_timeout_s, 15.0)
+    try:
+        item = await asyncio.wait_for(
+            asyncio.to_thread(
+                _launchd_once, query_launchd_configuration, request.label, request.domain,
+                deadline=time.monotonic() + timeout,
+            ), timeout=timeout,
+        )
+        if item.label != request.label or item.domain != request.domain:
+            raise ValueError("launchd configuration identity mismatch")
+        return LaunchdConfigResult(
+            **identity, service_type=item.service_type, run_at_load=item.run_at_load,
+            keep_alive=item.keep_alive, binary_configured=item.binary_configured,
+            arguments_configured=item.arguments_configured,
+        )
+    except TimeoutError:
+        error = "timed_out"
+    except (LaunchdQueryError, OSError, ValueError):
+        error = "unavailable"
+    except RuntimeError:
+        error = "busy"
+    return LaunchdConfigResult(**identity, rejected=True, error=error)
+
+
+def _control_launchd_once(request, allowed, deadline):
+    if not _LAUNCHD_QUERY_LOCK.acquire(blocking=False):
+        raise LaunchdControlRejected("launchd busy")
+    try:
+        remaining = deadline - time.monotonic()
+        if remaining < 0.1:
+            raise LaunchdControlRejected("launchd deadline expired")
+        return control_launchd(
+            request.label, request.domain, request.action,
+            expected_state=request.expected_state, expected_pid=request.expected_pid,
+            approved=request.approved, allowed_services=allowed,
+            timeout=min(remaining, 15.0), deadline=deadline,
+        )
+    finally:
+        _LAUNCHD_QUERY_LOCK.release()
+
+
+async def launchd_service_control(
+    request: LaunchdControlRequest, settings: Settings,
+) -> LaunchdControlResult:
+    identity = dict(
+        request_id=request.request_id, label=request.label,
+        domain=request.domain, action=request.action,
+    )
+    if not (
+        native_adapter().family == "macos" and settings.personal_mode
+        and settings.macos_launchd_read_enabled and settings.macos_launchd_control_enabled
+        and request.approved is True
+    ):
+        return LaunchdControlResult(
+            **identity, outcome="rejected", dispatched=False, error="disabled",
+        )
+    try:
+        allowed = settings.macos_launchd_control_services
+    except ValueError:
+        allowed = frozenset()
+    if (request.domain, request.label) not in allowed:
+        return LaunchdControlResult(
+            **identity, outcome="rejected", dispatched=False, error="not_allowlisted",
+        )
+    timeout = min(settings.exec_timeout_s, 15.0)
+    try:
+        item = await asyncio.wait_for(
+            asyncio.to_thread(
+                _control_launchd_once, request, allowed, time.monotonic() + timeout,
+            ), timeout=timeout,
+        )
+        return LaunchdControlResult(
+            **identity, initial_state=item.initial_state, initial_pid=item.initial_pid,
+            final_state=item.final_state, final_pid=item.final_pid,
+            outcome=item.outcome, dispatched=item.dispatched,
+            error="uncertain" if item.outcome == "uncertain" else None,
+        )
+    except LaunchdControlRejected:
+        return LaunchdControlResult(
+            **identity, outcome="rejected", dispatched=False, error="precondition",
+        )
+    except (TimeoutError, OSError, ValueError, RuntimeError):
+        return LaunchdControlResult(**identity, outcome="uncertain", error="uncertain")
+
+
+_SCM_QUERY_LOCK = Lock()
+
+
+def _scm_once(operation, *args, **kwargs):
+    # A caller timeout cannot cancel a blocking native SCM RPC. Reject
+    # overlapping requests until the original worker has actually returned.
+    if not _SCM_QUERY_LOCK.acquire(blocking=False):
+        raise RuntimeError("Windows SCM query already active")
+    try:
+        return operation(*args, **kwargs)
+    finally:
+        _SCM_QUERY_LOCK.release()
+
+
+async def windows_service_control(
+    request: WindowsServiceControlRequest, settings: Settings,
+) -> WindowsServiceControlResult:
+    identity = dict(request_id=request.request_id, name=request.name, action=request.action)
+    if not (
+        native_adapter().family == "windows" and settings.personal_mode
+        and settings.windows_scm_read_enabled and settings.windows_scm_control_enabled
+        and request.approved
+    ):
+        return WindowsServiceControlResult(
+            **identity, outcome="rejected", dispatched=False, error="SCM control disabled",
+        )
+    try:
+        allowed = settings.windows_scm_control_services
+    except ValueError:
+        allowed = frozenset()
+    if request.name.lower() not in allowed:
+        return WindowsServiceControlResult(
+            **identity, outcome="rejected", dispatched=False, error="service not allowlisted",
+        )
+    # Keep the same SCM lock as list/status/config even when a worker outlives
+    # its caller. No retries, compensation, or new mutation on timeout.
+    timeout = min(settings.exec_timeout_s, 30.0)
+    deadline = time.monotonic() + timeout
+    try:
+        result = await asyncio.wait_for(
+            asyncio.to_thread(
+                _scm_once, control_service, request.name, request.action,
+                expected_state=request.expected_state, approved=True,
+                allowed_services=allowed, timeout=timeout, deadline=deadline,
+            ), timeout=timeout,
+        )
+        return WindowsServiceControlResult(
+            **identity, initial_state=result.initial_state, final_state=result.final_state,
+            outcome=result.outcome, dispatched=result.dispatched,
+        )
+    except (ControlRejected, RuntimeError):
+        return WindowsServiceControlResult(
+            **identity, outcome="rejected", dispatched=False, error="SCM precondition failed",
+        )
+    except (TimeoutError, OSError, ValueError):
+        return WindowsServiceControlResult(
+            **identity, outcome="uncertain",
+            error="SCM outcome unknown; reconcile state before retry",
+        )
+
+
+async def windows_service_config(
+    request_id: str, name: str, timeout_s: float, *, enabled: bool = False,
+) -> WindowsServiceConfigResult:
+    if native_adapter().family != "windows" or not enabled:
+        return WindowsServiceConfigResult(
+            request_id=request_id, name=name, rejected=True, error="SCM configuration disabled",
+        )
+    try:
+        item = await asyncio.wait_for(
+            asyncio.to_thread(_scm_once, query_service_configuration, name), timeout=timeout_s,
+        )
+        config = WindowsServiceConfiguration(
+            name=item.name, service_type=item.service_type, start_type=item.start_type,
+            delayed_auto_start=item.delayed_auto_start, error_control=item.error_control,
+            account_type=item.account_type, dependencies=list(item.dependencies),
+            binary_configured=item.binary_configured,
+        )
+        return WindowsServiceConfigResult(request_id=request_id, name=name, configuration=config)
+    except TimeoutError:
+        error = "Windows SCM query timed out"
+    except RuntimeError:
+        error = "Windows SCM query already active"
+    except (OSError, ValueError) as exc:
+        code = getattr(exc, "winerror", None)
+        error = f"Windows SCM config failed ({code})" if code else "Windows SCM config failed"
+    return WindowsServiceConfigResult(
+        request_id=request_id, name=name, rejected=True, error=error,
+    )
+
+
+async def list_windows_services(
+    request_id: str, limit: int, timeout_s: float, *, windows_scm_enabled: bool = False,
+) -> WindowsServiceListResult:
+    if native_adapter().family != "windows" or not windows_scm_enabled:
+        return WindowsServiceListResult(
+            request_id=request_id, rejected=True, error="Windows SCM inspection disabled",
+        )
+    if not 1 <= limit <= 500:
+        return WindowsServiceListResult(
+            request_id=request_id, rejected=True, error="invalid Windows service list limit",
+        )
+    try:
+        page = await asyncio.wait_for(
+            asyncio.to_thread(_scm_once, enumerate_services, limit=limit), timeout=timeout_s,
+        )
+        return WindowsServiceListResult(
+            request_id=request_id,
+            services=[
+                WindowsServiceInfo(
+                    name=item.name, display_name=item.display_name, state=item.state,
+                    pid=item.pid, service_type=item.service_type,
+                )
+                for item in page.services
+            ],
+            truncated=page.truncated,
+        )
+    except TimeoutError:
+        return WindowsServiceListResult(
+            request_id=request_id, error="Windows SCM query timed out",
+        )
+    except RuntimeError:
+        return WindowsServiceListResult(
+            request_id=request_id, rejected=True, error="Windows SCM query already active",
+        )
+    except (OSError, ValueError) as exc:
+        code = getattr(exc, "winerror", None)
+        error = f"Windows SCM list failed ({code})" if code else "Windows SCM list failed"
+        return WindowsServiceListResult(request_id=request_id, rejected=True, error=error)
+
+
+async def service_status(
+    request_id: str, unit: str, timeout_s: float, *, windows_scm_enabled: bool = False,
+) -> ServiceStatusResult:
+    if native_adapter().family == "windows" and windows_scm_enabled:
+        try:
+            service = await asyncio.wait_for(
+                asyncio.to_thread(_scm_once, query_service, unit), timeout=timeout_s,
+            )
+        except TimeoutError:
+            return ServiceStatusResult(
+                request_id=request_id, unit=unit, error="Windows SCM query timed out",
+            )
+        except RuntimeError:
+            return ServiceStatusResult(
+                request_id=request_id, unit=unit, rejected=True,
+                error="Windows SCM query already active",
+            )
+        except (OSError, ValueError) as exc:
+            # Do not leak native paths or messages; the operating system
+            # enforces the caller's service query ACL.
+            code = getattr(exc, "winerror", None)
+            error = f"Windows SCM query failed ({code})" if code else "Windows SCM query failed"
+            return ServiceStatusResult(
+                request_id=request_id, unit=unit, rejected=True, error=error,
+            )
+        active = {
+            "running": "active", "stopped": "inactive",
+            "start_pending": "activating", "stop_pending": "deactivating",
+            "paused": "inactive", "pause_pending": "deactivating",
+            "continue_pending": "activating",
+        }.get(service.state, "unknown")
+        return ServiceStatusResult(
+            request_id=request_id, unit=unit, id=service.name,
+            load_state="loaded", active_state=active, sub_state=service.state, returncode=0,
+        )
     if not SERVICE_UNIT_RE.fullmatch(unit):
         return ServiceStatusResult(
             request_id=request_id,
@@ -124,7 +500,7 @@ async def service_status(request_id: str, unit: str, timeout_s: float) -> Servic
             error="invalid service unit name",
         )
 
-    systemctl = shutil.which("systemctl")
+    systemctl = shutil.which("systemctl") if native_adapter().supports_systemd else None
     if systemctl is None:
         return ServiceStatusResult(
             request_id=request_id,
@@ -140,6 +516,7 @@ async def service_status(request_id: str, unit: str, timeout_s: float) -> Servic
         unit,
         "--no-pager",
         f"--property={properties}",
+        close_fds=True,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )
@@ -337,7 +714,7 @@ async def service_action(
             error="invalid service unit name",
         )
 
-    systemctl = shutil.which("systemctl")
+    systemctl = shutil.which("systemctl") if native_adapter().supports_systemd else None
     if systemctl is None:
         return ServiceActionResult(
             request_id=request_id,
@@ -352,6 +729,7 @@ async def service_action(
         action,
         unit,
         "--no-pager",
+        close_fds=True,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
     )

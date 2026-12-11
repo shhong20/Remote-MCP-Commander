@@ -89,6 +89,7 @@ async def git_status(
     }
     process = await asyncio.create_subprocess_exec(
         *args,
+        close_fds=True,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
         env=env,
