@@ -343,8 +343,17 @@ async def test_execute_schema_requires_structured_argv() -> None:
         tool for tool in result.tools if tool.name == "get_recent_activity"
     ).input_schema
     assert activity_schema["properties"]["limit"]["default"] == 50
-    assert "event" not in activity_schema.get("required", [])
-    assert "agent_id" not in activity_schema.get("required", [])
+    assert activity_schema["properties"]["limit"]["minimum"] == 1
+    assert activity_schema["properties"]["limit"]["maximum"] == 200
+    for name in ("event", "agent_id"):
+        assert name not in activity_schema.get("required", [])
+        prop = activity_schema["properties"][name]
+        assert prop["default"] is None
+        assert any(
+            variant.get("type") == "string" and variant.get("maxLength") == 128
+            for variant in prop["anyOf"]
+        )
+        assert any(variant.get("type") == "null" for variant in prop["anyOf"])
 
     usage_schema = next(
         tool for tool in result.tools if tool.name == "get_usage_stats"
