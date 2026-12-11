@@ -9,6 +9,10 @@ import sqlite3
 import websockets
 
 from remote_mcp_commander import __version__
+from remote_mcp_commander.agent.accelerator_collectors import (
+    collect_nvidia_status,
+    collect_ollama_status,
+)
 from remote_mcp_commander.agent.archive_ops import create_archive, extract_archive, inspect_archive
 from remote_mcp_commander.agent.binary_ops import read_binary_file, write_binary_file
 from remote_mcp_commander.agent.capabilities import (
@@ -85,6 +89,8 @@ from remote_mcp_commander.config import Settings, get_settings
 from remote_mcp_commander.protocol import (
     PROTOCOL_MAX_SUPPORTED,
     PROTOCOL_MIN_SUPPORTED,
+    AcceleratorStatusRequest,
+    AcceleratorStatusResult,
     AgentHello,
     ArchiveCreateRequest,
     ArchiveExtractRequest,
@@ -92,6 +98,7 @@ from remote_mcp_commander.protocol import (
     BinaryReadRequest,
     BinaryWriteRequest,
     CommandDiscoveryRequest,
+    CommandDiscoveryResult,
     CommandRequest,
     CommandSessionCancelRequest,
     CommandSessionDiscardRequest,
@@ -190,6 +197,24 @@ def agent_hello(settings: Settings, capabilities: list[str]) -> AgentHello:
         protocol_max=PROTOCOL_MAX_SUPPORTED,
         capabilities=capabilities,
     )
+
+
+async def handle_runtime_diagnostic(
+    payload: dict, settings: Settings,
+) -> AcceleratorStatusResult | CommandDiscoveryResult | None:
+    """Handle only the two runtime diagnostic message types."""
+    if payload.get("type") == "accelerator_status_request":
+        request = AcceleratorStatusRequest.model_validate(payload)
+        result = AcceleratorStatusResult(request_id=request.request_id)
+        if request.include_ollama:
+            result.ollama = await collect_ollama_status(settings)
+        if request.include_nvidia:
+            result.nvidia = await collect_nvidia_status(settings)
+        return result
+    if payload.get("type") == "command_discovery_request":
+        request = CommandDiscoveryRequest.model_validate(payload)
+        return await asyncio.to_thread(discover_commands, settings, request.request_id)
+    return None
 
 
 async def agent_loop() -> None:
@@ -334,6 +359,14 @@ async def agent_loop() -> None:
                             await websocket.send(
                                 PingResult(request_id=ping.request_id).model_dump_json()
                             )
+                            continue
+
+                        if message_type in {
+                            "accelerator_status_request", "command_discovery_request",
+                        }:
+                            diagnostic = await handle_runtime_diagnostic(payload, settings)
+                            if diagnostic is not None:
+                                await websocket.send(diagnostic.model_dump_json())
                             continue
 
                         if message_type == "system_health_request":
@@ -1186,12 +1219,6 @@ async def agent_loop() -> None:
                                 request.action,
                                 settings.exec_timeout_s,
                             )
-                            await websocket.send(result.model_dump_json())
-                            continue
-
-                        if message_type == "command_discovery_request":
-                            request = CommandDiscoveryRequest.model_validate(payload)
-                            result = discover_commands(settings, request.request_id)
                             await websocket.send(result.model_dump_json())
                             continue
 

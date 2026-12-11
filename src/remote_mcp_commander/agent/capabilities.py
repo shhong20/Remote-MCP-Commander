@@ -4,6 +4,7 @@ import os
 import shutil
 from pathlib import Path
 
+from remote_mcp_commander.agent.development_inventory import discover_development_inventory
 from remote_mcp_commander.agent.diagnostics import TRUSTED_SYSTEM_PATH
 from remote_mcp_commander.agent.git_ops import TRUSTED_GIT_PATH
 from remote_mcp_commander.agent.native_commands import WINDOWS_STDIN_PROFILE
@@ -17,7 +18,7 @@ from remote_mcp_commander.policy import (
     generic_executables_for_mode,
     resolve_generic_executable,
 )
-from remote_mcp_commander.protocol import CommandDiscoveryResult
+from remote_mcp_commander.protocol import CommandDiscoveryResult, CommandProfileState
 
 # Keep the Agent dispatch boundary independent of Gateway capability filtering.
 _WINDOWS_FILE_REQUEST_PREFIXES = (
@@ -119,6 +120,12 @@ def _resolve_configured_command(name: str, settings: Settings) -> str | None:
 
 def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
     capabilities = set(BASE_CAPABILITIES)
+    if settings.personal_mode:
+        if settings.ollama_status_enabled:
+            capabilities.add("diagnostics.ollama_status")
+        if settings.nvidia_status_enabled and "nvidia-smi" in settings.executable_allowlist:
+            capabilities.add("diagnostics.nvidia_status")
+
 
     adapter = native_adapter()
     systemctl = (
@@ -332,11 +339,27 @@ def discover_commands(settings: Settings, request_id: str) -> CommandDiscoveryRe
         available = target is not None or name in windows_profiles
         (pty_available if available else pty_unavailable).append(name)
 
+    # Fixed diagnostic names; do not probe unregistered executables.
+    diagnostics: dict[str, CommandProfileState] = {}
+    for name in ("conda", "python", "python3", "pytest", "ollama", "nvidia-smi"):
+        if name in generic_available:
+            diagnostics[name] = "available"
+        elif name in generic_unavailable:
+            diagnostics[name] = "configured_unresolved"
+        elif not settings.personal_mode and name not in generic_executables_for_mode(
+            settings.operation_mode
+        ):
+            diagnostics[name] = "not_permitted_by_mode"
+        else:
+            diagnostics[name] = "not_registered"
+
     return CommandDiscoveryResult(
         request_id=request_id,
         operation_mode=settings.operation_mode,
         generic_available=generic_available,
         generic_unavailable=generic_unavailable,
+        generic_diagnostics=diagnostics,
+        development_inventory=discover_development_inventory(settings),
         pty_available=pty_available,
         pty_unavailable=pty_unavailable,
     )

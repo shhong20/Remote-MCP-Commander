@@ -5,6 +5,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, model_validator
 
+from remote_mcp_commander.agent.accelerator_reports import NvidiaStatus, OllamaStatus
+
 PROTOCOL_MIN_SUPPORTED = 1
 PROTOCOL_MAX_SUPPORTED = 1
 
@@ -20,6 +22,26 @@ CapabilityName = Annotated[
 ]
 
 
+CommandProfileState = Literal[
+    "available", "configured_unresolved", "not_registered", "not_permitted_by_mode"
+]
+
+
+class DevelopmentEnvironment(BaseModel):
+    root_index: int = Field(ge=0, lt=8)
+    name: str = Field(max_length=80)
+    kind: Literal["conda", "venv"]
+    python_metadata_versions: list[str] = Field(default_factory=list, max_length=8)
+    pytest_metadata_versions: list[str] = Field(default_factory=list, max_length=8)
+
+
+class DevelopmentInventory(BaseModel):
+    state: Literal["disabled", "invalid_configuration", "complete", "partial"]
+    environments: list[DevelopmentEnvironment] = Field(default_factory=list, max_length=32)
+    truncated: bool = False
+    unreadable_count: int = Field(default=0, ge=0)
+
+
 class CommandDiscoveryRequest(BaseModel):
     type: Literal["command_discovery_request"] = "command_discovery_request"
     request_id: str
@@ -31,6 +53,8 @@ class CommandDiscoveryResult(BaseModel):
     operation_mode: Literal["hardened", "personal"]
     generic_available: list[str] = Field(default_factory=list)
     generic_unavailable: list[str] = Field(default_factory=list)
+    generic_diagnostics: dict[str, CommandProfileState] = Field(default_factory=dict)
+    development_inventory: DevelopmentInventory | None = None
     pty_available: list[str] = Field(default_factory=list)
     pty_unavailable: list[str] = Field(default_factory=list)
 
@@ -55,6 +79,19 @@ class CommandResult(BaseModel):
     timed_out: bool = False
     rejected: bool = False
     error: str | None = None
+    error_code: Literal[
+        "policy_rejected", "profile_not_allowed", "profile_unresolved",
+        "invalid_execution_context", "launch_not_found", "launch_permission_denied",
+        "launch_failed", "execution_timeout",
+        "gateway_authentication_failed", "gateway_policy_denied",
+        "gateway_agent_unavailable", "gateway_capability_unavailable",
+        "gateway_invalid_request", "gateway_timeout", "gateway_unavailable",
+        "gateway_response_invalid", "gateway_request_failed", "transport_timeout",
+        "transport_unavailable",
+    ] | None = None
+    error_source: Literal["gateway", "transport"] | None = None
+    gateway_status_code: int | None = Field(default=None, ge=100, le=599)
+    execution_outcome_unknown: bool = False
 
 
 class BatchCommandSpec(BaseModel):
@@ -67,6 +104,7 @@ class BatchCommandSpec(BaseModel):
 class BatchCommandItemResult(BaseModel):
     index: int = Field(ge=0)
     result: CommandResult | None = None
+    failure: CommandResult | None = None
     status_code: int | None = None
     error: str | None = None
 
@@ -1899,6 +1937,20 @@ class ServiceStatusBody(BaseModel):
     unit: str = Field(min_length=1, max_length=256)
 
 
+class AcceleratorStatusRequest(BaseModel):
+    type: Literal["accelerator_status_request"] = "accelerator_status_request"
+    request_id: str
+    include_ollama: bool = False
+    include_nvidia: bool = False
+
+
+class AcceleratorStatusResult(BaseModel):
+    type: Literal["accelerator_status_result"] = "accelerator_status_result"
+    request_id: str
+    ollama: OllamaStatus | None = None
+    nvidia: NvidiaStatus | None = None
+
+
 class SystemHealthRequest(BaseModel):
     type: Literal["system_health_request"] = "system_health_request"
     request_id: str
@@ -2260,6 +2312,8 @@ class RuntimeConfigResult(BaseModel):
     allowed_roots: list[str] = Field(default_factory=list)
     generic_available: list[str] = Field(default_factory=list)
     generic_unavailable: list[str] = Field(default_factory=list)
+    generic_diagnostics: dict[str, CommandProfileState] = Field(default_factory=dict)
+    development_inventory: DevelopmentInventory | None = None
     pty_available: list[str] = Field(default_factory=list)
     pty_unavailable: list[str] = Field(default_factory=list)
 

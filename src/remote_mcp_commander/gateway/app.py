@@ -4,6 +4,7 @@ import asyncio
 import base64
 import binascii
 import hashlib
+import json
 import re
 import secrets
 import uuid
@@ -62,6 +63,8 @@ from remote_mcp_commander.protocol import (
     PROTOCOL_MAX_SUPPORTED,
     PROTOCOL_MIN_SUPPORTED,
     SESSION_ID_PATTERN,
+    AcceleratorStatusRequest,
+    AcceleratorStatusResult,
     AgentHello,
     AgentInfo,
     AgentList,
@@ -375,6 +378,7 @@ AgentReply = (
     | PtySessionResizeResult
     | PtySessionDiscardResult
     | SystemHealthResult
+    | AcceleratorStatusResult
     | TreeInspectResult
     | TreeMutationResult
     | PortLookupResult
@@ -1758,6 +1762,58 @@ async def ping_agent(agent_id: str, settings: SettingsDep) -> PingResponse:
         )
     except TimeoutError as exc:
         raise HTTPException(status_code=504, detail="agent ping timed out") from exc
+    except ConnectionError as exc:
+        raise HTTPException(status_code=503, detail="agent disconnected") from exc
+    finally:
+        connection.pending.pop(request_id, None)
+
+
+@app.post(
+    "/api/v1/agents/{agent_id}/diagnostics/accelerators",
+    dependencies=[Depends(require_control_token)],
+)
+async def get_accelerator_status(
+    agent_id: str, settings: SettingsDep,
+) -> AcceleratorStatusResult:
+    connection = connections.get(agent_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="agent not connected")
+    try:
+        ids = json.loads(settings.accelerator_status_agent_ids_json)
+        if not isinstance(ids, list) or not all(isinstance(x, str) for x in ids):
+            raise ValueError("invalid status allowlist")
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=403, detail="accelerator status not authorized") from None
+    if not settings.personal_mode or agent_id not in ids:
+        raise HTTPException(status_code=403, detail="accelerator status not authorized")
+    ollama = settings.ollama_status_enabled and (
+        "diagnostics.ollama_status" in connection.capabilities
+    )
+    nvidia = settings.nvidia_status_enabled and (
+        "diagnostics.nvidia_status" in connection.capabilities
+    )
+    if nvidia:
+        enforce_agent_policy(agent_id, ["nvidia-smi"], settings)
+    if not (ollama or nvidia):
+        raise HTTPException(status_code=409, detail="accelerator status unavailable")
+    request_id = uuid.uuid4().hex
+    future = pending_request(connection, request_id)
+    try:
+        request = AcceleratorStatusRequest(
+            request_id=request_id, include_ollama=ollama, include_nvidia=nvidia,
+        )
+        await connection.websocket.send_text(request.model_dump_json())
+        reply = await asyncio.wait_for(future, timeout=settings.request_timeout_s)
+        if not isinstance(reply, AcceleratorStatusResult):
+            raise HTTPException(status_code=502, detail="unexpected agent response")
+        if not ollama:
+            reply.ollama = None
+        if not nvidia:
+            reply.nvidia = None
+        audit("accelerator_status", agent_id=agent_id, ollama=ollama, nvidia=nvidia)
+        return reply
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="accelerator status timed out") from exc
     except ConnectionError as exc:
         raise HTTPException(status_code=503, detail="agent disconnected") from exc
     finally:
@@ -4597,6 +4653,8 @@ async def agent_socket(websocket: WebSocket, agent_id: str) -> None:
                 reply = ProcessSignalResult.model_validate(payload)
             elif message_type == "service_action_result":
                 reply = ServiceActionResult.model_validate(payload)
+            elif message_type == "accelerator_status_result":
+                reply = AcceleratorStatusResult.model_validate(payload)
             elif message_type == "system_health_result":
                 reply = SystemHealthResult.model_validate(payload)
             elif message_type == "port_lookup_result":

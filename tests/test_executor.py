@@ -15,6 +15,7 @@ async def test_rejects_safe_executable_not_in_operator_allowlist() -> None:
     assert result.rejected is True
     assert result.returncode is None
     assert "not allowed" in (result.error or "")
+    assert result.error_code == "profile_not_allowed"
 
 
 @pytest.mark.asyncio
@@ -56,6 +57,7 @@ async def test_generic_execute_rejects_unprofiled_interpreter_even_if_allowliste
     )
     assert result.rejected is True
     assert "no safe generic profile" in (result.error or "")
+    assert result.error_code == "policy_rejected"
 
 
 @pytest.mark.asyncio
@@ -118,3 +120,18 @@ async def test_personal_execute_timeout_returns_after_process_group_termination(
     assert result.timed_out is True
     assert result.returncode is not None
     assert result.error == "execution timed out"
+    assert result.error_code == "execution_timeout"
+
+
+@pytest.mark.asyncio
+async def test_registered_profile_unresolved_has_distinct_error(monkeypatch):
+    monkeypatch.setattr(
+        "remote_mcp_commander.agent.executor.resolve_generic_executable",
+        lambda *args, **kwargs: None,
+    )
+    result = await execute_argv(
+        "req-unresolved", ["echo"], allowlist={"echo"},
+        timeout_s=1, max_output_bytes=1024,
+    )
+    assert result.rejected
+    assert result.error_code == "profile_unresolved"
