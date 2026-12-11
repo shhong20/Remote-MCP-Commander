@@ -15,6 +15,7 @@ from remote_mcp_commander.agent.env_policy import merge_command_env
 from remote_mcp_commander.agent.file_ops import resolve_allowed_directory
 from remote_mcp_commander.agent.output_lines import wait_for_line_page
 from remote_mcp_commander.agent.platform_adapter import native_adapter
+from remote_mcp_commander.agent.session_diagnostics import session_diagnostics
 from remote_mcp_commander.agent.system_ops import process_create_time_ms, process_signal_value
 from remote_mcp_commander.policy import TRUSTED_GENERIC_EXEC_PATH, validate_pty_argv
 from remote_mcp_commander.protocol import (
@@ -109,6 +110,14 @@ class PtySessionManager:
         self._sessions: dict[str, _PtySession] = {}
         self._lock = asyncio.Lock()
 
+    @staticmethod
+    def _diagnostics(session: _PtySession) -> dict:
+        phase, input_state = session_diagnostics(
+            session.state, input_enabled=True,
+            finishing=session.cancel_requested or session.process.returncode is not None,
+        )
+        return {"lifecycle_phase": phase, "input_state": input_state}
+
     def _snapshot(self, request_id: str, session: _PtySession) -> PtySessionSnapshot:
         return PtySessionSnapshot(
             request_id=request_id,
@@ -117,6 +126,7 @@ class PtySessionManager:
             pid=session.process.pid,
             create_time_ms=session.create_time_ms,
             state=session.state,
+            **self._diagnostics(session),
             cwd=session.cwd,
             columns=session.columns,
             rows=session.rows,
@@ -386,6 +396,7 @@ class PtySessionManager:
                 pid=session.process.pid,
                 create_time_ms=session.create_time_ms,
                 state=session.state,
+                **self._diagnostics(session),
                 cwd=session.cwd,
                 started_at=session.started_at,
                 finished_at=session.finished_at,

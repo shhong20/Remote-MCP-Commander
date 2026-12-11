@@ -31,6 +31,7 @@ async def test_native_sessions_use_jobs_and_preserve_output_contract(monkeypatch
         started = await sessions.start("start", sid, ["hostname"])
         assert not started.rejected, started.error
         assert started.pid
+        assert started.lifecycle_phase == "running" and started.input_state == "disabled"
         denied = await sessions.write_input("input", sid, "ignored")
         assert denied.rejected
         denied_signal = await sessions.signal_session("signal", sid, "term")
@@ -39,6 +40,7 @@ async def test_native_sessions_use_jobs_and_preserve_output_contract(monkeypatch
             while (status := await sessions.status("status", sid)).state == "running":
                 await asyncio.sleep(0.05)
         assert status.state == "completed" and status.returncode == 0, status.error
+        assert status.lifecycle_phase == "finished" and status.input_state == "closed"
         assert status.stdout.strip()
         output = await sessions.output(
             "out", sid, stdout_offset=0, stderr_offset=0, max_chars=1024,

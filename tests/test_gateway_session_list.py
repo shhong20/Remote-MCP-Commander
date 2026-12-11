@@ -31,6 +31,7 @@ class FakeSessionListWebSocket:
                         pid=4321,
                         create_time_ms=123456789,
                         state="running",
+                        lifecycle_phase="running", input_state="enabled",
                         output_chars=12,
                     )
                 ],
@@ -68,6 +69,8 @@ async def test_gateway_lists_runtime_sessions_with_capability(
     assert result.sessions[0].executable == "pytest"
     assert result.sessions[0].pid == 4321
     assert result.sessions[0].create_time_ms == 123456789
+    assert result.sessions[0].lifecycle_phase == "running"
+    assert result.sessions[0].input_state == "enabled"
     assert websocket.payloads[0]["type"] == "session_list_request"
     assert websocket.payloads[0]["kind"] == "command"
     assert websocket.payloads[0]["include_completed"] is True

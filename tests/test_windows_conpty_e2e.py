@@ -123,6 +123,8 @@ async def _exercise(settings: Settings) -> None:
         sid = sessions.sessions[0].session_id
         ready = await _ready(client, sid)
         assert ready.pid
+        assert ready.lifecycle_phase == "running" and ready.input_state == "enabled"
+        assert sessions.sessions[0].input_state == "enabled"
         process = psutil.Process(ready.pid)
         with pytest.raises(GatewayAPIError) as exc:
             await client.start_pty_session(_AGENT, [_PROFILE], **ticket)
@@ -150,6 +152,7 @@ async def _exercise(settings: Settings) -> None:
         assert chars.next_offset == offset + len(chars.output)
         ended = await client.cancel_pty_session(_AGENT, sid)
         assert not ended.rejected and ended.state == "cancelled", ended
+        assert ended.lifecycle_phase == "finished" and ended.input_state == "closed"
         await _dead(process)
         assert (await client.pty_session_output_lines(_AGENT, sid)).eof
         assert (await client.write_pty_input(_AGENT, sid, "late\r")).rejected
