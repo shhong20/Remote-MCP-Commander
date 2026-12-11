@@ -109,8 +109,9 @@ def _pip_pytest_versions(fd: int, budget: _MetadataBudget) -> tuple[list[str], b
     found: set[str] = set()
     try:
         with _dir(fd, "lib") as lib:
-            names, cut = _names(lib, directories=True)
-            candidates = [name for name in names if PYTHON_LIB.fullmatch(name)]
+            candidates, cut = _metadata_names(
+                lib, (PYTHON_LIB,), directories=True, budget=budget,
+            )
             cut |= len(candidates) > MAX_PYTHON_LIBS
             for name in candidates[:MAX_PYTHON_LIBS]:
                 try:

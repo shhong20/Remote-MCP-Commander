@@ -173,3 +173,19 @@ def test_metadata_budget_shared_across_environments(tmp_path, monkeypatch):
     assert len(result.environments) == 3
     assert result.environments[1].python_metadata_versions == ["3.12.12"]
     assert result.environments[2].python_metadata_versions == []
+
+
+def test_large_lib_directory_uses_targeted_python_lookup(tmp_path, monkeypatch):
+    root = tmp_path.resolve()
+    (root / "pyvenv.cfg").write_text("version = 3.12.12")
+    lib = root / "lib"
+    lib.mkdir()
+    for i in range(30):
+        (lib / f"unrelated_{i}").mkdir()
+    site = lib / "python3.12" / "site-packages"
+    site.mkdir(parents=True)
+    (site / "pytest-8.4.2.dist-info").mkdir()
+    monkeypatch.setattr(inventory, "MAX_ENTRIES", 4)
+    result = inventory.discover_development_inventory(settings([root], [root]))
+    assert result.state == "complete"
+    assert result.environments[0].pytest_metadata_versions == ["8.4.2"]

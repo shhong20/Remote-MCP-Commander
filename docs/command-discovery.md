@@ -47,7 +47,7 @@ No settings are changed by a discovery request.
 The inventory is enabled only on Personal-mode POSIX agents supporting
 directory descriptors and no-follow opens. It inspects at most 8 configured
 roots, 32 candidate environments and 512 entries per structural directory.
-Package metadata scans use a separate 8192-entry per-directory limit and
+Python library directory and package metadata scans use a separate 8192-entry per-directory limit and
 a shared 65536-entry budget per inventory; only matching metadata names
 are inspected for file type. It examines
 a Conda prefix and immediate children of its envs directory. An explicit
