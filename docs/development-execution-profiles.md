@@ -138,3 +138,20 @@ Agent evidence, validate effective context, use the existing authenticated
 administrator issuance route and mandatory audit journal, and deny dispatch
 on audit or approval failure. The helpers do not issue live grants, write
 audit events, authorize execution or launch a process.
+
+## Version probe readiness (local only)
+
+The readiness helper composes the independent Agent policy, registered
+prefix, Python or pytest metadata, and retained metadata handle comparison.
+It produces a versioned SHA-256 binding of the Agent, declaration, tool,
+Python metadata and pytest version hint only after all checks pass. It
+rechecks the declaration after inspection. Failed checks expose no digest.
+The digest is metadata evidence, not a signature or content-integrity hash,
+and does not itself authorize a launch. In particular, pytest package
+contents and dependencies are not bound by this digest.
+
+An isolated copy-based QA venv can be used to compare metadata hints with
+fixed local version commands. The QA invocation is external to this helper;
+no process is launched by the helper, no arbitrary argv is accepted, and
+no remote execution or approval endpoint is registered. External-interpreter
+venv links remain unsupported by the metadata policy.
