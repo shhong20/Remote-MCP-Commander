@@ -49,6 +49,7 @@ from remote_mcp_commander.gateway.audit import (
 )
 from remote_mcp_commander.gateway.development_profile_policy import gateway_profile_policy_error
 from remote_mcp_commander.gateway.registry import DeviceRegistry
+from remote_mcp_commander.gateway.text_edit import MAX_EDIT_BYTES, exact_edit_proposal
 from remote_mcp_commander.operator_config import (
     OPERATOR_MUTABLE_FIELDS,
     normalize_operator_overrides,
@@ -133,6 +134,9 @@ from remote_mcp_commander.protocol import (
     EnrollmentClaimResult,
     EnrollmentCreateBody,
     EnrollmentTicket,
+    ExactTextEditBody,
+    ExactTextEditPrepareBody,
+    ExactTextEditPreview,
     ExecuteBody,
     FileAppendBody,
     FileAppendRequest,
@@ -2908,6 +2912,57 @@ async def prepare_file_replacement(
         ) from exc
     finally:
         connection.pending.pop(request_id, None)
+
+
+async def _verified_edit_proposal(agent_id: str, body: ExactTextEditBody, settings: Settings):
+    connection = connections.get(agent_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="agent not connected")
+    require_agent_capability(connection, "file.replacement.prepare")
+    require_agent_capability(connection, "file.read")
+    snapshot = await read_file(
+        agent_id, FileReadBody(path=body.path, max_bytes=MAX_EDIT_BYTES), settings,
+    )
+    if connections.get(agent_id) is not connection:
+        raise HTTPException(status_code=503, detail="agent connection changed")
+    try:
+        proposal = exact_edit_proposal(body, snapshot)
+    except (ValueError, UnicodeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return snapshot.request_id, proposal
+
+
+@app.post(
+    "/api/v1/agents/{agent_id}/files/replacement/preview-text-edit",
+    dependencies=[Depends(require_control_token)],
+)
+async def preview_exact_text_edit(
+    agent_id: str, body: ExactTextEditBody, settings: SettingsDep,
+) -> ExactTextEditPreview:
+    request_id, proposal = await _verified_edit_proposal(agent_id, body, settings)
+    return ExactTextEditPreview(
+        request_id=request_id, expected_sha256=proposal.expected_sha256,
+        sha256=proposal.sha256, size=proposal.size, replacements=body.expected_replacements,
+        approval_target=replacement_prepare_approval_target(
+            proposal.path, proposal.expected_sha256, proposal.sha256, proposal.size,
+        ),
+    )
+
+
+@app.post(
+    "/api/v1/agents/{agent_id}/files/replacement/prepare-text-edit",
+    dependencies=[Depends(require_control_token)],
+)
+async def prepare_exact_text_edit(
+    agent_id: str, body: ExactTextEditPrepareBody, settings: SettingsDep,
+) -> ReplacementPrepareResult:
+    _, proposal = await _verified_edit_proposal(agent_id, body, settings)
+    return await prepare_file_replacement(
+        agent_id, ReplacementPrepareBody(
+            **proposal.model_dump(), approval_id=body.approval_id,
+            approval_secret=body.approval_secret,
+        ), settings,
+    )
 
 
 @app.post(

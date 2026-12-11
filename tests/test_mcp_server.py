@@ -85,6 +85,8 @@ async def test_mcp_exposes_minimal_remote_tools() -> None:
         "read_files",
         "write_file",
         "write_binary",
+        "preview_exact_text_edit",
+        "prepare_exact_text_edit",
         "prepare_file_replacement",
         "request_file_replacement_commit_intent",
         "get_file_replacement_status",

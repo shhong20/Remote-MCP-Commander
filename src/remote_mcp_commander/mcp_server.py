@@ -56,6 +56,9 @@ from remote_mcp_commander.protocol import (
     DocumentPreviewResult,
     DownloadChunkResult,
     DownloadStartResult,
+    ExactTextEditBody,
+    ExactTextEditPrepareBody,
+    ExactTextEditPreview,
     FileAppendResult,
     FileEditResult,
     FileInfoResult,
@@ -1210,6 +1213,41 @@ def build_mcp(settings: Settings) -> MCPServer:
         return await GatewayClient(settings).get_file_replacement_status(
             agent_id, transaction_id,
         )
+
+    @server.tool()
+    async def preview_exact_text_edit(
+        agent_id: str,
+        path: Annotated[str, Field(min_length=1, max_length=4096)],
+        expected_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")],
+        old_text: Annotated[str, Field(min_length=1, max_length=8192)],
+        new_text: Annotated[str, Field(max_length=8192)],
+        expected_replacements: Annotated[int, Field(ge=1, le=100)] = 1,
+    ) -> ExactTextEditPreview:
+        """Preview exact Windows text replacement and approval target; no filesystem write."""
+        body = ExactTextEditBody(
+            path=path, expected_sha256=expected_sha256, old_text=old_text,
+            new_text=new_text, expected_replacements=expected_replacements,
+        )
+        return await GatewayClient(settings).preview_exact_text_edit(agent_id, body)
+
+    @server.tool()
+    async def prepare_exact_text_edit(
+        agent_id: str,
+        path: Annotated[str, Field(min_length=1, max_length=4096)],
+        expected_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")],
+        old_text: Annotated[str, Field(min_length=1, max_length=8192)],
+        new_text: Annotated[str, Field(max_length=8192)],
+        approval_id: Annotated[str, Field(min_length=8, max_length=256)],
+        approval_secret: Annotated[str, Field(min_length=16, max_length=512)],
+        expected_replacements: Annotated[int, Field(ge=1, le=100)] = 1,
+    ) -> ReplacementPrepareResult:
+        """Prepare an externally approved Windows edit candidate; original remains unchanged."""
+        body = ExactTextEditPrepareBody(
+            path=path, expected_sha256=expected_sha256, old_text=old_text,
+            new_text=new_text, expected_replacements=expected_replacements,
+            approval_id=approval_id, approval_secret=approval_secret,
+        )
+        return await GatewayClient(settings).prepare_exact_text_edit(agent_id, body)
 
     @server.tool()
     async def prepare_file_replacement(
