@@ -82,3 +82,21 @@ changes after the last observation or between observations can still escape
 detection. Ancestor ownership, file contents, dependencies and runtime import
 paths are not attested. No file handle or executable path is returned to a
 remote caller; no execution endpoint or policy exception is provided.
+
+## Independent profile policy checks
+
+The Gateway declaration is separate from the Agent prefix registry:
+`COMMANDER_DEVELOPMENT_EXECUTION_GATEWAY_PROFILES_JSON` defaults to an
+empty object. It maps explicit Agent IDs to profile IDs and a list of
+permitted tool identities. It contains no executable paths. Both sides
+default to denial without their own matching registration. Gateway policy
+also intersects the existing generic command allowlist and any existing
+per-Agent executable restrictions. The Agent independently checks its local
+declarations, mode, platform, and applicable existing policies.
+A pytest check requires permission for both pytest and python.
+Malformed configurations and unknown identities fail closed; policy helpers
+return bounded reason codes rather than configuration contents.
+
+These policy-only helpers do not create or consume an approval, dispatch a
+command, advertise an execution capability, or resolve a launch path.
+A successful check is necessary but not sufficient for future execution.

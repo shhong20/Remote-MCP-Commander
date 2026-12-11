@@ -79,3 +79,31 @@ def load_development_profiles(settings: Settings) -> dict[str, DevelopmentExecut
             raise ValueError("development profile tool rejected by policy")
         profiles[key] = DevelopmentExecutionProfile(key, prefix, frozenset(tools))
     return profiles
+
+
+def agent_profile_policy_error(
+    settings: Settings, profile_id: str, tool: str,
+) -> str | None:
+    """Check local declarations independently of Gateway decisions."""
+    if not settings.personal_mode or os.name != "posix":
+        return "profile_mode_denied"
+    if PROFILE_ID.fullmatch(profile_id) is None or tool not in PROFILE_TOOLS:
+        return "profile_invalid_identity"
+    try:
+        profiles = load_development_profiles(settings)
+        profile = profiles.get(profile_id)
+        if profile is None or tool not in profile.tools:
+            return "profile_not_registered"
+        required = {tool, "python"}
+        if not required <= settings.executable_allowlist:
+            return "profile_tool_denied"
+        if any(validate_generic_argv(
+            [t], mode=settings.operation_mode, personal_allowlist=settings.executable_allowlist,
+        ) is not None for t in required):
+            return "profile_tool_denied"
+        policy = settings.agent_policies.get(settings.agent_id)
+        if policy is not None and not required <= policy:
+            return "profile_tool_denied"
+    except (ValueError, TypeError):
+        return "profile_invalid_configuration"
+    return None

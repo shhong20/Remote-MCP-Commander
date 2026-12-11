@@ -87,6 +87,7 @@ class Settings(BaseSettings):
     allowed_roots_json: str = "[]"
     development_environment_roots_json: str = "[]"
     development_execution_profiles_json: str = "{}"
+    development_execution_gateway_profiles_json: str = "{}"
     ollama_status_enabled: bool = False
     nvidia_status_enabled: bool = False
     accelerator_status_agent_ids_json: str = "[]"
