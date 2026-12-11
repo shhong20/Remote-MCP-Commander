@@ -498,6 +498,29 @@ class ReplacementPrepareBody(ReplacementPrepareSpec):
     approval_secret: str = Field(min_length=16, max_length=512)
 
 
+class ExactTextEditBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    path: str = Field(min_length=1, max_length=4096)
+    expected_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    old_text: str = Field(min_length=1, max_length=8192)
+    new_text: str = Field(max_length=8192)
+    expected_replacements: int = Field(default=1, ge=1, le=100)
+
+
+class ExactTextEditPrepareBody(ExactTextEditBody):
+    approval_id: str = Field(min_length=8, max_length=256)
+    approval_secret: str = Field(min_length=16, max_length=512)
+
+
+class ExactTextEditPreview(BaseModel):
+    request_id: str
+    expected_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    size: int = Field(ge=0, le=262_144)
+    replacements: int = Field(ge=1, le=100)
+    approval_target: str
+
+
 class ReplacementPrepareRequest(ReplacementPrepareSpec):
     type: Literal["file_replacement_prepare_request"] = "file_replacement_prepare_request"
     request_id: str

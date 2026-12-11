@@ -499,3 +499,94 @@ async def test_windows_directory_intent_gateway_requires_one_use_approval(monkey
         assert exc.value.status_code == 403 and len(socket.payloads) == 1
     finally:
         gateway.connections.pop("server-01", None)
+
+
+@pytest.mark.asyncio
+async def test_exact_text_edit_preview_and_prepare_are_hash_and_approval_bound(monkeypatch):
+    import base64
+    import hashlib
+
+    from remote_mcp_commander.gateway.approvals import ApprovalStore
+    from remote_mcp_commander.protocol import (
+        ExactTextEditBody,
+        ExactTextEditPrepareBody,
+        FileReadResult,
+        ReplacementPrepareResult,
+    )
+
+    original = "old\r\n한글"
+    path = r"C:\Workspace\source.txt"
+
+    class EditSocket(FakeTransferWebSocket):
+        text = original
+
+        async def send_text(self, raw):
+            payload = json.loads(raw)
+            self.payloads.append(payload)
+            rid = payload["request_id"]
+            if payload["type"] == "file_read_request":
+                data = self.text.encode()
+                result = FileReadResult(
+                    request_id=rid, path=path, content=self.text, size=len(data),
+                    next_offset=len(data), sha256=hashlib.sha256(data).hexdigest(),
+                )
+            elif payload["type"] == "file_replacement_prepare_request":
+                result = ReplacementPrepareResult(
+                    request_id=rid, transaction_id="f" * 32, state="prepared",
+                )
+            else:
+                raise AssertionError(payload["type"])
+            gateway.connections["server-01"].pending[rid].set_result(result)
+
+    store = ApprovalStore()
+    monkeypatch.setattr(gateway, "approval_store", lambda: store)
+    records = []
+    monkeypatch.setattr(gateway, "audit", lambda event, **kw: records.append(kw))
+    monkeypatch.setattr(gateway, "audit_required", lambda event, **kw: records.append(kw))
+    ws = EditSocket()
+    install_connection(ws)
+    body = ExactTextEditBody(
+        path=path, expected_sha256=hashlib.sha256(original.encode()).hexdigest(),
+        old_text="old", new_text="new",
+    )
+    try:
+        with pytest.raises(HTTPException) as denied:
+            await gateway.preview_exact_text_edit("server-01", body, make_settings())
+        assert denied.value.status_code == 409 and not ws.payloads
+        gateway.connections["server-01"].capabilities = [
+            "file.read", "file.replacement.prepare",
+        ]
+        preview = await gateway.preview_exact_text_edit("server-01", body, make_settings())
+        assert preview.replacements == 1
+        assert preview.sha256 == hashlib.sha256("new\r\n한글".encode()).hexdigest()
+        assert [item["type"] for item in ws.payloads] == ["file_read_request"]
+        grant, secret = await store.issue(
+            agent_id="server-01", operation="file.replacement.prepare",
+            target=preview.approval_target, ttl_s=60,
+        )
+        approved = ExactTextEditPrepareBody(
+            **body.model_dump(), approval_id=grant.approval_id, approval_secret=secret,
+        )
+        ws.text = "changed"
+        with pytest.raises(HTTPException) as stale:
+            await gateway.prepare_exact_text_edit("server-01", approved, make_settings())
+        assert stale.value.status_code == 422
+        ws.text = original
+        with pytest.raises(HTTPException) as denied:
+            await gateway.prepare_exact_text_edit(
+                "server-01", approved.model_copy(update={"new_text": "other"}), make_settings(),
+            )
+        assert denied.value.status_code == 403
+        assert all(item["type"] == "file_read_request" for item in ws.payloads)
+        result = await gateway.prepare_exact_text_edit("server-01", approved, make_settings())
+        assert result.state == "prepared"
+        final = ws.payloads[-1]
+        assert final["approved_prepare"] is True and "approval_secret" not in final
+        assert base64.b64decode(final["data_base64"]).decode() == "new\r\n한글"
+        with pytest.raises(HTTPException) as replay:
+            await gateway.prepare_exact_text_edit("server-01", approved, make_settings())
+        assert replay.value.status_code == 403
+        assert sum(item["type"] == "file_replacement_prepare_request" for item in ws.payloads) == 1
+        assert not any("data_base64" in item or "approval_secret" in item for item in records)
+    finally:
+        gateway.connections.pop("server-01", None)

@@ -35,6 +35,9 @@ from remote_mcp_commander.protocol import (
     DocxTextReplaceBody,
     DownloadChunkResult,
     DownloadStartResult,
+    ExactTextEditBody,
+    ExactTextEditPrepareBody,
+    ExactTextEditPreview,
     FileAppendResult,
     FileEditResult,
     FileInfoResult,
@@ -879,6 +882,28 @@ class GatewayClient:
             timeout_s=self.settings.transfer_request_timeout_s,
         )
         return ReplacementStatusResult.model_validate(payload)
+
+    async def preview_exact_text_edit(
+        self, agent_id: str, body: ExactTextEditBody,
+    ) -> ExactTextEditPreview:
+        payload = await self._request(
+            "POST", f"/api/v1/agents/{agent_id}/files/replacement/preview-text-edit",
+            json_body=body.model_dump(),
+            timeout_s=self.settings.request_timeout_s + 5,
+        )
+        return ExactTextEditPreview.model_validate(payload)
+
+    async def prepare_exact_text_edit(
+        self, agent_id: str, body: ExactTextEditPrepareBody,
+    ) -> ReplacementPrepareResult:
+        payload = await self._request(
+            "POST", f"/api/v1/agents/{agent_id}/files/replacement/prepare-text-edit",
+            json_body=body.model_dump(),
+            timeout_s=(
+                self.settings.request_timeout_s + self.settings.transfer_request_timeout_s + 5
+            ),
+        )
+        return ReplacementPrepareResult.model_validate(payload)
 
     async def prepare_file_replacement(
         self, agent_id: str, body: ReplacementPrepareBody,

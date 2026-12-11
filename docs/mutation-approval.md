@@ -99,3 +99,23 @@ and audit secrecy. Cleanup uses local bootout only for the unique test target,
 checks domain accessibility and service absence, and checks recorded PID and
 creation-time identities are gone. Bootout is not a remote tool. Self-hosted and
 developer machines skip the test; actual native execution must be confirmed.
+
+
+### Exact Windows text edit preparation
+
+`preview_exact_text_edit` reads a complete, verified UTF-8 snapshot (up to
+256 KiB) and requires the caller's expected original SHA-256. It computes
+an exact non-overlapping replacement of all matches only when their count
+equals the explicitly expected count (1–100). Both the original and result
+must fit the byte limit; binary NUL, no-op edits and incomplete reads are
+rejected. Preview returns hashes, count, size and the existing preparation
+approval target, not the replacement content.
+
+`prepare_exact_text_edit` repeats the verified read and transformation and
+passes the resulting full bytes to the existing approved replacement
+preparation route. The externally issued one-use grant binds the exact path,
+original digest, replacement digest and size. No grant is issued by MCP.
+The original remains unchanged: preparation, commit intent and the local
+commit/recovery workflow retain their existing boundaries. No remote
+replacement commit is added. Windows opt-ins and protected roots are
+unchanged. CRLF and UTF-8 bytes outside matched text are preserved.
