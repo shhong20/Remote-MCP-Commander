@@ -59,6 +59,37 @@ class CommandDiscoveryResult(BaseModel):
     pty_unavailable: list[str] = Field(default_factory=list)
 
 
+class ProfileReadinessBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    profile_id: str = Field(pattern=r"^[a-z][a-z0-9_-]{0,47}$")
+    tool: Literal["python", "pytest"]
+
+
+class ProfileReadinessRequest(ProfileReadinessBody):
+    type: Literal["profile_readiness_request"] = "profile_readiness_request"
+    request_id: str = Field(pattern=SESSION_ID_PATTERN)
+    agent_id: str = Field(pattern=AGENT_ID_PATTERN)
+
+
+class ProfileReadinessResult(ProfileReadinessBody):
+    type: Literal["profile_readiness_result"] = "profile_readiness_result"
+    request_id: str = Field(pattern=SESSION_ID_PATTERN)
+    agent_id: str = Field(pattern=AGENT_ID_PATTERN)
+    state: Literal["metadata_ready", "not_ready", "denied", "unavailable"]
+    snapshot_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    python_lookup: Literal[
+        "match", "unresolved", "mismatch", "changed", "unavailable"
+    ] | None = None
+
+    @model_validator(mode="after")
+    def validate_digest(self):
+        if (self.state == "metadata_ready") != (self.snapshot_sha256 is not None):
+            raise ValueError("inconsistent profile readiness")
+        if self.state != "metadata_ready" and self.python_lookup is not None:
+            raise ValueError("lookup information requires ready metadata")
+        return self
+
+
 class CommandRequest(BaseModel):
     type: Literal["command_request"] = "command_request"
     request_id: str

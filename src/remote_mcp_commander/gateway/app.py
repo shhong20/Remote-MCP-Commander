@@ -47,6 +47,7 @@ from remote_mcp_commander.gateway.audit import (
     configure_audit,
     current_journal,
 )
+from remote_mcp_commander.gateway.development_profile_policy import gateway_profile_policy_error
 from remote_mcp_commander.gateway.registry import DeviceRegistry
 from remote_mcp_commander.operator_config import (
     OPERATOR_MUTABLE_FIELDS,
@@ -222,6 +223,9 @@ from remote_mcp_commander.protocol import (
     ProcessTerminateBody,
     ProcessTerminateRequest,
     ProcessTerminateResult,
+    ProfileReadinessBody,
+    ProfileReadinessRequest,
+    ProfileReadinessResult,
     PtySessionCancelRequest,
     PtySessionDiscardRequest,
     PtySessionDiscardResult,
@@ -379,6 +383,7 @@ AgentReply = (
     | PtySessionDiscardResult
     | SystemHealthResult
     | AcceleratorStatusResult
+    | ProfileReadinessResult
     | TreeInspectResult
     | TreeMutationResult
     | PortLookupResult
@@ -1766,6 +1771,57 @@ async def ping_agent(agent_id: str, settings: SettingsDep) -> PingResponse:
         raise HTTPException(status_code=503, detail="agent disconnected") from exc
     finally:
         connection.pending.pop(request_id, None)
+
+
+@app.post(
+    "/api/v1/agents/{agent_id}/diagnostics/profile-readiness",
+    dependencies=[Depends(require_control_token)],
+)
+async def get_profile_readiness(
+    agent_id: str, body: ProfileReadinessBody, settings: SettingsDep,
+) -> ProfileReadinessResult:
+    if not settings.development_profile_readiness_enabled or gateway_profile_policy_error(
+        settings, agent_id, body.profile_id, body.tool,
+    ) is not None:
+        raise HTTPException(status_code=403, detail="profile readiness not authorized")
+    connection = connections.get(agent_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="agent not connected")
+    require_agent_capability(connection, "diagnostics.profile_readiness")
+    request = ProfileReadinessRequest(
+        request_id=uuid.uuid4().hex, agent_id=agent_id, **body.model_dump(),
+    )
+    future = pending_request(connection, request.request_id)
+    try:
+        await connection.websocket.send_text(request.model_dump_json())
+        reply = await asyncio.wait_for(future, timeout=settings.request_timeout_s)
+        if not isinstance(reply, ProfileReadinessResult) or (
+            reply.request_id, reply.agent_id, reply.profile_id, reply.tool
+        ) != (request.request_id, agent_id, body.profile_id, body.tool):
+            raise HTTPException(status_code=502, detail="unexpected profile readiness response")
+        if connections.get(agent_id) is not connection:
+            raise HTTPException(status_code=503, detail="agent connection changed")
+        if not settings.development_profile_readiness_enabled or gateway_profile_policy_error(
+            settings, agent_id, body.profile_id, body.tool,
+        ) is not None:
+            raise HTTPException(status_code=403, detail="profile readiness not authorized")
+        try:
+            audit_required(
+                "profile_readiness_checked", agent_id=agent_id,
+                profile_id=body.profile_id, tool=body.tool, state=reply.state,
+                python_lookup=reply.python_lookup,
+            )
+        except (OSError, RuntimeError) as exc:
+            raise HTTPException(
+                status_code=503, detail="profile readiness audit unavailable",
+            ) from exc
+        return reply
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="profile readiness timed out") from exc
+    except ConnectionError as exc:
+        raise HTTPException(status_code=503, detail="agent disconnected") from exc
+    finally:
+        connection.pending.pop(request.request_id, None)
 
 
 @app.post(
@@ -4653,6 +4709,8 @@ async def agent_socket(websocket: WebSocket, agent_id: str) -> None:
                 reply = ProcessSignalResult.model_validate(payload)
             elif message_type == "service_action_result":
                 reply = ServiceActionResult.model_validate(payload)
+            elif message_type == "profile_readiness_result":
+                reply = ProfileReadinessResult.model_validate(payload)
             elif message_type == "accelerator_status_result":
                 reply = AcceleratorStatusResult.model_validate(payload)
             elif message_type == "system_health_result":

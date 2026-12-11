@@ -1,11 +1,13 @@
 from __future__ import annotations
 
-from typing import Any
+import re
+from typing import Any, Literal
 
 import httpx
 
 from remote_mcp_commander.config import Settings
 from remote_mcp_commander.protocol import (
+    AGENT_ID_PATTERN,
     AcceleratorStatusResult,
     AgentInfo,
     AgentList,
@@ -73,6 +75,8 @@ from remote_mcp_commander.protocol import (
     ProcessListResult,
     ProcessSignalResult,
     ProcessTerminateResult,
+    ProfileReadinessBody,
+    ProfileReadinessResult,
     PtySessionDiscardResult,
     PtySessionInputResult,
     PtySessionLineOutput,
@@ -208,6 +212,21 @@ class GatewayClient:
             "POST", f"/api/v1/agents/{agent_id}/diagnostics/accelerators",
         )
         return AcceleratorStatusResult.model_validate(payload)
+
+    async def profile_readiness(
+        self, agent_id: str, profile_id: str, tool: Literal["python", "pytest"],
+    ) -> ProfileReadinessResult:
+        if re.fullmatch(AGENT_ID_PATTERN, agent_id) is None:
+            raise ValueError("invalid Agent ID")
+        body = ProfileReadinessBody(profile_id=profile_id, tool=tool)
+        payload = await self._request(
+            "POST", f"/api/v1/agents/{agent_id}/diagnostics/profile-readiness",
+            json_body=body.model_dump(),
+        )
+        report = ProfileReadinessResult.model_validate(payload)
+        if (report.agent_id, report.profile_id, report.tool) != (agent_id, profile_id, tool):
+            raise GatewayAPIError(502, "unexpected profile readiness response")
+        return report
 
     async def system_health(self, agent_id: str) -> SystemHealthResult:
         payload = await self._request(

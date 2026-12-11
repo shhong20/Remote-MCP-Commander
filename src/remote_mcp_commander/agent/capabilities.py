@@ -5,6 +5,7 @@ import shutil
 from pathlib import Path
 
 from remote_mcp_commander.agent.development_inventory import discover_development_inventory
+from remote_mcp_commander.agent.development_profile_protocol import readiness_enabled
 from remote_mcp_commander.agent.diagnostics import TRUSTED_SYSTEM_PATH
 from remote_mcp_commander.agent.git_ops import TRUSTED_GIT_PATH
 from remote_mcp_commander.agent.native_commands import WINDOWS_STDIN_PROFILE
@@ -120,6 +121,8 @@ def _resolve_configured_command(name: str, settings: Settings) -> str | None:
 
 def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
     capabilities = set(BASE_CAPABILITIES)
+    if readiness_enabled(settings):
+        capabilities.add("diagnostics.profile_readiness")
     if settings.personal_mode:
         if settings.ollama_status_enabled:
             capabilities.add("diagnostics.ollama_status")
