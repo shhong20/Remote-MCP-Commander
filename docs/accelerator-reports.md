@@ -48,3 +48,13 @@ not identify the exact GPU allocation of each model. GPU process reports
 cover compute processes, not necessarily every source of GPU memory usage.
 The mocked integration tests do not certify live driver/API availability.
 No new execution profiles or privileges are granted by this change.
+
+
+## Protocol integration regression
+
+The in-process ASGI/WebSocket regression uses the real Gateway authentication,
+Agent hello and response routing, Agent diagnostic handler, Gateway client,
+and MCP tool response schemas. The fixture supplies synthetic accelerator
+reports; no listening socket, production credentials, or inference request
+is used. Live collector validation and deployed transport verification are
+separate checks.
