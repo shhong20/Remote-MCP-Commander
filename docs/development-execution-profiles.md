@@ -64,3 +64,21 @@ interpreter's runtime version or proof of a working pytest installation.
 A plain unversioned interpreter is reported as unknown rather than guessed.
 Neither Python nor pytest is invoked or imported, and no entry point,
 execution route, or operational configuration is modified.
+
+## Snapshot revalidation and replacement detection
+
+The Python inspector records the prefix and bin directory metadata, each
+alias's identity and target, and the final file's identity, ownership, mode,
+size, mtime and ctime. It reopens the configured path without following
+directory symlinks and compares a second observation before returning a
+successful snapshot. Pytest association also checks the configured Python
+path again after metadata collection. Access time is excluded from comparison.
+Local revalidation rejects missing, changed or previously unsuccessful
+snapshots. Same-inode edits, alias recreation, directory replacement, and
+file replacement between observations are covered by regression tests.
+
+This is conservative change detection, not atomic validation-and-execution:
+changes after the last observation or between observations can still escape
+detection. Ancestor ownership, file contents, dependencies and runtime import
+paths are not attested. No file handle or executable path is returned to a
+remote caller; no execution endpoint or policy exception is provided.
