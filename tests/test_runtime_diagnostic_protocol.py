@@ -141,6 +141,25 @@ async def test_diagnostic_protocol_round_trip(tmp_path, monkeypatch):
                     "3.12.12"
                 ]
             assert config.generic_diagnostics["ollama"] == "not_registered"
+            tools = await client.list_tools()
+            assert "profile_readiness" in {tool.name for tool in tools.tools}
+            response = await client.call_tool("profile_readiness", {
+                "agent_id": settings.agent_id, "profile_id": "research", "tool": "python",
+            })
+            if os.name == "posix" and hasattr(os, "O_PATH"):
+                assert not response.is_error
+                report = ProfileReadinessResult.model_validate(response.structured_content)
+                assert report.state == "metadata_ready"
+                assert report.agent_id == settings.agent_id
+                assert report.profile_id == "research"
+                assert report.tool == "python"
+            else:
+                assert response.is_error
+            response = await client.call_tool("profile_readiness", {
+                "agent_id": settings.agent_id, "profile_id": "unregistered", "tool": "python",
+            })
+            assert response.is_error
+
 
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=gateway.app), base_url="http://fixture",

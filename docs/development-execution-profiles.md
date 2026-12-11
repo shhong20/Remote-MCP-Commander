@@ -209,3 +209,17 @@ approval is issued or consumed, no subprocess is started, and no execution
 endpoint or MCP tool is introduced. The tests include an in-process
 authenticated ASGI/WebSocket round trip, authorization denial, missing
 capability, unexpected reply identities and invalid schema fields.
+
+## MCP metadata readiness tool
+
+The MCP tool `profile_readiness(agent_id, profile_id, tool)` forwards the
+read-only request through the existing authenticated GatewayClient.
+Only Python and pytest tool identities are accepted. The client validates
+the Agent ID, request body, response schema and returned identity.
+Both Gateway and Agent still require the default-off readiness setting
+and their independent profile declarations. An unsupported or denied
+request is an MCP error; no alternate execution path is attempted.
+This tool never starts a process, consumes an approval, modifies PATH or
+grants permission to run a command. The in-process MCP/ASGI/WebSocket
+integration test exercises the registered tool and denial of an unknown
+profile alongside the existing diagnostics.

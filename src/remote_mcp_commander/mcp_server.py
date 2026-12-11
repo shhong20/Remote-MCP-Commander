@@ -23,6 +23,7 @@ from remote_mcp_commander.config import Settings, get_settings
 from remote_mcp_commander.gateway.client import GatewayAPIError, GatewayClient
 from remote_mcp_commander.oauth import OAuthTokenVerifier
 from remote_mcp_commander.protocol import (
+    AGENT_ID_PATTERN,
     AcceleratorStatusResult,
     AgentInfo,
     ArchiveCreateResult,
@@ -94,6 +95,7 @@ from remote_mcp_commander.protocol import (
     ProcessSignal,
     ProcessSignalResult,
     ProcessTerminateResult,
+    ProfileReadinessResult,
     PtySessionDiscardResult,
     PtySessionInputResult,
     PtySessionLineOutput,
@@ -582,6 +584,15 @@ def build_mcp(settings: Settings) -> MCPServer:
     async def accelerator_status(agent_id: str) -> AcceleratorStatusResult:
         """Read opt-in Ollama inventory and NVIDIA memory status; no model or GPU changes."""
         return await GatewayClient(settings).accelerator_status(agent_id)
+
+    @server.tool()
+    async def profile_readiness(
+        agent_id: Annotated[str, Field(pattern=AGENT_ID_PATTERN)],
+        profile_id: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_-]{0,47}$")],
+        tool: Literal["python", "pytest"],
+    ) -> ProfileReadinessResult:
+        """Inspect opt-in registered profile metadata; never run Python or pytest."""
+        return await GatewayClient(settings).profile_readiness(agent_id, profile_id, tool)
 
     @server.tool()
     async def system_health(agent_id: str) -> SystemHealthResult:
