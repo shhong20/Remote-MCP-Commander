@@ -17,7 +17,7 @@ from remote_mcp_commander.agent.native_commands import (
     validate_native_options,
     windows_launch_context,
 )
-from remote_mcp_commander.agent.output_lines import wait_for_line_page
+from remote_mcp_commander.agent.output_lines import wait_for_line_page, wait_for_output_progress
 from remote_mcp_commander.agent.system_ops import process_create_time_ms, process_signal_value
 from remote_mcp_commander.agent.windows_devtools import VERSION_PROFILES
 from remote_mcp_commander.agent.windows_job_async import NativeJobSession, _Capture
@@ -606,7 +606,7 @@ class CommandSessionManager:
         *,
         stdout_offset: int,
         stderr_offset: int,
-        max_chars: int,
+        max_chars: int, wait_ms: int = 0,
     ) -> CommandSessionOutput:
         session = self._sessions.get(session_id)
         if session is None:
@@ -629,6 +629,13 @@ class CommandSessionManager:
                 rejected=True,
                 error="output offset exceeds retained output",
             )
+        waited, timed_out = await wait_for_output_progress(
+            lambda: (
+                session.state != "running"
+                or len(session.stdout) > stdout_offset or len(session.stderr) > stderr_offset
+                or (session.stdout_truncated and session.stderr_truncated)
+            ), wait_ms=wait_ms,
+        )
         stdout = session.stdout[stdout_offset : stdout_offset + max_chars]
         stderr = session.stderr[stderr_offset : stderr_offset + max_chars]
         return CommandSessionOutput(
@@ -636,6 +643,14 @@ class CommandSessionManager:
             session_id=session_id,
             state=session.state,
             stdout=stdout,
+            stdout_retained_chars=len(session.stdout), stderr_retained_chars=len(session.stderr),
+            stdout_eof=(
+                session.state != "running" and stdout_offset + len(stdout) >= len(session.stdout)
+            ),
+            stderr_eof=(
+                session.state != "running" and stderr_offset + len(stderr) >= len(session.stderr)
+            ),
+            waited_ms=waited, wait_timed_out=timed_out,
             stderr=stderr,
             next_stdout_offset=stdout_offset + len(stdout),
             next_stderr_offset=stderr_offset + len(stderr),

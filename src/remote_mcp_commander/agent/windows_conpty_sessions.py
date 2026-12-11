@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from remote_mcp_commander.agent.output_lines import wait_for_output_progress
 from remote_mcp_commander.agent.windows_conpty_async import (
     LocalAsyncConPty,
     LocalConPtySessionManager,
@@ -135,7 +136,7 @@ class WindowsPtySessionManager:
             return self._reject(request_id, session_id, str(exc))
 
     async def output(
-        self, request_id: str, session_id: str, *, offset: int, max_chars: int,
+        self, request_id: str, session_id: str, *, offset: int, max_chars: int, wait_ms: int = 0,
     ) -> PtySessionOutput:
         session = self._sessions.get(session_id)
         if session is None:
@@ -146,7 +147,15 @@ class WindowsPtySessionManager:
         request = PtySessionOutputRequest(
             request_id=request_id, session_id=session_id, offset=offset, max_chars=max_chars,
         )
-        return conpty_output(request, session.native.snapshot())
+        def ready():
+            view = session.native.snapshot()
+            return (offset != len(view.text) or view.truncated
+                    or protocol_state(view) != "running")
+
+        waited, timed_out = await wait_for_output_progress(ready, wait_ms=wait_ms)
+        return conpty_output(request, session.native.snapshot()).model_copy(
+            update={"waited_ms": waited, "wait_timed_out": timed_out},
+        )
 
     async def output_lines(
         self, request_id: str, session_id: str, *, offset: int, max_lines: int,

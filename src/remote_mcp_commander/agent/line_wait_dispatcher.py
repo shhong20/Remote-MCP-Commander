@@ -9,8 +9,12 @@ from remote_mcp_commander.agent.windows_conpty_sessions import WindowsPtySession
 from remote_mcp_commander.protocol import (
     CommandSessionLineOutput,
     CommandSessionLineOutputRequest,
+    CommandSessionOutput,
+    CommandSessionOutputRequest,
     PtySessionLineOutput,
     PtySessionLineOutputRequest,
+    PtySessionOutput,
+    PtySessionOutputRequest,
 )
 
 SendText = Callable[[str], Awaitable[None]]
@@ -105,6 +109,27 @@ class LineOutputWaitDispatcher:
             wait_ms=request.wait_ms,
         )
         await send_text(result.model_dump_json())
+
+    async def submit_chars(
+        self, request: CommandSessionOutputRequest | PtySessionOutputRequest, send_text: SendText,
+    ) -> bool:
+        command = isinstance(request, CommandSessionOutputRequest)
+        result_type = CommandSessionOutput if command else PtySessionOutput
+        if len(self._tasks) >= self.max_active:
+            result = result_type(
+                request_id=request.request_id, session_id=request.session_id,
+                state="failed", rejected=True, error="too many active output waits",
+            )
+            await send_text(result.model_dump_json())
+            return False
+
+        async def run():
+            manager = self.command_sessions if command else self.pty_sessions
+            result = await manager.output(**request.model_dump(exclude={"type"}))
+            await send_text(result.model_dump_json())
+
+        self._track(asyncio.create_task(run()))
+        return True
 
     async def cancel_all(self) -> None:
         tasks = list(self._tasks)

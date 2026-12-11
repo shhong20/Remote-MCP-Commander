@@ -17,3 +17,9 @@ New Agents advertise `command.output_wait`. The Gateway requires that capability
 Long-poll requests are dispatched outside the Agent receive loop, so a waiting output read does not block ping, file, command, or other control traffic. The dispatcher bounds concurrent waits to 16 and cancels outstanding waits when the Agent connection closes.
 
 Command-session stdout and stderr use independent wake events. Heavy stdout traffic therefore does not repeatedly wake a caller that is waiting only for stderr. PTY sessions use their single combined output event.
+
+## Character output waits
+
+`command_output` and `pty_output` also accept optional `wait_ms` (0–10000). They return new retained characters even without a newline. Command waits observe both streams, ending on new characters, terminal completion, or saturation of both retained buffers; PTY waits end on new characters, completion or truncation. The separate `command.output_char_wait` capability is required for nonzero waits. Character and line requests share the existing 16-task connection limit. Character waits poll in-memory snapshots at a bounded 20 ms interval; line waits retain their existing notification implementation.
+
+New optional retained character counts and EOF flags describe the retained prefix, not the full process output. Truncation still indicates lost output; EOF means the terminal session's retained output was consumed, not that all generated output was captured. Offsets count decoded Unicode characters, not bytes. No execution or input permissions change.

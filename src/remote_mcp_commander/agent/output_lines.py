@@ -107,3 +107,23 @@ async def wait_for_line_page(
 
     waited_ms = max(0, int((loop.time() - started) * 1000)) if wait_ms else 0
     return page, waited_ms, wait_timed_out
+
+
+async def wait_for_output_progress(
+    ready: Callable[[], bool], *, wait_ms: int,
+) -> tuple[int, bool]:
+    # Bounded polling of in-memory snapshots only; shared by native and POSIX
+    # engines. Does not consume output or block the Agent receive loop.
+    if not 0 <= wait_ms <= 10_000:
+        raise ValueError("invalid output wait")
+    if not wait_ms:
+        return 0, False
+    loop = asyncio.get_running_loop()
+    started = loop.time()
+    deadline = started + wait_ms / 1000
+    while not ready():
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+            return int((loop.time() - started) * 1000), True
+        await asyncio.sleep(min(0.02, remaining))
+    return int((loop.time() - started) * 1000), False

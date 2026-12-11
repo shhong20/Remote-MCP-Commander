@@ -13,7 +13,7 @@ from pathlib import Path
 
 from remote_mcp_commander.agent.env_policy import merge_command_env
 from remote_mcp_commander.agent.file_ops import resolve_allowed_directory
-from remote_mcp_commander.agent.output_lines import wait_for_line_page
+from remote_mcp_commander.agent.output_lines import wait_for_line_page, wait_for_output_progress
 from remote_mcp_commander.agent.platform_adapter import native_adapter
 from remote_mcp_commander.agent.system_ops import process_create_time_ms, process_signal_value
 from remote_mcp_commander.policy import TRUSTED_GENERIC_EXEC_PATH, validate_pty_argv
@@ -403,7 +403,7 @@ class PtySessionManager:
         return self._snapshot(request_id, session)
 
     async def output(
-        self, request_id: str, session_id: str, *, offset: int, max_chars: int
+        self, request_id: str, session_id: str, *, offset: int, max_chars: int, wait_ms: int = 0
     ) -> PtySessionOutput:
         session = self._sessions.get(session_id)
         if session is None:
@@ -424,12 +424,19 @@ class PtySessionManager:
                 rejected=True,
                 error="PTY output offset exceeds retained output",
             )
+        waited, timed_out = await wait_for_output_progress(
+            lambda: session.state != "running" or len(session.output) > offset
+            or session.output_truncated, wait_ms=wait_ms,
+        )
         output = session.output[offset : offset + max_chars]
         return PtySessionOutput(
             request_id=request_id,
             session_id=session_id,
             state=session.state,
             output=output,
+            retained_chars=len(session.output),
+            eof=session.state != "running" and offset + len(output) >= len(session.output),
+            waited_ms=waited, wait_timed_out=timed_out,
             next_offset=offset + len(output),
             output_truncated=session.output_truncated,
             error=session.error,

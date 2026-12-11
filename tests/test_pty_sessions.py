@@ -372,3 +372,22 @@ async def test_pty_context_diagnostics_precede_launch(tmp_path, monkeypatch):
         assert result.rejected and result.state == "failed"
         assert result.error_code == "invalid_execution_context"
         assert result.error_detail_code == detail
+
+
+@pytest.mark.asyncio
+async def test_pty_char_wait_preserves_unterminated_prompt(tmp_path: Path):
+    make_fake_terminal(tmp_path, "print('prompt>', end='', flush=True)\ninput()\n")
+    manager = make_manager(exec_search_path=str(tmp_path), timeout_s=5)
+    sid = "e" * 32
+    await manager.start("start", sid, ["terminal"], columns=80, rows=24)
+    try:
+        first = await manager.output("first", sid, offset=0, max_chars=100, wait_ms=1000)
+        assert first.output == "prompt>" and first.next_offset == 7
+        assert first.retained_chars == 7 and not first.eof
+        idle = await manager.output("idle", sid, offset=7, max_chars=100, wait_ms=40)
+        assert idle.wait_timed_out and not idle.output
+        await manager.cancel("cancel", sid)
+        end = await manager.output("end", sid, offset=7, max_chars=100, wait_ms=1000)
+        assert end.eof and not end.wait_timed_out
+    finally:
+        await manager.cancel_all()

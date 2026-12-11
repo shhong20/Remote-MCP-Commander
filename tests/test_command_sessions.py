@@ -614,3 +614,29 @@ async def test_command_session_context_diagnostics(tmp_path, monkeypatch):
     assert result.rejected and result.error_code == "invalid_execution_context"
     launch.assert_not_awaited()
     assert (await manager.status("r", sid)).error == "session not found"
+
+
+@pytest.mark.asyncio
+async def test_char_wait_returns_partial_prompt_and_incremental_offsets(tmp_path: Path):
+    make_fake_uptime(tmp_path, "import sys\nprint('한글>', end='', flush=True)\nsys.stdin.read()\n")
+    manager = make_manager(exec_search_path=str(tmp_path), timeout_s=5)
+    sid = "f" * 32
+    await manager.start("start", sid, ["uptime"])
+    try:
+        first = await manager.output(
+            "first", sid, stdout_offset=0, stderr_offset=0, max_chars=100, wait_ms=1000,
+        )
+        assert first.stdout == "한글>" and first.next_stdout_offset == 3
+        assert first.stdout_retained_chars == 3 and not first.stdout_eof
+        assert not first.wait_timed_out
+        idle = await manager.output(
+            "idle", sid, stdout_offset=3, stderr_offset=0, max_chars=100, wait_ms=40,
+        )
+        assert idle.stdout == "" and idle.wait_timed_out
+        await manager.close_stdin("close", sid)
+        end = await manager.output(
+            "end", sid, stdout_offset=3, stderr_offset=0, max_chars=100, wait_ms=1000,
+        )
+        assert end.stdout_eof and end.stderr_eof and not end.wait_timed_out
+    finally:
+        await manager.cancel_all()
