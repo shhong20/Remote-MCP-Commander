@@ -10,6 +10,7 @@ from remote_mcp_commander.gateway import app as gateway
 from remote_mcp_commander.protocol import (
     AgentHello,
     CommandSessionSnapshot,
+    FileInfoResult,
     PtySessionSnapshot,
     RuntimeSessionInfo,
 )
@@ -187,3 +188,15 @@ def test_pty_optional_diagnostics_preserve_legacy_snapshot():
         "error_detail_code": "environment_invalid",
     })
     assert PtySessionSnapshot.model_validate_json(updated.model_dump_json()) == updated
+
+
+def test_file_info_optional_metadata_compatibility() -> None:
+    legacy = FileInfoResult.model_validate({"request_id": "old", "kind": "file", "size": 3})
+    assert legacy.created_at is None and legacy.accessed_at is None
+    assert legacy.link_count is None and legacy.file_id is None
+    now = datetime.now(UTC)
+    result = FileInfoResult(
+        request_id="new", created_at=now, accessed_at=now, link_count=1,
+        hidden=False, read_only_attribute=True, filesystem_id="123", file_id="456",
+    )
+    assert FileInfoResult.model_validate_json(result.model_dump_json()) == result

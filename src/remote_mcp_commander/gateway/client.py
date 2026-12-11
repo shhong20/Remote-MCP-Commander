@@ -11,6 +11,7 @@ from remote_mcp_commander.protocol import (
     AcceleratorStatusResult,
     AgentInfo,
     AgentList,
+    ApprovedTextCreateBody,
     ArchiveCreateBody,
     ArchiveCreateResult,
     ArchiveExtractBody,
@@ -35,6 +36,9 @@ from remote_mcp_commander.protocol import (
     DocxTextReplaceBody,
     DownloadChunkResult,
     DownloadStartResult,
+    ExactTextEditBody,
+    ExactTextEditPrepareBody,
+    ExactTextEditPreview,
     FileAppendResult,
     FileEditResult,
     FileInfoResult,
@@ -108,6 +112,8 @@ from remote_mcp_commander.protocol import (
     WindowsDirectoryIntentResult,
     WindowsDirectoryPlanBody,
     WindowsDirectoryPlanResult,
+    WindowsFileMovePlanBody,
+    WindowsFileMovePlanResult,
     WindowsServiceConfigResult,
     WindowsServiceControlResult,
     WindowsServiceListResult,
@@ -862,6 +868,15 @@ class GatewayClient:
         )
         return WindowsDirectoryIntentResult.model_validate(payload)
 
+    async def get_windows_file_move_plan(
+        self, agent_id: str, body: WindowsFileMovePlanBody,
+    ) -> WindowsFileMovePlanResult:
+        payload = await self._request(
+            "POST", f"/api/v1/agents/{agent_id}/files/windows/move-plan",
+            json_body=body.model_dump(), timeout_s=self.settings.transfer_request_timeout_s,
+        )
+        return WindowsFileMovePlanResult.model_validate(payload)
+
     async def get_windows_directory_plan(
         self, agent_id: str, body: WindowsDirectoryPlanBody,
     ) -> WindowsDirectoryPlanResult:
@@ -880,6 +895,28 @@ class GatewayClient:
         )
         return ReplacementStatusResult.model_validate(payload)
 
+    async def preview_exact_text_edit(
+        self, agent_id: str, body: ExactTextEditBody,
+    ) -> ExactTextEditPreview:
+        payload = await self._request(
+            "POST", f"/api/v1/agents/{agent_id}/files/replacement/preview-text-edit",
+            json_body=body.model_dump(),
+            timeout_s=self.settings.request_timeout_s + 5,
+        )
+        return ExactTextEditPreview.model_validate(payload)
+
+    async def prepare_exact_text_edit(
+        self, agent_id: str, body: ExactTextEditPrepareBody,
+    ) -> ReplacementPrepareResult:
+        payload = await self._request(
+            "POST", f"/api/v1/agents/{agent_id}/files/replacement/prepare-text-edit",
+            json_body=body.model_dump(),
+            timeout_s=(
+                self.settings.request_timeout_s + self.settings.transfer_request_timeout_s + 5
+            ),
+        )
+        return ReplacementPrepareResult.model_validate(payload)
+
     async def prepare_file_replacement(
         self, agent_id: str, body: ReplacementPrepareBody,
     ) -> ReplacementPrepareResult:
@@ -888,6 +925,16 @@ class GatewayClient:
             json_body=body.model_dump(), timeout_s=self.settings.transfer_request_timeout_s,
         )
         return ReplacementPrepareResult.model_validate(payload)
+
+    async def create_approved_text_file(
+        self, agent_id: str, body: ApprovedTextCreateBody,
+    ) -> UploadFinishResult:
+        payload = await self._request(
+            "POST", f"/api/v1/agents/{agent_id}/files/create-approved-text",
+            json_body=body.model_dump(),
+            timeout_s=4 * self.settings.transfer_request_timeout_s,
+        )
+        return UploadFinishResult.model_validate(payload)
 
     async def start_upload_transfer(
         self,

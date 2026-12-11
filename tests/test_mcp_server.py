@@ -85,11 +85,15 @@ async def test_mcp_exposes_minimal_remote_tools() -> None:
         "read_files",
         "write_file",
         "write_binary",
+        "preview_exact_text_edit",
+        "prepare_exact_text_edit",
         "prepare_file_replacement",
         "request_file_replacement_commit_intent",
         "get_file_replacement_status",
+        "plan_windows_file_move",
         "plan_windows_directory",
         "request_windows_directory_intent",
+        "create_approved_text_file",
         "start_file_upload",
         "upload_file_chunk",
         "finish_file_upload",
@@ -284,6 +288,15 @@ async def test_execute_schema_requires_structured_argv() -> None:
     assert binary_write_schema["properties"]["data_base64"]["maxLength"] == 1_398_104
     assert binary_write_schema["properties"]["overwrite"]["default"] is False
     assert binary_write_schema["properties"]["expected_sha256"]["default"] is None
+
+    approved_text_schema = next(
+        tool for tool in result.tools if tool.name == "create_approved_text_file"
+    ).input_schema
+    assert set(approved_text_schema["required"]) == {
+        "agent_id", "path", "content", "approval_id", "approval_secret",
+    }
+    assert approved_text_schema["properties"]["content"]["maxLength"] == 262_144
+    assert "overwrite" not in approved_text_schema["properties"]
 
     upload_start_schema = next(
         tool for tool in result.tools if tool.name == "start_file_upload"

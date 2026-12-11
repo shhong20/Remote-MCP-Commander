@@ -49,6 +49,7 @@ from remote_mcp_commander.gateway.audit import (
 )
 from remote_mcp_commander.gateway.development_profile_policy import gateway_profile_policy_error
 from remote_mcp_commander.gateway.registry import DeviceRegistry
+from remote_mcp_commander.gateway.text_edit import MAX_EDIT_BYTES, exact_edit_proposal
 from remote_mcp_commander.operator_config import (
     OPERATOR_MUTABLE_FIELDS,
     normalize_operator_overrides,
@@ -71,6 +72,7 @@ from remote_mcp_commander.protocol import (
     AgentList,
     ApprovalCreateBody,
     ApprovalTicket,
+    ApprovedTextCreateBody,
     ArchiveCreateBody,
     ArchiveCreateRequest,
     ArchiveCreateResult,
@@ -132,6 +134,9 @@ from remote_mcp_commander.protocol import (
     EnrollmentClaimResult,
     EnrollmentCreateBody,
     EnrollmentTicket,
+    ExactTextEditBody,
+    ExactTextEditPrepareBody,
+    ExactTextEditPreview,
     ExecuteBody,
     FileAppendBody,
     FileAppendRequest,
@@ -298,6 +303,9 @@ from remote_mcp_commander.protocol import (
     WindowsDirectoryPlanBody,
     WindowsDirectoryPlanRequest,
     WindowsDirectoryPlanResult,
+    WindowsFileMovePlanBody,
+    WindowsFileMovePlanRequest,
+    WindowsFileMovePlanResult,
     WindowsServiceConfigBody,
     WindowsServiceConfigRequest,
     WindowsServiceConfigResult,
@@ -326,6 +334,7 @@ AgentReply = (
     | ReplacementCommitIntentResult
     | ReplacementStatusResult
     | WindowsDirectoryPlanResult
+    | WindowsFileMovePlanResult
     | WindowsDirectoryIntentResult
     | UploadChunkResult
     | UploadFinishResult
@@ -2655,6 +2664,41 @@ async def write_binary_file(
 
 
 @app.post(
+    "/api/v1/agents/{agent_id}/files/windows/move-plan",
+    dependencies=[Depends(require_control_token)],
+)
+async def get_windows_file_move_plan(
+    agent_id: str, body: WindowsFileMovePlanBody, settings: SettingsDep,
+) -> WindowsFileMovePlanResult:
+    if not settings.personal_mode:
+        raise HTTPException(status_code=403, detail="file move planning requires personal mode")
+    connection = connections.get(agent_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="agent not connected")
+    require_agent_capability(connection, "file.windows_move_plan")
+    request_id = uuid.uuid4().hex
+    future = pending_request(connection, request_id)
+    try:
+        request = WindowsFileMovePlanRequest(request_id=request_id, **body.model_dump())
+        await connection.websocket.send_text(request.model_dump_json())
+        reply = await asyncio.wait_for(future, timeout=settings.transfer_request_timeout_s)
+        if not isinstance(reply, WindowsFileMovePlanResult) or (
+            reply.request_id != request_id or reply.source != body.source
+            or reply.destination != body.destination
+            or (not reply.rejected and reply.plan_sha256 is None)
+        ):
+            raise HTTPException(status_code=502, detail="unexpected agent response")
+        audit("windows_file_move_plan_read", agent_id=agent_id, rejected=reply.rejected)
+        return reply
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="move planning timed out") from exc
+    except ConnectionError as exc:
+        raise HTTPException(status_code=503, detail="agent disconnected") from exc
+    finally:
+        connection.pending.pop(request_id, None)
+
+
+@app.post(
     "/api/v1/agents/{agent_id}/directories/windows/plan",
     dependencies=[Depends(require_control_token)],
 )
@@ -2909,6 +2953,57 @@ async def prepare_file_replacement(
         connection.pending.pop(request_id, None)
 
 
+async def _verified_edit_proposal(agent_id: str, body: ExactTextEditBody, settings: Settings):
+    connection = connections.get(agent_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="agent not connected")
+    require_agent_capability(connection, "file.replacement.prepare")
+    require_agent_capability(connection, "file.read")
+    snapshot = await read_file(
+        agent_id, FileReadBody(path=body.path, max_bytes=MAX_EDIT_BYTES), settings,
+    )
+    if connections.get(agent_id) is not connection:
+        raise HTTPException(status_code=503, detail="agent connection changed")
+    try:
+        proposal = exact_edit_proposal(body, snapshot)
+    except (ValueError, UnicodeError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return snapshot.request_id, proposal
+
+
+@app.post(
+    "/api/v1/agents/{agent_id}/files/replacement/preview-text-edit",
+    dependencies=[Depends(require_control_token)],
+)
+async def preview_exact_text_edit(
+    agent_id: str, body: ExactTextEditBody, settings: SettingsDep,
+) -> ExactTextEditPreview:
+    request_id, proposal = await _verified_edit_proposal(agent_id, body, settings)
+    return ExactTextEditPreview(
+        request_id=request_id, expected_sha256=proposal.expected_sha256,
+        sha256=proposal.sha256, size=proposal.size, replacements=body.expected_replacements,
+        approval_target=replacement_prepare_approval_target(
+            proposal.path, proposal.expected_sha256, proposal.sha256, proposal.size,
+        ),
+    )
+
+
+@app.post(
+    "/api/v1/agents/{agent_id}/files/replacement/prepare-text-edit",
+    dependencies=[Depends(require_control_token)],
+)
+async def prepare_exact_text_edit(
+    agent_id: str, body: ExactTextEditPrepareBody, settings: SettingsDep,
+) -> ReplacementPrepareResult:
+    _, proposal = await _verified_edit_proposal(agent_id, body, settings)
+    return await prepare_file_replacement(
+        agent_id, ReplacementPrepareBody(
+            **proposal.model_dump(), approval_id=body.approval_id,
+            approval_secret=body.approval_secret,
+        ), settings,
+    )
+
+
 @app.post(
     "/api/v1/agents/{agent_id}/files/transfers/upload",
     dependencies=[Depends(require_control_token)],
@@ -2962,7 +3057,7 @@ async def start_upload_transfer(
         reply = await asyncio.wait_for(
             future, timeout=settings.transfer_request_timeout_s
         )
-        if not isinstance(reply, UploadStartResult):
+        if not isinstance(reply, UploadStartResult) or reply.session_id != session_id:
             raise HTTPException(status_code=502, detail="unexpected agent response")
         audit(
             "file_upload_started",
@@ -3071,6 +3166,94 @@ async def finish_upload_transfer(
         raise HTTPException(status_code=503, detail="agent disconnected") from exc
     finally:
         connection.pending.pop(request_id, None)
+
+
+@app.post(
+    "/api/v1/agents/{agent_id}/files/create-approved-text",
+    dependencies=[Depends(require_control_token)],
+)
+async def create_approved_text_file(
+    agent_id: str, body: ApprovedTextCreateBody, settings: SettingsDep,
+) -> UploadFinishResult:
+    """Compose the existing approved create-only transfer, never a legacy upload."""
+    connection = connections.get(agent_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="agent not connected")
+    require_agent_capability(connection, "file.transfer_upload_approved_create")
+    try:
+        data = body.content.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise HTTPException(status_code=422, detail="invalid UTF-8 text") from exc
+    if len(data) > 262_144:
+        raise HTTPException(status_code=422, detail="text exceeds 256 KiB UTF-8 limit")
+    digest = hashlib.sha256(data).hexdigest()
+    started = await start_upload_transfer(
+        agent_id, UploadStartBody(
+            path=body.path, size=len(data), sha256=digest,
+            approval_id=body.approval_id, approval_secret=body.approval_secret,
+        ), settings,
+    )
+    if started.rejected:
+        return UploadFinishResult(
+            request_id=started.request_id, session_id=started.session_id,
+            rejected=True, error=started.error or "approved create start rejected",
+        )
+    sid = started.session_id
+    finish_attempted = False
+
+    def require_same_connection() -> None:
+        if connections.get(agent_id) is not connection:
+            raise HTTPException(
+                status_code=503, detail="agent connection changed; no create retry",
+            )
+
+    try:
+        require_same_connection()
+        if (
+            started.size != len(data) or started.sha256 != digest
+            or started.received != 0 or started.chunk_size < len(data)
+        ):
+            raise HTTPException(status_code=502, detail="unexpected create start response")
+        if data:
+            chunk = await upload_transfer_chunk(
+                agent_id, sid, UploadChunkBody(
+                    offset=0, data_base64=base64.b64encode(data).decode("ascii"),
+                ), settings,
+            )
+            if (
+                chunk.rejected or chunk.session_id != sid or chunk.offset != 0
+                or chunk.received != len(data) or chunk.bytes_accepted != len(data)
+                or not chunk.complete
+            ):
+                raise HTTPException(status_code=409, detail="approved create chunk not accepted")
+        require_same_connection()
+        finish_attempted = True
+        try:
+            result = await finish_upload_transfer(agent_id, sid, settings)
+        except HTTPException as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail=f"create finish not confirmed; inspect target and session {sid}",
+            ) from exc
+        if result.session_id != sid or (
+            result.committed and (
+                result.rejected or result.size != len(data) or result.sha256 != digest
+            )
+        ):
+            raise HTTPException(
+                status_code=502,
+                detail=f"unexpected create finish; inspect target and session {sid}",
+            )
+        return result
+    finally:
+        # Before finish only: abandon a known stage, without retrying any write.
+        # After a finish attempt the outcome may be uncertain; reconcile read-only.
+        if not finish_attempted and connections.get(agent_id) is connection:
+            try:
+                await close_transfer(agent_id, sid, settings)
+            except Exception:
+                # Existing transfer expiry/disconnect cleanup remains in force.
+                pass
 
 
 @app.post(
@@ -4637,6 +4820,8 @@ async def agent_socket(websocket: WebSocket, agent_id: str) -> None:
                 reply = ReplacementCommitIntentResult.model_validate(payload)
             elif message_type == "directory_windows_intent_result":
                 reply = WindowsDirectoryIntentResult.model_validate(payload)
+            elif message_type == "file_windows_move_plan_result":
+                reply = WindowsFileMovePlanResult.model_validate(payload)
             elif message_type == "directory_windows_plan_result":
                 reply = WindowsDirectoryPlanResult.model_validate(payload)
             elif message_type == "file_replacement_status_result":

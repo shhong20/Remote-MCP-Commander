@@ -498,6 +498,29 @@ class ReplacementPrepareBody(ReplacementPrepareSpec):
     approval_secret: str = Field(min_length=16, max_length=512)
 
 
+class ExactTextEditBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    path: str = Field(min_length=1, max_length=4096)
+    expected_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    old_text: str = Field(min_length=1, max_length=8192)
+    new_text: str = Field(max_length=8192)
+    expected_replacements: int = Field(default=1, ge=1, le=100)
+
+
+class ExactTextEditPrepareBody(ExactTextEditBody):
+    approval_id: str = Field(min_length=8, max_length=256)
+    approval_secret: str = Field(min_length=16, max_length=512)
+
+
+class ExactTextEditPreview(BaseModel):
+    request_id: str
+    expected_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    size: int = Field(ge=0, le=262_144)
+    replacements: int = Field(ge=1, le=100)
+    approval_target: str
+
+
 class ReplacementPrepareRequest(ReplacementPrepareSpec):
     type: Literal["file_replacement_prepare_request"] = "file_replacement_prepare_request"
     request_id: str
@@ -546,6 +569,29 @@ class ReplacementCommitIntentResult(BaseModel):
     binding_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
     expires_at: float | None = None
     recorded: bool = False
+    rejected: bool = False
+    error: str = ""
+
+
+class WindowsFileMovePlanBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source: FilePath
+    destination: FilePath
+    expected_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class WindowsFileMovePlanRequest(WindowsFileMovePlanBody):
+    type: Literal["file_windows_move_plan_request"] = "file_windows_move_plan_request"
+    request_id: str
+
+
+class WindowsFileMovePlanResult(BaseModel):
+    type: Literal["file_windows_move_plan_result"] = "file_windows_move_plan_result"
+    request_id: str
+    source: FilePath
+    destination: FilePath
+    plan_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    size: int = Field(default=0, ge=0, le=16 * 1048576)
     rejected: bool = False
     error: str = ""
 
@@ -645,6 +691,16 @@ class UploadStartBody(BaseModel):
     expected_sha256: str | None = Field(
         default=None, min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$"
     )
+
+
+class ApprovedTextCreateBody(BaseModel):
+    """Create-only request; approval binds UTF-8 byte count and digest."""
+
+    model_config = ConfigDict(extra="forbid")
+    path: str = Field(min_length=1, max_length=4096)
+    content: str = Field(max_length=262_144)
+    approval_id: str = Field(min_length=8, max_length=256)
+    approval_secret: str = Field(min_length=16, max_length=512)
 
 
 class UploadChunkBody(BaseModel):
@@ -1357,6 +1413,14 @@ class FileInfoResult(BaseModel):
     size: int | None = None
     modified_at: datetime | None = None
     mode: str | None = None
+    created_at: datetime | None = None
+    accessed_at: datetime | None = None
+    metadata_changed_at: datetime | None = None
+    link_count: int | None = Field(default=None, ge=0)
+    hidden: bool | None = None
+    read_only_attribute: bool | None = None
+    filesystem_id: str | None = Field(default=None, max_length=64)
+    file_id: str | None = Field(default=None, max_length=64)
     rejected: bool = False
     error: str | None = None
 

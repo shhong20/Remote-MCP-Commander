@@ -111,7 +111,7 @@ def _open_handle(
             raise ctypes.WinError(ctypes.get_last_error())
 
 
-def _identity(kernel, handle: int) -> FileIdentity:
+def _file_information(kernel, handle: int) -> _FileInformation:
     if kernel.GetFileType(handle) != _FILE_TYPE_DISK:
         raise PermissionError("not a disk file handle")
     info = _FileInformation()
@@ -119,6 +119,10 @@ def _identity(kernel, handle: int) -> FileIdentity:
         raise ctypes.WinError(ctypes.get_last_error())
     if info.dwFileAttributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
         raise PermissionError("reparse point handle is not permitted")
+    return info
+
+
+def _identity_from_information(info: _FileInformation) -> FileIdentity:
     return FileIdentity(
         info.dwVolumeSerialNumber,
         (info.nFileIndexHigh << 32) | info.nFileIndexLow,
@@ -128,6 +132,9 @@ def _identity(kernel, handle: int) -> FileIdentity:
         (info.ftLastWriteTime.dwHighDateTime << 32) | info.ftLastWriteTime.dwLowDateTime,
     )
 
+
+def _identity(kernel, handle: int) -> FileIdentity:
+    return _identity_from_information(_file_information(kernel, handle))
 
 def _final_path(kernel, handle: int) -> Path:
     buffer = ctypes.create_unicode_buffer(32768)
@@ -168,6 +175,48 @@ def read_verified_windows_file(
         raise ValueError("invalid native read limit")
     return _read_verified(raw, root, max_bytes=max_bytes, max_file_bytes=max_file_bytes,
                           offset=offset)
+
+
+@dataclass(frozen=True)
+class VerifiedTail:
+    path: str
+    size: int
+    data: bytes
+    position: int
+    starts_at_boundary: bool
+
+
+def read_verified_windows_tail(raw: str, root: Path, *, max_bytes: int) -> VerifiedTail:
+    """Read a bounded suffix and at most one boundary byte from a verified handle.
+
+    Unlike a small full-file read, the file itself may exceed the scan limit.
+    Keep the existing no-write/no-delete sharing and identity revalidation.
+    """
+    if not 1 <= max_bytes <= _MAX_READ:
+        raise ValueError("invalid native tail limit")
+    with open_verified_file(raw, root) as (kernel, handle, path, before, revalidate):
+        position = max(0, before.size - max_bytes)
+        start = max(0, position - 1)
+        seek = kernel.SetFilePointerEx
+        seek.argtypes = [
+            wintypes.HANDLE, ctypes.c_longlong,
+            ctypes.POINTER(ctypes.c_longlong), wintypes.DWORD,
+        ]
+        seek.restype = wintypes.BOOL
+        actual = ctypes.c_longlong()
+        if not seek(handle, start, ctypes.byref(actual), 0):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if actual.value != start:
+            raise OSError("Windows tail seek mismatch")
+        length = before.size - start
+        data = _read_prefix(kernel, handle, length)
+        if len(data) != length:
+            raise PermissionError("file size changed during tail read")
+        revalidate()
+        starts_at_boundary = position == 0 or data[:1] == b"\n"
+        if position:
+            data = data[1:]
+        return VerifiedTail(str(path), before.size, data, position, starts_at_boundary)
 
 
 def read_verified_download_snapshot(

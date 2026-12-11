@@ -4,7 +4,7 @@ from remote_mcp_commander.agent.capabilities import native_file_request_allowed
 
 
 @pytest.mark.parametrize("message_type", [
-    "file_write_request", "binary_write_request", "file_tail_request",
+    "file_write_request", "binary_write_request",
     "upload_start_request",
     "document_preview_request",
     "docx_text_replace_request", "xlsx_range_edit_request", "pdf_render_request",
@@ -24,7 +24,8 @@ def test_unverified_windows_filesystem_dispatch_is_denied(message_type: str) -> 
 
 
 @pytest.mark.parametrize("message_type", [
-    "file_read_request", "file_read_many_request", "file_root_list_request",
+    "file_read_request", "file_line_read_request", "file_tail_request",
+    "file_read_many_request", "file_root_list_request",
     "directory_list_request", "file_info_request", "directory_tree_request",
     "file_search_request", "file_search_session_start_request",
     "file_search_session_more_request", "file_search_session_list_request",

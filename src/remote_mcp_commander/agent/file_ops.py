@@ -9,7 +9,10 @@ import tempfile
 from pathlib import Path
 
 from remote_mcp_commander.agent.output_lines import paginate_lines
-from remote_mcp_commander.agent.windows_file_handles import read_verified_windows_file
+from remote_mcp_commander.agent.windows_file_handles import (
+    read_verified_windows_file,
+    read_verified_windows_tail,
+)
 from remote_mcp_commander.agent.windows_paths import (
     parse_local_windows_path,
     resolve_existing_windows_path,
@@ -170,12 +173,20 @@ def _read_text_lines_sync(
     offset: int,
     max_lines: int,
     max_file_bytes: int,
+    windows_read_enabled: bool = False,
 ) -> FileLineReadResult:
     try:
-        path = resolve_allowed_path(raw_path, roots).resolve(strict=True)
-        if not path.is_file():
-            raise PermissionError("not a regular file")
-        data = path.read_bytes()
+        if os.name == "nt":
+            if not windows_read_enabled:
+                raise PermissionError("Windows verified file reads are disabled")
+            result = _windows_read_page(raw_path, roots, 0, max_file_bytes, max_file_bytes)
+            path, data = Path(result.path), result.data
+        else:
+            path = resolve_allowed_path(raw_path, roots).resolve(strict=True)
+            if not path.is_file():
+                raise PermissionError("not a regular file")
+            with path.open("rb") as handle:
+                data = handle.read(max_file_bytes + 1)
         if len(data) > max_file_bytes:
             raise ValueError("file exceeds size limit")
         if b"\x00" in data:
@@ -200,11 +211,36 @@ def _read_text_lines_sync(
 
 async def read_text_lines(
     request_id: str, raw_path: str, *, roots: list[Path], offset: int,
-    max_lines: int, max_file_bytes: int,
+    max_lines: int, max_file_bytes: int, windows_read_enabled: bool = False,
 ) -> FileLineReadResult:
     return await asyncio.to_thread(
         _read_text_lines_sync, request_id, raw_path, roots=roots, offset=offset,
         max_lines=max_lines, max_file_bytes=max_file_bytes,
+        windows_read_enabled=windows_read_enabled,
+    )
+
+
+def _tail_result(
+    request_id: str, path: str | Path, *, data: bytes, size: int,
+    position: int, starts_at_boundary: bool, lines: int,
+) -> FileTailResult:
+    scanned_bytes = len(data)
+    if b"\x00" in data:
+        raise ValueError("binary files are not supported")
+    if position > 0 and not starts_at_boundary:
+        boundary = data.find(b"\n")
+        if boundary < 0:
+            data = b""
+        else:
+            data = data[boundary + 1 :]
+    text = data.decode("utf-8")
+    page = paginate_lines(text, running=False, offset=-lines, max_lines=lines)
+    returned = page.next_line - page.start_line
+    truncated = position > 0 and returned < lines
+    return FileTailResult(
+        request_id=request_id, path=str(path), content=page.content, size=size,
+        lines_requested=lines, lines_returned=returned,
+        scanned_bytes=scanned_bytes, truncated=truncated,
     )
 
 
@@ -215,8 +251,20 @@ def _tail_text_file_sync(
     roots: list[Path],
     lines: int,
     max_bytes: int,
+    windows_read_enabled: bool = False,
 ) -> FileTailResult:
     try:
+        if os.name == "nt":
+            if not windows_read_enabled:
+                raise PermissionError("Windows verified file reads are disabled")
+            result = read_verified_windows_tail(
+                raw_path, resolve_windows_read_root(raw_path, roots), max_bytes=max_bytes,
+            )
+            return _tail_result(
+                request_id, result.path, data=result.data, size=result.size,
+                position=result.position, starts_at_boundary=result.starts_at_boundary,
+                lines=lines,
+            )
         requested_path = Path(raw_path).expanduser()
         if not requested_path.is_absolute():
             raise PermissionError("file path must be absolute")
@@ -264,35 +312,21 @@ def _tail_text_file_sync(
         finally:
             os.close(fd)
 
-        data = b"".join(chunks)
-        scanned_bytes = len(data)
-        if b"\x00" in data:
-            raise ValueError("binary files are not supported")
-        if position > 0 and not starts_at_boundary:
-            boundary = data.find(b"\n")
-            if boundary < 0:
-                data = b""
-            else:
-                data = data[boundary + 1 :]
-        text = data.decode("utf-8")
-        page = paginate_lines(text, running=False, offset=-lines, max_lines=lines)
-        returned = page.next_line - page.start_line
-        truncated = position > 0 and returned < lines
-        return FileTailResult(
-            request_id=request_id, path=str(path), content=page.content, size=size,
-            lines_requested=lines, lines_returned=returned,
-            scanned_bytes=scanned_bytes, truncated=truncated,
+        return _tail_result(
+            request_id, path, data=b"".join(chunks), size=size,
+            position=position, starts_at_boundary=starts_at_boundary, lines=lines,
         )
     except (OSError, PermissionError, UnicodeDecodeError, ValueError) as exc:
         return FileTailResult(request_id=request_id, rejected=True, error=str(exc))
 
 
 async def tail_text_file(
-    request_id: str, raw_path: str, *, roots: list[Path], lines: int, max_bytes: int
+    request_id: str, raw_path: str, *, roots: list[Path], lines: int, max_bytes: int,
+    windows_read_enabled: bool = False,
 ) -> FileTailResult:
     return await asyncio.to_thread(
         _tail_text_file_sync, request_id, raw_path, roots=roots, lines=lines,
-        max_bytes=max_bytes,
+        max_bytes=max_bytes, windows_read_enabled=windows_read_enabled,
     )
 
 

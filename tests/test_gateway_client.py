@@ -485,6 +485,8 @@ async def test_filesystem_discovery_methods_use_expected_routes() -> None:
                 "path": "/srv/project/file.txt",
                 "kind": "file",
                 "size": 3,
+                "file_id": "456", "filesystem_id": "123", "link_count": 1,
+                "hidden": False, "read_only_attribute": True,
             },
         )
 
@@ -496,6 +498,8 @@ async def test_filesystem_discovery_methods_use_expected_routes() -> None:
     assert roots.roots == ["/srv/project"]
     assert listed.path == "/srv/project"
     assert info.kind == "file"
+    assert info.file_id == "456" and info.filesystem_id == "123"
+    assert info.link_count == 1 and info.read_only_attribute is True
     assert requests[0].method == "GET"
     assert requests[0].url.path.endswith("/files/roots")
     assert requests[1].method == "POST"
@@ -1368,6 +1372,35 @@ async def test_file_transfer_upload_client_routes_and_payloads() -> None:
     assert seen[1].url.path.endswith(f"/{session_id}/upload-chunk")
     assert b'"data_base64":"AQID"' in seen[1].content
     assert seen[2].url.path.endswith(f"/{session_id}/finish-upload")
+
+
+@pytest.mark.asyncio
+async def test_approved_text_create_uses_dedicated_route() -> None:
+    import json
+
+    from remote_mcp_commander.protocol import ApprovedTextCreateBody
+
+    seen = []
+    body = ApprovedTextCreateBody(
+        path=r"C:\Workspace\new.txt", content="한글",
+        approval_id="approval-fixture", approval_secret="secret-fixture-123",
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(
+            200, json={
+                "request_id": "finish", "session_id": "a" * 32,
+                "path": body.path, "committed": True, "size": 6, "sha256": "b" * 64,
+            },
+        )
+
+    client = GatewayClient(make_settings(), transport=httpx.MockTransport(handler))
+    result = await client.create_approved_text_file("server-01", body)
+    assert result.committed and result.size == 6
+    assert len(seen) == 1 and seen[0].method == "POST"
+    assert seen[0].url.path.endswith("/files/create-approved-text")
+    assert json.loads(seen[0].content) == body.model_dump()
 
 
 @pytest.mark.asyncio

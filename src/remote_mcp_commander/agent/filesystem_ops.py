@@ -147,6 +147,7 @@ def _file_info_sync(
             return verified_file_info(request_id, raw_path, roots)
         path, metadata = _lstat_allowed_path(raw_path, roots)
         kind = _kind(metadata.st_mode)
+        birthtime = getattr(metadata, "st_birthtime", None)
         return FileInfoResult(
             request_id=request_id,
             path=str(path),
@@ -154,6 +155,13 @@ def _file_info_sync(
             size=metadata.st_size if kind == "file" else None,
             modified_at=_modified(metadata.st_mtime),
             mode=oct(stat.S_IMODE(metadata.st_mode)),
+            created_at=_modified(birthtime) if birthtime is not None else None,
+            accessed_at=_modified(metadata.st_atime),
+            metadata_changed_at=_modified(metadata.st_ctime),
+            link_count=metadata.st_nlink,
+            hidden=path.name.startswith("."),
+            filesystem_id=str(metadata.st_dev),
+            file_id=str(metadata.st_ino),
         )
     except (OSError, PermissionError, ValueError) as exc:
         return FileInfoResult(request_id=request_id, rejected=True, error=str(exc))
