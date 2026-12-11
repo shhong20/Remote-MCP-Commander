@@ -496,11 +496,11 @@ def build_mcp(settings: Settings) -> MCPServer:
 
     @server.tool()
     async def get_recent_activity(
-        limit: int = 50,
-        event: str | None = None,
-        agent_id: str | None = None,
+        limit: Annotated[int, Field(ge=1, le=200)] = 50,
+        event: Annotated[str | None, Field(max_length=128)] = None,
+        agent_id: Annotated[str | None, Field(max_length=128)] = None,
     ) -> AuditQueryResult:
-        """Return bounded, redacted recent audit activity from the Gateway."""
+        """Return 1–200 bounded, redacted recent audit records from the Gateway."""
         return await GatewayClient(settings).list_audit_records(
             limit=limit, event=event, agent_id=agent_id
         )
