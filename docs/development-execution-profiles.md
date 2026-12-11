@@ -171,3 +171,21 @@ and pytest version arguments. This is an isolated compatibility test, not
 a new profile execution API. The existing production search path and
 command policies are untouched. A future remote execution implementation
 must still satisfy the approval, audit and execution-identity contract.
+
+## In-process approval preflight
+
+The local contract composes Gateway policy checks, freshly observed Agent
+metadata, the existing one-use ApprovalStore and the mandatory persistent
+audit journal. It accepts only fixed version-probe arguments, no caller
+cwd or environment overrides, and a bounded timeout (at most five seconds
+and no greater than the configured execution limit). A stale snapshot or
+missing approval is denied before consumption. Mandatory audit failure
+after consumption fails closed; the consumed grant is not restored.
+Tests use isolated settings, inert fixture files and synthetic grants.
+
+No live approval operation, HTTP endpoint, MCP tool or process dispatch
+is added. The preflight status is not an execution authorization.
+Remote integration would require authenticated Agent evidence tied to
+the exact request and final execution context, and an independent
+execution-time identity check. The test observation is not a substitute
+for that boundary.
