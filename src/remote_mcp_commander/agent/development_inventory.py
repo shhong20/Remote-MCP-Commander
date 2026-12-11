@@ -95,6 +95,10 @@ def _venv_version(fd: int) -> tuple[list[str], bool]:
         if not stat.S_ISREG(os.fstat(cfg.fileno()).st_mode):
             return [], True
         raw = cfg.read(MAX_CFG_BYTES + 1)
+    return _parse_venv_version(raw)
+
+
+def _parse_venv_version(raw: bytes) -> tuple[list[str], bool]:
     if len(raw) > MAX_CFG_BYTES:
         return [], True
     versions = set()
@@ -207,7 +211,15 @@ def _roots(settings: Settings) -> list[Path]:
 
 
 def discover_development_inventory(settings: Settings) -> DevelopmentInventory:
-    if not settings.personal_mode or os.name != "posix":
+    if not settings.personal_mode:
+        return DevelopmentInventory(state="disabled")
+    if os.name == "nt":
+        from remote_mcp_commander.agent.windows_development_inventory import (
+            discover_windows_inventory,
+        )
+
+        return discover_windows_inventory(settings)
+    if os.name != "posix":
         return DevelopmentInventory(state="disabled")
     if not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "O_DIRECTORY"):
         return DevelopmentInventory(state="disabled")
