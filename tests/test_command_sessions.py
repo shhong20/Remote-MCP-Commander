@@ -81,6 +81,7 @@ async def test_command_session_times_out_and_reaps_process(tmp_path: Path) -> No
     assert result.state == "timed_out"
     assert result.returncode is not None
     assert result.error == "session timed out"
+    assert result.error_code == "execution_timeout"
 
 
 @pytest.mark.asyncio
@@ -94,6 +95,7 @@ async def test_command_session_enforces_active_limit(tmp_path: Path) -> None:
     second = await manager.start("start-2", second_id, ["uptime"])
     assert second.rejected is True
     assert second.error == "too many active command sessions"
+    assert second.error_detail_code == "active_command_limit"
     await manager.cancel_all()
 
 
@@ -124,6 +126,7 @@ async def test_command_session_rejects_non_generic_profile(tmp_path: Path) -> No
     result = await manager.start("start", "2" * 32, ["python"])
     assert result.rejected is True
     assert "no safe generic profile" in (result.error or "")
+    assert result.error_code == "policy_rejected"
 
 
 @pytest.mark.asyncio
@@ -586,3 +589,28 @@ async def test_command_session_signal_rechecks_identity_and_targets_group(
     assert seen and seen[0][0] == started.pid
     monkeypatch.undo()
     await manager.cancel("cancel", session_id)
+
+
+@pytest.mark.asyncio
+async def test_command_session_context_diagnostics(tmp_path, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from remote_mcp_commander.agent import session_ops
+
+    make_fake_uptime(tmp_path, "print('unused')")
+    launch = AsyncMock(side_effect=AssertionError("unexpected launch"))
+    monkeypatch.setattr(session_ops.asyncio, "create_subprocess_exec", launch)
+    manager = make_manager(exec_search_path=str(tmp_path), roots=[tmp_path])
+    sid = "a" * 32
+    for kwargs, detail in [
+        ({"cwd": "."}, "working_directory_invalid"),
+        ({"env_overrides": {"DEMO_FLAG": "blocked"}}, "environment_invalid"),
+    ]:
+        result = await manager.start("r", sid, ["uptime"], **kwargs)
+        assert result.rejected and result.state == "failed"
+        assert result.error_code == "invalid_execution_context"
+        assert result.error_detail_code == detail
+    result = await manager.start("r", sid, ["uptime"], timeout_s=0.5)
+    assert result.rejected and result.error_code == "invalid_execution_context"
+    launch.assert_not_awaited()
+    assert (await manager.status("r", sid)).error == "session not found"

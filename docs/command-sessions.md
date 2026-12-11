@@ -36,3 +36,20 @@ This is not a PTY: there is no stdin streaming, shell expansion, terminal emulat
 Version 0.31 dispatches bounded one-shot `execute` requests in background tasks instead of awaiting them in the Agent WebSocket receive loop. Up to `COMMANDER_SESSION_MAX_ACTIVE` one-shot commands may run concurrently; excess requests fail quickly without blocking other Agent operations.
 
 One-shot stdout/stderr are drained incrementally and retained only up to `COMMANDER_MAX_OUTPUT_BYTES` per stream. Results expose `stdout_truncated` / `stderr_truncated`. POSIX children start in a new session; timeout, Agent disconnect, or dispatcher cancellation terminates the process group instead of only the direct child.
+
+## Structured command diagnostics
+
+Session start and status snapshots may include optional `error_code` and
+`error_detail_code` values shared with one-shot execution. Existing state,
+rejected, error text and return codes are unchanged. The fields distinguish
+policy rejection, unresolved executables, invalid launch context, startup
+failures, active command limits and execution timeout. Older responses may
+omit either field; unknown or unclassified failures may have null codes.
+These codes describe Agent responses, not Gateway HTTP errors, and do not
+change command policy or authorize retries.
+
+PTY snapshots also expose the optional diagnostic fields. POSIX PTY start
+validation distinguishes working-directory and environment failures. Windows
+ConPTY reports selected approval, dimension and timeout failures; other
+failures may remain unclassified. Input, resize and output response models
+are unchanged.

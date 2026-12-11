@@ -44,6 +44,7 @@ async def test_start_requires_trusted_approval_and_local_opt_in() -> None:
     manager = WindowsPtySessionManager(Settings(operation_mode="personal"))
     result = await manager.start("r", _ID, ["hostname"])
     assert result.rejected and "approval" in result.error
+    assert result.error_code == "policy_rejected"
     result = await manager.start("r", _ID, ["hostname"], approved_start=True)
     assert result.rejected and not manager.list_sessions(include_completed=True)
     assert (await manager.input("r", _ID, "x")).rejected

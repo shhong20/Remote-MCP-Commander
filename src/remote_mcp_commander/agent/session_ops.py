@@ -27,6 +27,8 @@ from remote_mcp_commander.policy import (
     validate_generic_argv,
 )
 from remote_mcp_commander.protocol import (
+    CommandErrorCode,
+    CommandErrorDetailCode,
     CommandSessionDiscardResult,
     CommandSessionInputResult,
     CommandSessionLineOutput,
@@ -112,10 +114,13 @@ class CommandSessionManager:
             stdout_truncated=session.stdout_truncated,
             stderr_truncated=session.stderr_truncated,
             error=session.error,
+            error_code="execution_timeout" if session.state == "timed_out" else None,
         )
 
     def _error_snapshot(
-        self, request_id: str, session_id: str, error: str
+        self, request_id: str, session_id: str, error: str,
+        *, error_code: CommandErrorCode | None = None,
+        error_detail_code: CommandErrorDetailCode | None = None,
     ) -> CommandSessionSnapshot:
         return CommandSessionSnapshot(
             request_id=request_id,
@@ -123,6 +128,8 @@ class CommandSessionManager:
             state="failed",
             rejected=True,
             error=error,
+            error_code=error_code,
+            error_detail_code=error_detail_code,
         )
 
     def _prune_completed(self) -> None:
@@ -150,16 +157,23 @@ class CommandSessionManager:
             argv, mode=self.policy_mode, personal_allowlist=self.allowlist
         )
         if policy_error is not None:
-            return self._error_snapshot(request_id, session_id, policy_error)
+            return self._error_snapshot(
+                request_id, session_id, policy_error, error_code="policy_rejected",
+            )
         native_error = validate_native_options(argv, cwd=cwd, env=env_overrides)
         if native_error is not None:
-            return self._error_snapshot(request_id, session_id, native_error)
+            return self._error_snapshot(
+                request_id, session_id, native_error,
+                error_code="invalid_execution_context",
+                error_detail_code="native_options_invalid",
+            )
         executable = Path(argv[0]).name
         if executable not in self.allowlist:
             return self._error_snapshot(
                 request_id,
                 session_id,
                 f"executable not allowed: {executable}",
+                error_code="profile_not_allowed",
             )
         if executable in VERSION_PROFILES:
             resolved = await asyncio.to_thread(
@@ -173,24 +187,45 @@ class CommandSessionManager:
                 request_id,
                 session_id,
                 f"executable not found in trusted path: {executable}",
+                error_code="profile_unresolved",
             )
-        try:
-            if timeout_s is not None and not 1.0 <= timeout_s <= 3600.0:
-                raise ValueError("session timeout must be between 1 and 3600 seconds")
-            effective_timeout = timeout_s or self.timeout_s
-            if is_windows():
+        if timeout_s is not None and not 1.0 <= timeout_s <= 3600.0:
+            return self._error_snapshot(
+                request_id, session_id, "session timeout must be between 1 and 3600 seconds",
+                error_code="invalid_execution_context",
+            )
+        effective_timeout = timeout_s or self.timeout_s
+        if is_windows():
+            try:
                 resolved_cwd, process_env = windows_launch_context()
-            else:
+            except (OSError, PermissionError, ValueError) as exc:
+                return self._error_snapshot(
+                    request_id, session_id, str(exc),
+                    error_code="invalid_execution_context",
+                )
+        else:
+            try:
                 resolved_cwd = (
                     resolve_allowed_directory(cwd, self.roots) if cwd is not None else None
                 )
+            except (OSError, PermissionError, ValueError) as exc:
+                return self._error_snapshot(
+                    request_id, session_id, str(exc),
+                    error_code="invalid_execution_context",
+                    error_detail_code="working_directory_invalid",
+                )
+            try:
                 process_env = merge_command_env(
                     self.child_env,
                     env_overrides or {},
                     personal_mode=self.policy_mode == "personal",
                 )
-        except (OSError, PermissionError, ValueError) as exc:
-            return self._error_snapshot(request_id, session_id, str(exc))
+            except (OSError, PermissionError, ValueError) as exc:
+                return self._error_snapshot(
+                    request_id, session_id, str(exc),
+                    error_code="invalid_execution_context",
+                    error_detail_code="environment_invalid",
+                )
 
         async with self._lock:
             self._prune_completed()
@@ -199,7 +234,8 @@ class CommandSessionManager:
             active = sum(1 for session in self._sessions.values() if session.state == "running")
             if active >= self.max_active:
                 return self._error_snapshot(
-                    request_id, session_id, "too many active command sessions"
+                    request_id, session_id, "too many active command sessions",
+                    error_detail_code="active_command_limit",
                 )
             if session_id in self._sessions:
                 return self._error_snapshot(request_id, session_id, "session already exists")
@@ -224,12 +260,19 @@ class CommandSessionManager:
                         start_new_session=(os.name == "posix"),
                     )
             except FileNotFoundError:
-                return self._error_snapshot(request_id, session_id, "executable not found")
+                return self._error_snapshot(
+                    request_id, session_id, "executable not found",
+                    error_code="launch_not_found",
+                )
             except Exception as exc:  # defensive OS boundary
                 return self._error_snapshot(
                     request_id,
                     session_id,
                     f"session start failed: {type(exc).__name__}",
+                    error_code=(
+                        "launch_permission_denied" if isinstance(exc, PermissionError)
+                        else "launch_failed"
+                    ),
                 )
 
             session = _CommandSession(

@@ -83,3 +83,29 @@ async def test_gateway_rejects_timeout_override_without_capability() -> None:
         gateway.connections.pop("server-01", None)
     assert exc_info.value.status_code == 409
     assert websocket.payloads == []
+
+
+@pytest.mark.asyncio
+async def test_gateway_preserves_session_diagnostics(monkeypatch):
+    class RejectionSocket:
+        async def send_text(self, raw):
+            payload = json.loads(raw)
+            reply = CommandSessionSnapshot.model_validate({
+                "request_id": payload["request_id"],
+                "session_id": payload["session_id"],
+                "state": "failed", "rejected": True, "error": "invalid directory",
+                "error_code": "invalid_execution_context",
+                "error_detail_code": "working_directory_invalid",
+            })
+            gateway.connections["server-01"].pending[payload["request_id"]].set_result(reply)
+
+    connection = gateway.AgentConnection(websocket=RejectionSocket())
+    monkeypatch.setitem(gateway.connections, "server-01", connection)
+    monkeypatch.setattr(gateway, "audit", lambda *args, **kwargs: None)
+    result = await gateway.start_command_session(
+        "server-01", CommandSessionStartBody(argv=["echo", "ok"]), make_settings()
+    )
+    assert result.rejected and result.error == "invalid directory"
+    assert result.error_code == "invalid_execution_context"
+    assert result.error_detail_code == "working_directory_invalid"
+    assert not connection.pending

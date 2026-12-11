@@ -18,6 +18,8 @@ from remote_mcp_commander.agent.platform_adapter import native_adapter
 from remote_mcp_commander.agent.system_ops import process_create_time_ms, process_signal_value
 from remote_mcp_commander.policy import TRUSTED_GENERIC_EXEC_PATH, validate_pty_argv
 from remote_mcp_commander.protocol import (
+    CommandErrorCode,
+    CommandErrorDetailCode,
     CommandSessionState,
     ProcessSignal,
     PtySessionDiscardResult,
@@ -124,15 +126,22 @@ class PtySessionManager:
             output=session.output,
             output_truncated=session.output_truncated,
             error=session.error,
+            error_code="execution_timeout" if session.state == "timed_out" else None,
         )
 
-    def _error_snapshot(self, request_id: str, session_id: str, error: str) -> PtySessionSnapshot:
+    def _error_snapshot(
+        self, request_id: str, session_id: str, error: str,
+        *, error_code: CommandErrorCode | None = None,
+        error_detail_code: CommandErrorDetailCode | None = None,
+    ) -> PtySessionSnapshot:
         return PtySessionSnapshot(
             request_id=request_id,
             session_id=session_id,
             state="failed",
             rejected=True,
             error=error,
+            error_code=error_code,
+            error_detail_code=error_detail_code,
         )
 
     def _prune_completed(self) -> None:
@@ -163,11 +172,14 @@ class PtySessionManager:
             )
         policy_error = validate_pty_argv(argv)
         if policy_error is not None:
-            return self._error_snapshot(request_id, session_id, policy_error)
+            return self._error_snapshot(
+                request_id, session_id, policy_error, error_code="policy_rejected",
+            )
         executable = argv[0]
         if executable not in self.allowlist:
             return self._error_snapshot(
-                request_id, session_id, f"PTY executable not allowed: {executable}"
+                request_id, session_id, f"PTY executable not allowed: {executable}",
+                error_code="profile_not_allowed",
             )
         resolved = resolve_pty_executable(executable, search_path=self.exec_search_path)
         if resolved is None:
@@ -175,16 +187,28 @@ class PtySessionManager:
                 request_id,
                 session_id,
                 f"PTY executable not found in trusted path: {executable}",
+                error_code="profile_unresolved",
             )
         try:
             resolved_cwd = resolve_allowed_directory(cwd, self.roots) if cwd is not None else None
+        except (OSError, PermissionError, ValueError) as exc:
+            return self._error_snapshot(
+                request_id, session_id, str(exc),
+                error_code="invalid_execution_context",
+                error_detail_code="working_directory_invalid",
+            )
+        try:
             process_env = merge_command_env(
                 self.child_env,
                 env_overrides or {},
                 personal_mode=self.personal_mode,
             )
         except (OSError, PermissionError, ValueError) as exc:
-            return self._error_snapshot(request_id, session_id, str(exc))
+            return self._error_snapshot(
+                request_id, session_id, str(exc),
+                error_code="invalid_execution_context",
+                error_detail_code="environment_invalid",
+            )
 
         async with self._lock:
             self._prune_completed()
@@ -192,7 +216,10 @@ class PtySessionManager:
                 return self._error_snapshot(request_id, session_id, "PTY session history is full")
             active = sum(1 for session in self._sessions.values() if session.state == "running")
             if active >= self.max_active:
-                return self._error_snapshot(request_id, session_id, "too many active PTY sessions")
+                return self._error_snapshot(
+                    request_id, session_id, "too many active PTY sessions",
+                    error_detail_code="active_command_limit",
+                )
             if session_id in self._sessions:
                 return self._error_snapshot(request_id, session_id, "PTY session already exists")
 
@@ -223,6 +250,7 @@ class PtySessionManager:
                     request_id,
                     session_id,
                     f"PTY session start failed: {type(exc).__name__}",
+                    error_code="launch_failed",
                 )
             os.close(slave_fd)
 
