@@ -1801,9 +1801,14 @@ async def get_profile_readiness(
             raise HTTPException(status_code=502, detail="unexpected profile readiness response")
         if connections.get(agent_id) is not connection:
             raise HTTPException(status_code=503, detail="agent connection changed")
+        if not settings.development_profile_readiness_enabled or gateway_profile_policy_error(
+            settings, agent_id, body.profile_id, body.tool,
+        ) is not None:
+            raise HTTPException(status_code=403, detail="profile readiness not authorized")
         audit_required(
             "profile_readiness_checked", agent_id=agent_id,
             profile_id=body.profile_id, tool=body.tool, state=reply.state,
+            python_lookup=reply.python_lookup,
         )
         return reply
     except TimeoutError as exc:

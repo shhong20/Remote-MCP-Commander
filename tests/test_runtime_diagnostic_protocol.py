@@ -153,6 +153,7 @@ async def test_diagnostic_protocol_round_trip(tmp_path, monkeypatch):
                 assert report.agent_id == settings.agent_id
                 assert report.profile_id == "research"
                 assert report.tool == "python"
+                assert report.python_lookup in {"mismatch", "unresolved"}
             else:
                 assert response.is_error
             response = await client.call_tool("profile_readiness", {

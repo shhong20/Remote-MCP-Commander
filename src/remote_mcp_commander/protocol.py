@@ -77,11 +77,16 @@ class ProfileReadinessResult(ProfileReadinessBody):
     agent_id: str = Field(pattern=AGENT_ID_PATTERN)
     state: Literal["metadata_ready", "not_ready", "denied", "unavailable"]
     snapshot_sha256: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+    python_lookup: Literal[
+        "match", "unresolved", "mismatch", "changed", "unavailable"
+    ] | None = None
 
     @model_validator(mode="after")
     def validate_digest(self):
         if (self.state == "metadata_ready") != (self.snapshot_sha256 is not None):
             raise ValueError("inconsistent profile readiness")
+        if self.state != "metadata_ready" and self.python_lookup is not None:
+            raise ValueError("lookup information requires ready metadata")
         return self
 
 

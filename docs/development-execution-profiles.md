@@ -223,3 +223,13 @@ This tool never starts a process, consumes an approval, modifies PATH or
 grants permission to run a command. The in-process MCP/ASGI/WebSocket
 integration test exercises the registered tool and denial of an unknown
 profile alongside the existing diagnostics.
+
+## Current executor lookup status
+
+Readiness now optionally reports python_lookup: match, unresolved,
+mismatch, changed, or unavailable. This describes only the existing
+Python resolver, including for a pytest profile, not a guarantee of
+pytest command availability. The Agent repeats metadata checks after
+the compatibility observation. The Gateway also rechecks authorization
+before returning the response. No search path changes or executable
+substitution occur. A match is not execution authorization.
