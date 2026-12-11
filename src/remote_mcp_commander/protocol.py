@@ -573,6 +573,29 @@ class ReplacementCommitIntentResult(BaseModel):
     error: str = ""
 
 
+class WindowsFileMovePlanBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    source: FilePath
+    destination: FilePath
+    expected_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class WindowsFileMovePlanRequest(WindowsFileMovePlanBody):
+    type: Literal["file_windows_move_plan_request"] = "file_windows_move_plan_request"
+    request_id: str
+
+
+class WindowsFileMovePlanResult(BaseModel):
+    type: Literal["file_windows_move_plan_result"] = "file_windows_move_plan_result"
+    request_id: str
+    source: FilePath
+    destination: FilePath
+    plan_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    size: int = Field(default=0, ge=0, le=16 * 1048576)
+    rejected: bool = False
+    error: str = ""
+
+
 class WindowsDirectoryPlanBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
     operation: Literal["mkdir", "copy"]

@@ -79,6 +79,7 @@ from remote_mcp_commander.agent.windows_directory_intent import (
     record_directory_intent,
 )
 from remote_mcp_commander.agent.windows_directory_remote import plan_windows_directory
+from remote_mcp_commander.agent.windows_move_plan import plan_windows_file_move
 from remote_mcp_commander.agent.windows_recovery_journal import RecoveryJournal
 from remote_mcp_commander.agent.windows_remote_prepare import (
     configured_recovery_journal_path,
@@ -177,6 +178,7 @@ from remote_mcp_commander.protocol import (
     UploadStartRequest,
     WindowsDirectoryIntentRequest,
     WindowsDirectoryPlanRequest,
+    WindowsFileMovePlanRequest,
     WindowsServiceConfigRequest,
     WindowsServiceControlRequest,
     WindowsServiceListRequest,
@@ -729,6 +731,19 @@ async def agent_loop() -> None:
                                 record_directory_intent, request, roots=roots,
                                 store=directory_intent_store,
                                 enabled=directory_intent_store is not None,
+                            )
+                            await websocket.send(result.model_dump_json())
+                            continue
+
+                        if message_type == "file_windows_move_plan_request":
+                            request = WindowsFileMovePlanRequest.model_validate(payload)
+                            result = await asyncio.to_thread(
+                                plan_windows_file_move, request, roots=roots,
+                                enabled=(
+                                    settings.windows_verified_read_enabled
+                                    and settings.windows_directory_plan_enabled
+                                    and settings.personal_mode
+                                ),
                             )
                             await websocket.send(result.model_dump_json())
                             continue

@@ -233,6 +233,9 @@ def test_windows_directory_plan_capability_is_separately_opted_in(
                 assert (key in result) == (
                     mode == "personal" and read_enabled and plan_enabled
                 )
+                assert ("file.windows_move_plan" in result) == (
+                    mode == "personal" and read_enabled and plan_enabled
+                )
                 assert "filesystem.mutate" not in result
                 assert "filesystem.tree_mutate" not in result
     assert key not in capabilities.detect_capabilities(

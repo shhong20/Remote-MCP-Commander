@@ -61,6 +61,7 @@ and out-of-root paths. Files already open for incompatible writing or deletion
 may be unavailable: the verified read sharing policy is unchanged. This is a
 bounded snapshot, not a continuous log-follow stream. No mutation capability or
 new command authorization is introduced.
+
 ### File metadata fields
 
 The existing `file_info` result includes optional creation, access and
@@ -75,3 +76,17 @@ or stable after deletion/recreation. Windows metadata is obtained from the
 verified handle and retains reparse-point and hardlink rejection. Unsupported
 fields are null; older responses remain compatible. No access permission or
 mutation policy is changed.
+
+
+### Windows file move preflight
+
+`plan_windows_file_move` is available only in personal mode with the
+existing verified-read and Windows directory-plan opt-ins and configured
+roots. It checks a same-directory rename of an ordinary single-link file
+(up to 16 MiB), the expected source SHA-256, default data stream, source
+security, and an absent destination. The native handle identities and
+source security digest contribute to a read-only plan digest. A plan is
+not an authorization or guarantee of later success. It does not move,
+copy, delete, or overwrite anything. Cross-directory and cross-root plans
+are not supported in this first step. Existing local exclusive-maintenance
+move requirements are unchanged; there is no remote commit route.

@@ -51,6 +51,11 @@ def native_file_request_allowed(
     directory_plan_enabled: bool = False,
     directory_intent_enabled: bool = False,
 ) -> bool:
+    if message_type.startswith("file_windows_move_"):
+        return (
+            family == "windows" and verified_read_enabled and directory_plan_enabled
+            and message_type == "file_windows_move_plan_request"
+        )
     if message_type.startswith("directory_windows_"):
         return (
             family == "windows" and verified_read_enabled and directory_plan_enabled
@@ -204,7 +209,7 @@ def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
         roots and adapter.family == "windows" and settings.windows_verified_read_enabled
         and settings.windows_directory_plan_enabled and settings.personal_mode
     ):
-        capabilities.add("filesystem.windows_directory_plan")
+        capabilities.update({"filesystem.windows_directory_plan", "file.windows_move_plan"})
         if (
             settings.windows_directory_intent_enabled
             and configured_recovery_journal_path(settings.windows_recovery_journal_path, roots)
