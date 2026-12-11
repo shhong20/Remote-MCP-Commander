@@ -613,6 +613,34 @@ async def test_list_commands_schema_requires_only_agent_id() -> None:
 
 
 @pytest.mark.asyncio
+async def test_execute_tool_error_preserves_gateway_request_id(monkeypatch) -> None:
+    request_id = "0123456789abcdef0123456789abcdef"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/v1/agents/server-01/execute"
+        return httpx.Response(
+            403,
+            json={"detail": "policy denied"},
+            headers={"X-Commander-Request-ID": request_id},
+        )
+
+    original_init = GatewayClient.__init__
+
+    def client_init(self, settings, **kwargs):
+        original_init(self, settings, transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(GatewayClient, "__init__", client_init)
+    async with Client(build_mcp(make_settings())) as client:
+        result = await client.call_tool(
+            "execute", {"agent_id": "server-01", "argv": ["echo", "fixture"]},
+            raise_on_error=False,
+        )
+    assert result.is_error
+    assert f"request_id={request_id}" in result.content[0].text
+    assert "policy denied" in result.content[0].text
+
+
+@pytest.mark.asyncio
 async def test_execute_many_preserves_input_order_and_bounds_concurrency(monkeypatch) -> None:
     active = 0
     max_active = 0
