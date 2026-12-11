@@ -226,3 +226,39 @@ def revalidate_profile_python(
     if expected.state != "verified_metadata" or expected.target is None:
         return False
     return inspect_profile_python(profile) == expected
+
+
+def verify_profile_file_binding(
+    profile: DevelopmentExecutionProfile, expected: PythonFileSnapshot,
+) -> Literal["matched_metadata", "stale", "unavailable"]:
+    """Compare a retained metadata handle and current path; never launch a file."""
+    if expected.state != "verified_metadata" or expected.target is None:
+        return "stale"
+    if os.name != "posix" or not all(
+        hasattr(os, name) for name in ("O_PATH", "O_NOFOLLOW", "O_DIRECTORY", "O_CLOEXEC")
+    ):
+        return "unavailable"
+    name = expected.aliases[-1][2] if expected.aliases else "python"
+    if PYTHON_BASENAME.fullmatch(name) is None:
+        return "stale"
+    try:
+        with _root(profile.prefix) as root, _dir(root, "bin") as bin_fd:
+            if _inspect_python_at(root, bin_fd) != expected:
+                return "stale"
+            fd = os.open(
+                name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=bin_fd,
+            )
+            try:
+                if FileIdentity.from_stat(os.fstat(fd)) != expected.target:
+                    return "stale"
+                if not revalidate_profile_python(profile, expected):
+                    return "stale"
+                if FileIdentity.from_stat(os.fstat(fd)) != expected.target:
+                    return "stale"
+                return "matched_metadata"
+            finally:
+                os.close(fd)
+    except FileNotFoundError:
+        return "stale"
+    except OSError:
+        return "unavailable"

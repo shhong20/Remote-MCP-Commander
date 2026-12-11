@@ -100,3 +100,19 @@ return bounded reason codes rather than configuration contents.
 These policy-only helpers do not create or consume an approval, dispatch a
 command, advertise an execution capability, or resolve a launch path.
 A successful check is necessary but not sufficient for future execution.
+
+## Retained metadata handle comparison (Linux)
+
+The local binding check opens the already observed target with O_PATH,
+O_NOFOLLOW and O_CLOEXEC, relative to the verified bin directory. It compares
+the handle metadata against the expected snapshot, rechecks the configured
+path while the handle is held, and compares the handle again. It returns
+matched_metadata, stale or unavailable and closes the non-inheritable
+descriptor on every exit. The tests use inert fixture files; no subprocess
+or interpreter is launched.
+
+This is a diagnostic primitive, not a secure launch engine. The descriptor is
+never exposed or retained after the call, and a match does not authorize
+execution or attest executable contents or runtime dependencies. A later
+path-based launch would still have a race. Platforms without O_PATH return
+unavailable rather than silently accepting a weaker binding check.
