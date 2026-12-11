@@ -9,9 +9,15 @@ import os
 import re
 import stat
 from dataclasses import dataclass
+from itertools import islice
 from typing import Literal
 
-from remote_mcp_commander.agent.development_inventory import _dir, _root
+from remote_mcp_commander.agent.development_inventory import (
+    MAX_METADATA_ENTRIES,
+    PYTEST_DIST,
+    _dir,
+    _root,
+)
 from remote_mcp_commander.agent.development_profiles import DevelopmentExecutionProfile
 
 MAX_ALIAS_HOPS = 8
@@ -26,6 +32,7 @@ class PythonFileSnapshot:
     size: int | None = None
     mtime_ns: int | None = None
     ctime_ns: int | None = None
+    python_minor: str | None = None
 
 
 def _trusted_metadata(info: os.stat_result) -> bool:
@@ -43,44 +50,126 @@ def inspect_profile_python(profile: DevelopmentExecutionProfile) -> PythonFileSn
         return PythonFileSnapshot("unavailable")
     try:
         with _root(profile.prefix) as root, _dir(root, "bin") as bin_fd:
-            if not all(_trusted_metadata(os.fstat(fd)) for fd in (root, bin_fd)):
-                return PythonFileSnapshot("unsafe")
-            name = "python"
-            visited: set[str] = set()
-            for _ in range(MAX_ALIAS_HOPS + 1):
-                if name in visited or PYTHON_BASENAME.fullmatch(name) is None:
-                    return PythonFileSnapshot("unsafe")
-                visited.add(name)
-                info = os.stat(name, dir_fd=bin_fd, follow_symlinks=False)
-                if stat.S_ISLNK(info.st_mode):
-                    if info.st_uid not in {0, os.geteuid()}:
-                        return PythonFileSnapshot("unsafe")
-                    name = os.readlink(name, dir_fd=bin_fd)
-                    continue
-                if not stat.S_ISREG(info.st_mode) or not _trusted_metadata(info):
-                    return PythonFileSnapshot("unsafe")
-                if not info.st_mode & stat.S_IXUSR or info.st_mode & (
-                    stat.S_ISUID | stat.S_ISGID
-                ):
-                    return PythonFileSnapshot("unsafe")
-                # O_PATH on Linux cannot open a substituted device or FIFO
-                # for I/O. Elsewhere use metadata only, never a read handle.
-                if hasattr(os, "O_PATH"):
-                    fd = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=bin_fd)
-                    try:
-                        actual = os.fstat(fd)
-                    finally:
-                        os.close(fd)
-                else:
-                    actual = os.stat(name, dir_fd=bin_fd, follow_symlinks=False)
-                if not stat.S_ISREG(actual.st_mode) or actual != info:
-                    return PythonFileSnapshot("unsafe")
-                return PythonFileSnapshot(
-                    "verified_metadata", actual.st_dev, actual.st_ino,
-                    actual.st_size, actual.st_mtime_ns, actual.st_ctime_ns,
-                )
-            return PythonFileSnapshot("unsafe")
+            return _inspect_python_at(root, bin_fd)
     except FileNotFoundError:
         return PythonFileSnapshot("missing")
     except OSError:
         return PythonFileSnapshot("unavailable")
+
+
+def _minor_from_basename(name: str) -> str | None:
+    match = re.fullmatch(r'python([0-9]{1,2}\.[0-9]{1,2})(?:\.[0-9]{1,2})?', name)
+    return match.group(1) if match else None
+
+
+def _inspect_python_at(root: int, bin_fd: int) -> PythonFileSnapshot:
+    if not all(_trusted_metadata(os.fstat(fd)) for fd in (root, bin_fd)):
+        return PythonFileSnapshot("unsafe")
+    name = "python"
+    visited: set[str] = set()
+    for _ in range(MAX_ALIAS_HOPS + 1):
+        if name in visited or PYTHON_BASENAME.fullmatch(name) is None:
+            return PythonFileSnapshot("unsafe")
+        visited.add(name)
+        info = os.stat(name, dir_fd=bin_fd, follow_symlinks=False)
+        if stat.S_ISLNK(info.st_mode):
+            if info.st_uid not in {0, os.geteuid()}:
+                return PythonFileSnapshot("unsafe")
+            name = os.readlink(name, dir_fd=bin_fd)
+            continue
+        if not stat.S_ISREG(info.st_mode) or not _trusted_metadata(info):
+            return PythonFileSnapshot("unsafe")
+        if not info.st_mode & stat.S_IXUSR or info.st_mode & (
+            stat.S_ISUID | stat.S_ISGID
+        ):
+            return PythonFileSnapshot("unsafe")
+        # O_PATH on Linux cannot open a substituted device or FIFO
+        # for I/O. Elsewhere use metadata only, never a read handle.
+        if hasattr(os, "O_PATH"):
+            fd = os.open(name, os.O_PATH | os.O_NOFOLLOW, dir_fd=bin_fd)
+            try:
+                actual = os.fstat(fd)
+            finally:
+                os.close(fd)
+        else:
+            actual = os.stat(name, dir_fd=bin_fd, follow_symlinks=False)
+        if not stat.S_ISREG(actual.st_mode) or actual != info:
+            return PythonFileSnapshot("unsafe")
+        return PythonFileSnapshot(
+            "verified_metadata", actual.st_dev, actual.st_ino,
+            actual.st_size, actual.st_mtime_ns, actual.st_ctime_ns,
+            python_minor=_minor_from_basename(name),
+        )
+    return PythonFileSnapshot("unsafe")
+
+
+@dataclass(frozen=True)
+class PytestMetadataSnapshot:
+    state: Literal[
+        "matched_metadata", "not_registered", "python_unverified",
+        "python_version_unknown", "missing", "ambiguous", "unsafe", "partial",
+    ]
+    python: PythonFileSnapshot | None = None
+    versions: tuple[str, ...] = ()
+
+
+def _pytest_at(root: int, python: PythonFileSnapshot) -> PytestMetadataSnapshot:
+    if python.state != "verified_metadata":
+        return PytestMetadataSnapshot("python_unverified", python)
+    if python.python_minor is None:
+        return PytestMetadataSnapshot("python_version_unknown", python)
+    try:
+        with (
+            _dir(root, "lib") as lib,
+            _dir(lib, "python" + python.python_minor) as pylib,
+            _dir(pylib, "site-packages") as site,
+        ):
+            if not all(_trusted_metadata(os.fstat(fd)) for fd in (lib, pylib, site)):
+                return PytestMetadataSnapshot("unsafe", python)
+            versions = set()
+            with os.scandir(site) as entries:
+                for i, entry in enumerate(islice(entries, MAX_METADATA_ENTRIES + 1)):
+                    if i == MAX_METADATA_ENTRIES:
+                        return PytestMetadataSnapshot("partial", python)
+                    match = PYTEST_DIST.fullmatch(entry.name)
+                    if not match:
+                        continue
+                    info = entry.stat(follow_symlinks=False)
+                    if not stat.S_ISDIR(info.st_mode) or not _trusted_metadata(info):
+                        return PytestMetadataSnapshot("unsafe", python)
+                    versions.add(match.group(1))
+                    if len(versions) > 1:
+                        return PytestMetadataSnapshot("ambiguous", python)
+            if not versions:
+                return PytestMetadataSnapshot("missing", python)
+            with _dir(site, "pytest") as pkg:
+                info = os.stat("__init__.py", dir_fd=pkg, follow_symlinks=False)
+                if not (
+                    _trusted_metadata(os.fstat(pkg)) and stat.S_ISREG(info.st_mode)
+                    and _trusted_metadata(info)
+                ):
+                    return PytestMetadataSnapshot("unsafe", python)
+            return PytestMetadataSnapshot("matched_metadata", python, tuple(sorted(versions)))
+    except FileNotFoundError:
+        return PytestMetadataSnapshot("missing", python)
+    except OSError:
+        return PytestMetadataSnapshot("unsafe", python)
+
+
+def inspect_profile_pytest(profile: DevelopmentExecutionProfile) -> PytestMetadataSnapshot:
+    """Associate metadata with a versioned interpreter basename, without importing it."""
+    if "pytest" not in profile.tools:
+        return PytestMetadataSnapshot("not_registered")
+    if os.name != "posix" or not all(
+        hasattr(os, name) for name in ("O_NOFOLLOW", "O_DIRECTORY")
+    ):
+        return PytestMetadataSnapshot("python_unverified")
+    try:
+        with _root(profile.prefix) as root, _dir(root, "bin") as bin_fd:
+            python = _inspect_python_at(root, bin_fd)
+            result = _pytest_at(root, python)
+            if _inspect_python_at(root, bin_fd) != python:
+                return PytestMetadataSnapshot("python_unverified")
+            return result
+    except OSError:
+        return PytestMetadataSnapshot("python_unverified")

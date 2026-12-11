@@ -46,3 +46,21 @@ inspection. It does not attest every ancestor's permissions, package content,
 or prevent a subsequent replacement. Before launch, a separate design must
 bind the verified identity to execution and recheck all applicable policies.
 No execution route or live registration is introduced by this change.
+
+## Pytest metadata association
+
+The local inspector associates pytest only with the versioned Python basename
+selected by the Python file inspector (for example python3.12). It examines
+the same prefix's lib/python3.12/site-packages directory, using descriptor-
+relative no-follow directory opens, trusted ownership and permissions, and
+the existing bounded metadata scan limit. It requires a single numeric
+pytest dist-info version and a regular pytest/__init__.py package marker.
+Unregistered tools, unknown Python basename versions, missing packages,
+conflicting versions, unsafe paths, and incomplete scans are distinguished.
+The Python metadata snapshot is checked again before returning the result.
+
+These are name and filesystem metadata checks, not verification of the
+interpreter's runtime version or proof of a working pytest installation.
+A plain unversioned interpreter is reported as unknown rather than guessed.
+Neither Python nor pytest is invoked or imported, and no entry point,
+execution route, or operational configuration is modified.
