@@ -1807,6 +1807,12 @@ class ProcessInfo(BaseModel):
     username: str | None = None
     status: str | None = None
     memory_rss: int | None = None
+    parent_pid: int | None = Field(default=None, ge=0)
+    thread_count: int | None = Field(default=None, ge=0)
+    memory_vms: int | None = Field(default=None, ge=0)
+    cpu_user_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    cpu_system_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    elapsed_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
 
 class ProcessInfoRequest(BaseModel):
