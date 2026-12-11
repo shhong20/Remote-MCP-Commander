@@ -9,6 +9,10 @@ import sqlite3
 import websockets
 
 from remote_mcp_commander import __version__
+from remote_mcp_commander.agent.accelerator_collectors import (
+    collect_nvidia_status,
+    collect_ollama_status,
+)
 from remote_mcp_commander.agent.archive_ops import create_archive, extract_archive, inspect_archive
 from remote_mcp_commander.agent.binary_ops import read_binary_file, write_binary_file
 from remote_mcp_commander.agent.capabilities import (
@@ -85,6 +89,8 @@ from remote_mcp_commander.config import Settings, get_settings
 from remote_mcp_commander.protocol import (
     PROTOCOL_MAX_SUPPORTED,
     PROTOCOL_MIN_SUPPORTED,
+    AcceleratorStatusRequest,
+    AcceleratorStatusResult,
     AgentHello,
     ArchiveCreateRequest,
     ArchiveExtractRequest,
@@ -334,6 +340,16 @@ async def agent_loop() -> None:
                             await websocket.send(
                                 PingResult(request_id=ping.request_id).model_dump_json()
                             )
+                            continue
+
+                        if message_type == "accelerator_status_request":
+                            request = AcceleratorStatusRequest.model_validate(payload)
+                            result = AcceleratorStatusResult(request_id=request.request_id)
+                            if request.include_ollama:
+                                result.ollama = await collect_ollama_status(settings)
+                            if request.include_nvidia:
+                                result.nvidia = await collect_nvidia_status(settings)
+                            await websocket.send(result.model_dump_json())
                             continue
 
                         if message_type == "system_health_request":

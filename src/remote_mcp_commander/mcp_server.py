@@ -22,6 +22,7 @@ from remote_mcp_commander.config import Settings, get_settings
 from remote_mcp_commander.gateway.client import GatewayAPIError, GatewayClient
 from remote_mcp_commander.oauth import OAuthTokenVerifier
 from remote_mcp_commander.protocol import (
+    AcceleratorStatusResult,
     AgentInfo,
     ArchiveCreateResult,
     ArchiveExtractResult,
@@ -537,6 +538,11 @@ def build_mcp(settings: Settings) -> MCPServer:
     async def ping_device(agent_id: str) -> PingResponse:
         """Measure an actual gateway-to-agent round trip for a connected device."""
         return await GatewayClient(settings).ping_device(agent_id)
+
+    @server.tool()
+    async def accelerator_status(agent_id: str) -> AcceleratorStatusResult:
+        """Read opt-in Ollama inventory and NVIDIA memory status; no model or GPU changes."""
+        return await GatewayClient(settings).accelerator_status(agent_id)
 
     @server.tool()
     async def system_health(agent_id: str) -> SystemHealthResult:

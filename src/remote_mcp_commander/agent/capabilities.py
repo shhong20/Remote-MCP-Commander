@@ -120,6 +120,12 @@ def _resolve_configured_command(name: str, settings: Settings) -> str | None:
 
 def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
     capabilities = set(BASE_CAPABILITIES)
+    if settings.personal_mode:
+        if settings.ollama_status_enabled:
+            capabilities.add("diagnostics.ollama_status")
+        if settings.nvidia_status_enabled and "nvidia-smi" in settings.executable_allowlist:
+            capabilities.add("diagnostics.nvidia_status")
+
 
     adapter = native_adapter()
     systemctl = (

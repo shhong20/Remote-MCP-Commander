@@ -6,6 +6,7 @@ import httpx
 
 from remote_mcp_commander.config import Settings
 from remote_mcp_commander.protocol import (
+    AcceleratorStatusResult,
     AgentInfo,
     AgentList,
     ArchiveCreateBody,
@@ -201,6 +202,12 @@ class GatewayClient:
     async def ping_device(self, agent_id: str) -> PingResponse:
         payload = await self._request("POST", f"/api/v1/agents/{agent_id}/ping")
         return PingResponse.model_validate(payload)
+
+    async def accelerator_status(self, agent_id: str) -> AcceleratorStatusResult:
+        payload = await self._request(
+            "POST", f"/api/v1/agents/{agent_id}/diagnostics/accelerators",
+        )
+        return AcceleratorStatusResult.model_validate(payload)
 
     async def system_health(self, agent_id: str) -> SystemHealthResult:
         payload = await self._request(

@@ -5,6 +5,8 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, model_validator
 
+from remote_mcp_commander.agent.accelerator_reports import NvidiaStatus, OllamaStatus
+
 PROTOCOL_MIN_SUPPORTED = 1
 PROTOCOL_MAX_SUPPORTED = 1
 
@@ -1924,6 +1926,20 @@ class ServiceStatusResult(BaseModel):
 
 class ServiceStatusBody(BaseModel):
     unit: str = Field(min_length=1, max_length=256)
+
+
+class AcceleratorStatusRequest(BaseModel):
+    type: Literal["accelerator_status_request"] = "accelerator_status_request"
+    request_id: str
+    include_ollama: bool = False
+    include_nvidia: bool = False
+
+
+class AcceleratorStatusResult(BaseModel):
+    type: Literal["accelerator_status_result"] = "accelerator_status_result"
+    request_id: str
+    ollama: OllamaStatus | None = None
+    nvidia: NvidiaStatus | None = None
 
 
 class SystemHealthRequest(BaseModel):

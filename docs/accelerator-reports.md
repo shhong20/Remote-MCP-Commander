@@ -1,7 +1,7 @@
 # Read-only accelerator status reports
 
 The accelerator report parser normalizes already-authorized status data.
-It is a pure parser, not an Agent/Gateway execution endpoint or a collector.
+The parser is pure; a separate opt-in collector and endpoint provide status.
 It does not run Ollama, submit inference, load or unload a model, start a
 service, issue a GPU command, or connect to a network endpoint.
 
@@ -26,7 +26,25 @@ No process arguments, usernames or model contents are retained.
 
 ## Integration boundary
 
-A subsequent read-only collector must preserve the existing operator
-authorization, use a bounded fixed status-query surface, and keep unavailable,
-empty and malformed responses distinct. Collection is not implemented here.
+The MCP tool `accelerator_status(agent_id)` requests status only.
+The Gateway requires its existing control-token authentication, Personal mode,
+an explicit agent ID in `COMMANDER_ACCELERATOR_STATUS_AGENT_IDS_JSON`, and
+the corresponding operator opt-in on both Gateway and Agent:
+`COMMANDER_OLLAMA_STATUS_ENABLED` and `COMMANDER_NVIDIA_STATUS_ENABLED`.
+All default to disabled (or an empty allowlist). Old Agents without the
+advertised diagnostic capability are not queried.
+
+The Ollama collector only issues GET requests to the three status endpoints
+at the fixed loopback origin 127.0.0.1:11434. Redirects, proxy environment
+settings, caller-provided URLs, and inference endpoints are not used.
+NVIDIA collection invokes only two fixed query argument lists through the
+existing executor, with the existing Gateway and Agent executable policies.
+Each query has a bounded response and a three-second timeout. There is no
+arbitrary command parameter and no new generic execution profile.
+
+A null subsection means not enabled or unsupported; an unavailable report
+means a status query failed. Installed model sizes and aggregate VRAM do
+not identify the exact GPU allocation of each model. GPU process reports
+cover compute processes, not necessarily every source of GPU memory usage.
+The mocked integration tests do not certify live driver/API availability.
 No new execution profiles or privileges are granted by this change.

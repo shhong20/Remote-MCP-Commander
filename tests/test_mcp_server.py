@@ -55,6 +55,7 @@ async def test_mcp_exposes_minimal_remote_tools() -> None:
         "get_usage_stats",
         "ping_device",
         "system_health",
+        "accelerator_status",
         "lookup_port",
         "service_logs",
         "git_status",
@@ -508,6 +509,7 @@ async def test_diagnostic_tools_use_structured_contracts() -> None:
 
     tools = {tool.name: tool for tool in result.tools}
     assert set(tools["system_health"].input_schema["required"]) == {"agent_id"}
+    assert set(tools["accelerator_status"].input_schema["properties"]) == {"agent_id"}
     assert set(tools["lookup_port"].input_schema["required"]) == {"agent_id", "port"}
     assert set(tools["process_info"].input_schema["required"]) == {"agent_id", "pid"}
     assert set(tools["service_logs"].input_schema["required"]) == {"agent_id", "unit"}
