@@ -357,8 +357,17 @@ async def test_execute_schema_requires_structured_argv() -> None:
         tool for tool in result.tools if tool.name == "get_recent_activity"
     ).input_schema
     assert activity_schema["properties"]["limit"]["default"] == 50
-    assert "event" not in activity_schema.get("required", [])
-    assert "agent_id" not in activity_schema.get("required", [])
+    assert activity_schema["properties"]["limit"]["minimum"] == 1
+    assert activity_schema["properties"]["limit"]["maximum"] == 200
+    for name in ("event", "agent_id"):
+        assert name not in activity_schema.get("required", [])
+        prop = activity_schema["properties"][name]
+        assert prop["default"] is None
+        assert any(
+            variant.get("type") == "string" and variant.get("maxLength") == 128
+            for variant in prop["anyOf"]
+        )
+        assert any(variant.get("type") == "null" for variant in prop["anyOf"])
 
     usage_schema = next(
         tool for tool in result.tools if tool.name == "get_usage_stats"
@@ -619,6 +628,39 @@ async def test_list_commands_schema_requires_only_agent_id() -> None:
         result = await client.list_tools()
     tool = next(item for item in result.tools if item.name == "list_commands")
     assert set(tool.input_schema["required"]) == {"agent_id"}
+
+
+@pytest.mark.asyncio
+async def test_execute_tool_error_preserves_gateway_request_id(monkeypatch) -> None:
+    request_id = "0123456789abcdef0123456789abcdef"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/v1/agents/server-01/execute"
+        return httpx.Response(
+            403,
+            json={"detail": "policy denied"},
+            headers={"X-Commander-Request-ID": request_id},
+        )
+
+    original_init = GatewayClient.__init__
+
+    def client_init(self, settings, **kwargs):
+        original_init(self, settings, transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(GatewayClient, "__init__", client_init)
+    async with Client(build_mcp(make_settings())) as client:
+        result = await client.call_tool(
+            "execute", {"agent_id": "server-01", "argv": ["echo", "fixture"]},
+        )
+    assert not result.is_error
+    failure = CommandResult.model_validate(result.structured_content)
+    assert failure.request_id == request_id
+    assert failure.gateway_request_id == request_id
+    assert failure.gateway_status_code == 403
+    assert failure.rejected
+    assert failure.error_code == "gateway_policy_denied"
+    assert not failure.execution_outcome_unknown
+    assert failure.returncode is None
 
 
 @pytest.mark.asyncio
@@ -1237,3 +1279,29 @@ async def test_windows_directory_plan_tool_has_no_execution_arguments() -> None:
     schema = schemas["plan_windows_directory"]
     assert set(schema["properties"]) == {"agent_id", "operation", "path", "destination"}
     assert set(schema["required"]) == {"agent_id", "operation", "path"}
+
+
+@pytest.mark.asyncio
+async def test_batch_error_preserves_gateway_correlation(monkeypatch) -> None:
+    request_id = "a" * 32
+
+    async def fake_execute(self, agent_id, argv, **kwargs):
+        if argv[0] == "echo":
+            raise GatewayAPIError(403, "fixture", request_id=request_id)
+        raise httpx.ConnectError("private-fixture")
+
+    monkeypatch.setattr(GatewayClient, "execute", fake_execute)
+    result = await execute_many_commands(
+        make_settings(), "server-01",
+        [BatchCommandSpec(argv=["echo"]), BatchCommandSpec(argv=["hostname"])],
+        max_concurrency=2,
+    )
+    first, second = result.results
+    assert first.failure is not None
+    assert first.failure.request_id == first.failure.gateway_request_id == request_id
+    assert first.failure.rejected
+    assert second.failure is not None
+    assert second.failure.gateway_request_id is None
+    assert second.failure.execution_outcome_unknown
+    assert second.failure.request_id != request_id
+    assert "private-fixture" not in str(second)

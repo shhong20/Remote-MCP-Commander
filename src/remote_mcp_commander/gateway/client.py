@@ -116,8 +116,14 @@ from remote_mcp_commander.protocol import (
 
 
 class GatewayAPIError(RuntimeError):
-    def __init__(self, status_code: int, detail: str) -> None:
-        super().__init__(f"gateway request failed ({status_code}): {detail}")
+    def __init__(
+        self, status_code: int, detail: str, *, request_id: str | None = None,
+    ) -> None:
+        self.request_id = (
+            request_id if request_id and re.fullmatch(r"[0-9a-f]{32}", request_id) else None
+        )
+        suffix = f" [request_id={self.request_id}]" if self.request_id else ""
+        super().__init__(f"gateway request failed ({status_code}): {detail}{suffix}")
         self.status_code = status_code
         self.detail = detail
 
@@ -156,7 +162,10 @@ class GatewayClient:
                 detail = str(payload.get("detail", "gateway error"))
             except (ValueError, AttributeError):
                 detail = "gateway error"
-            raise GatewayAPIError(response.status_code, detail)
+            raise GatewayAPIError(
+                response.status_code, detail,
+                request_id=response.headers.get("X-Commander-Request-ID"),
+            )
         return response.json()
 
     async def list_devices(self) -> AgentList:
