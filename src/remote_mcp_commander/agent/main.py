@@ -1191,7 +1191,9 @@ async def agent_loop() -> None:
 
                         if message_type == "command_discovery_request":
                             request = CommandDiscoveryRequest.model_validate(payload)
-                            result = discover_commands(settings, request.request_id)
+                            result = await asyncio.to_thread(
+                                discover_commands, settings, request.request_id
+                            )
                             await websocket.send(result.model_dump_json())
                             continue
 

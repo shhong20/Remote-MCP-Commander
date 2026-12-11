@@ -4,6 +4,7 @@ import os
 import shutil
 from pathlib import Path
 
+from remote_mcp_commander.agent.development_inventory import discover_development_inventory
 from remote_mcp_commander.agent.diagnostics import TRUSTED_SYSTEM_PATH
 from remote_mcp_commander.agent.git_ops import TRUSTED_GIT_PATH
 from remote_mcp_commander.agent.native_commands import WINDOWS_STDIN_PROFILE
@@ -352,6 +353,7 @@ def discover_commands(settings: Settings, request_id: str) -> CommandDiscoveryRe
         generic_available=generic_available,
         generic_unavailable=generic_unavailable,
         generic_diagnostics=diagnostics,
+        development_inventory=discover_development_inventory(settings),
         pty_available=pty_available,
         pty_unavailable=pty_unavailable,
     )

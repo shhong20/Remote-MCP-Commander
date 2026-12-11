@@ -25,6 +25,21 @@ CommandProfileState = Literal[
 ]
 
 
+class DevelopmentEnvironment(BaseModel):
+    root_index: int = Field(ge=0, lt=8)
+    name: str = Field(max_length=80)
+    kind: Literal["conda", "venv"]
+    python_metadata_versions: list[str] = Field(default_factory=list, max_length=8)
+    pytest_metadata_versions: list[str] = Field(default_factory=list, max_length=8)
+
+
+class DevelopmentInventory(BaseModel):
+    state: Literal["disabled", "invalid_configuration", "complete", "partial"]
+    environments: list[DevelopmentEnvironment] = Field(default_factory=list, max_length=32)
+    truncated: bool = False
+    unreadable_count: int = Field(default=0, ge=0)
+
+
 class CommandDiscoveryRequest(BaseModel):
     type: Literal["command_discovery_request"] = "command_discovery_request"
     request_id: str
@@ -37,6 +52,7 @@ class CommandDiscoveryResult(BaseModel):
     generic_available: list[str] = Field(default_factory=list)
     generic_unavailable: list[str] = Field(default_factory=list)
     generic_diagnostics: dict[str, CommandProfileState] = Field(default_factory=dict)
+    development_inventory: DevelopmentInventory | None = None
     pty_available: list[str] = Field(default_factory=list)
     pty_unavailable: list[str] = Field(default_factory=list)
 
@@ -2272,6 +2288,7 @@ class RuntimeConfigResult(BaseModel):
     generic_available: list[str] = Field(default_factory=list)
     generic_unavailable: list[str] = Field(default_factory=list)
     generic_diagnostics: dict[str, CommandProfileState] = Field(default_factory=dict)
+    development_inventory: DevelopmentInventory | None = None
     pty_available: list[str] = Field(default_factory=list)
     pty_unavailable: list[str] = Field(default_factory=list)
 

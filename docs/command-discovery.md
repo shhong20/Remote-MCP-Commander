@@ -33,3 +33,30 @@ policy rejection, operator allowlist rejection, unresolved profiles, invalid
 execution context, launch failure and timeouts. Existing error text and
 rejection semantics remain intact. Gateway transport errors are separate;
 this field does not classify them or grant new execution permissions.
+
+
+## Optional POSIX development environment inventory
+
+The operator may configure `COMMANDER_DEVELOPMENT_ENVIRONMENT_ROOTS_JSON`
+with an array of absolute local Conda prefixes or individual venv directories.
+Each must be within an explicit `COMMANDER_ALLOWED_ROOTS_JSON` entry; the
+implicit Personal-mode home root is not sufficient. Defaults are disabled.
+No settings are changed by a discovery request.
+
+The inventory is enabled only on Personal-mode POSIX agents supporting
+directory descriptors and no-follow opens. It inspects at most 8 configured
+roots, 32 candidate environments and 512 entries per directory. It examines
+a Conda prefix and immediate children of its envs directory. An explicit
+venv is recognized by its regular pyvenv.cfg marker. Symlinks are not
+followed, and package contents, environment files and executables are not
+opened. A partial result indicates skipped/unreadable or capped enumeration.
+
+Results contain root indices, bounded environment names, environment type,
+and Python/pytest version hints from Conda package metadata filenames only.
+These are inventory hints, not proof of working interpreters or installed
+pip packages. Venv package/version inspection is not yet supported.
+Absolute paths, PATH values and configuration contents are omitted.
+
+Inventory never registers a command, runs a Python interpreter, invokes
+Conda, alters PATH or overrides any execution or approval policy. Windows
+inventory is intentionally disabled pending a native verified implementation.

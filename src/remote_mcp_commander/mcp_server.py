@@ -499,6 +499,7 @@ def build_mcp(settings: Settings) -> MCPServer:
             generic_available=commands.generic_available,
             generic_unavailable=commands.generic_unavailable,
             generic_diagnostics=commands.generic_diagnostics,
+            development_inventory=commands.development_inventory,
             pty_available=commands.pty_available,
             pty_unavailable=commands.pty_unavailable,
         )

@@ -85,6 +85,7 @@ class Settings(BaseSettings):
     pty_max_active: int = Field(default=1, ge=1, le=4)
     pty_input_max_bytes: int = Field(default=16_384, ge=1, le=65_536)
     allowed_roots_json: str = "[]"
+    development_environment_roots_json: str = "[]"
     file_max_bytes: int = Field(default=1_048_576, ge=1, le=1_048_576)
     transfer_max_bytes: int = Field(default=268_435_456, ge=1_048_576, le=1_073_741_824)
     transfer_session_ttl_s: int = Field(default=900, ge=60, le=3600)
