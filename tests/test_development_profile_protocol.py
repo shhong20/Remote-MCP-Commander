@@ -137,3 +137,30 @@ async def test_revocation_while_request_pending(monkeypatch):
         )
     assert error.value.status_code == 403
     assert connection.pending == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", [OSError("private-path"), RuntimeError("private-detail")])
+async def test_required_audit_failure_returns_safe_error(monkeypatch, failure):
+    class Peer:
+        async def send_text(self, raw):
+            payload = json.loads(raw)
+            payload["type"] = "profile_readiness_result"
+            payload.update(state="metadata_ready", snapshot_sha256="a" * 64)
+            reply = ProfileReadinessResult(**payload)
+            connection.pending[reply.request_id].set_result(reply)
+
+    def fail_audit(*args, **kwargs):
+        raise failure
+
+    connection = gateway.AgentConnection(websocket=Peer())
+    connection.capabilities = ["diagnostics.profile_readiness"]
+    monkeypatch.setitem(gateway.connections, "fixture", connection)
+    monkeypatch.setattr(gateway, "audit_required", fail_audit)
+    with pytest.raises(HTTPException) as error:
+        await gateway.get_profile_readiness(
+            "fixture", ProfileReadinessBody(profile_id="research", tool="python"), settings(),
+        )
+    assert error.value.status_code == 503
+    assert error.value.detail == "profile readiness audit unavailable"
+    assert connection.pending == {}

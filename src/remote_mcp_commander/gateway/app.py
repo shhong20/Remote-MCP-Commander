@@ -1805,11 +1805,16 @@ async def get_profile_readiness(
             settings, agent_id, body.profile_id, body.tool,
         ) is not None:
             raise HTTPException(status_code=403, detail="profile readiness not authorized")
-        audit_required(
-            "profile_readiness_checked", agent_id=agent_id,
-            profile_id=body.profile_id, tool=body.tool, state=reply.state,
-            python_lookup=reply.python_lookup,
-        )
+        try:
+            audit_required(
+                "profile_readiness_checked", agent_id=agent_id,
+                profile_id=body.profile_id, tool=body.tool, state=reply.state,
+                python_lookup=reply.python_lookup,
+            )
+        except (OSError, RuntimeError) as exc:
+            raise HTTPException(
+                status_code=503, detail="profile readiness audit unavailable",
+            ) from exc
         return reply
     except TimeoutError as exc:
         raise HTTPException(status_code=504, detail="profile readiness timed out") from exc
