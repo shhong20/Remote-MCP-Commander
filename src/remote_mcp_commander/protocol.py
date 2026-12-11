@@ -131,6 +131,7 @@ class CommandResult(BaseModel):
     error_detail_code: CommandErrorDetailCode | None = None
     error_source: Literal["gateway", "transport"] | None = None
     gateway_status_code: int | None = Field(default=None, ge=100, le=599)
+    gateway_request_id: str | None = Field(default=None, pattern=r"^[0-9a-f]{32}$")
     execution_outcome_unknown: bool = False
 
 

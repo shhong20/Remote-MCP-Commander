@@ -901,18 +901,32 @@ async def discover_agent_commands(
     dependencies=[Depends(require_control_token)],
 )
 async def execute(agent_id: str, body: ExecuteBody, settings: SettingsDep) -> CommandResult:
-    connection = connections.get(agent_id)
-    if connection is None:
-        raise HTTPException(status_code=404, detail="agent not connected")
-
-    enforce_agent_policy(agent_id, body.argv, settings)
-    if body.cwd is not None:
-        require_agent_capability(connection, "command.cwd")
-    if body.env:
-        require_agent_capability(connection, "command.env")
-    if body.timeout_s is not None:
-        require_agent_capability(connection, "command.timeout")
     request_id = uuid.uuid4().hex
+    stage = "agent_connection"
+    try:
+        connection = connections.get(agent_id)
+        if connection is None:
+            raise HTTPException(status_code=404, detail="agent not connected")
+
+        stage = "command_policy"
+        enforce_agent_policy(agent_id, body.argv, settings)
+        stage = "agent_capability"
+        if body.cwd is not None:
+            require_agent_capability(connection, "command.cwd")
+        if body.env:
+            require_agent_capability(connection, "command.env")
+        if body.timeout_s is not None:
+            require_agent_capability(connection, "command.timeout")
+    except HTTPException as exc:
+        audit(
+            "command_preflight_failed",
+            agent_id=agent_id,
+            request_id=request_id,
+            stage=stage,
+            status_code=exc.status_code,
+        )
+        exc.headers = {**(exc.headers or {}), "X-Commander-Request-ID": request_id}
+        raise
     future = pending_request(connection, request_id)
     audit(
         "command_requested",

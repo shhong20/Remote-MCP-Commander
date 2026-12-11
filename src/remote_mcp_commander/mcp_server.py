@@ -162,8 +162,10 @@ def command_gateway_failure(exc: Exception) -> CommandResult:
     else:
         code, message = "gateway_response_invalid", "gateway returned an invalid response"
     rejected = status_code in {401, 403, 404, 409, 422}
+    gateway_request_id = exc.request_id if isinstance(exc, GatewayAPIError) else None
     return CommandResult(
-        request_id=uuid.uuid4().hex,
+        request_id=gateway_request_id or uuid.uuid4().hex,
+        gateway_request_id=gateway_request_id,
         rejected=rejected,
         error=message,
         error_code=code,
@@ -561,11 +563,11 @@ def build_mcp(settings: Settings) -> MCPServer:
 
     @server.tool()
     async def get_recent_activity(
-        limit: int = 50,
-        event: str | None = None,
-        agent_id: str | None = None,
+        limit: Annotated[int, Field(ge=1, le=200)] = 50,
+        event: Annotated[str | None, Field(max_length=128)] = None,
+        agent_id: Annotated[str | None, Field(max_length=128)] = None,
     ) -> AuditQueryResult:
-        """Return bounded, redacted recent audit activity from the Gateway."""
+        """Return 1–200 bounded, redacted recent audit records from the Gateway."""
         return await GatewayClient(settings).list_audit_records(
             limit=limit, event=event, agent_id=agent_id
         )
