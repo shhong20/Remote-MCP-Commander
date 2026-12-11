@@ -21,6 +21,25 @@ def test_native_options_do_not_expand_windows_permissions(monkeypatch) -> None:
     assert native_commands.validate_native_options(["whoami"], cwd=None, env={"X": "1"})
 
 
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["hostname"],
+        ["whoami"],
+        ["windows-powershell", "engine-version"],
+        ["windows-powershell", "os-bitness"],
+        ["windows-stdin-echo"],
+        *[[name] for name in native_commands.VERSION_PROFILES],
+    ],
+)
+def test_windows_existing_profiles_reject_custom_launch_context(argv, monkeypatch) -> None:
+    monkeypatch.setattr(native_commands, "is_windows", lambda: True)
+    assert native_commands.validate_native_options(argv, cwd=None, env=None) is None
+    for cwd in ("C:/workspace", "C:/Windows/System32", ".", "C:/"):
+        assert native_commands.validate_native_options(argv, cwd=cwd, env=None)
+    assert native_commands.validate_native_options(argv, cwd=None, env={"X": "1"})
+
+
 @pytest.mark.asyncio
 async def test_native_hostname_one_shot() -> None:
     result = await execute_argv(

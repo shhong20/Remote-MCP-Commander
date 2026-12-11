@@ -10,9 +10,22 @@ Capabilities are derived locally when the Agent connection starts.
 
 Always-available application paths include device ping, system health, TCP port lookup, process listing, and process termination. They still run with the Agent OS user's normal permissions.
 
-`service.status` and `service.action` are advertised only when `systemctl` is available in the trusted system path. `service.logs` requires `journalctl`.
+Linux systemd status/action and logs require the respective trusted system
+executables. Windows SCM status/list, configuration and control have separate
+personal-mode opt-ins; control also needs a configured service allowlist.
+macOS launchd status/list/configuration/control use separate capabilities and
+local opt-ins; control additionally requires a non-root agent and configured
+services. Neither native Windows nor macOS currently advertises service.logs.
 
-Filesystem read/write/discovery capabilities require at least one configured allowed root. `git.status` additionally requires Git in the trusted path.
+POSIX filesystem capabilities require configured allowed roots; mutation and
+archive creation/extraction additionally require personal mode. Git status
+requires Git in the trusted path. Windows instead exposes opt-in verified
+read/discovery/download operations and separately gated approved create-only
+upload and preparation/intent operations. Preparation and intent recording
+do not execute a replacement or directory mutation. POSIX filesystem write,
+archive, Git status and document-edit capabilities are not advertised on Windows.
+PDF rendering/rewrite depend on the configured code's fixed native executable
+locations.
 
 Safe command execution/session capabilities require at least one configured safe-profile executable to resolve through the fixed trusted command path.
 
@@ -22,6 +35,12 @@ A capability means the Agent can expose that operation path. It is not a promise
 
 Gateway policy remains authoritative in addition to Agent capability advertisement. Capability discovery never bypasses command allowlists, allowed roots, enrollment authentication, or external mutation approvals.
 
-`command.pty` is advertised only on POSIX when at least one executable in the dedicated PTY Agent allowlist resolves through the fixed trusted path. It does not imply that Gateway PTY policy or an external start approval exists.
+POSIX `command.pty` requires a resolvable executable in the dedicated PTY
+allowlist. Windows may advertise `command.pty` and
+`command.pty_windows_fixed` only for available, explicitly allowed fixed
+ConPTY command types in personal mode with native ConPTY enabled. Neither
+advertisement implies that Gateway policy or external start approval exists.
+Windows native commands and ConPTY reject custom cwd and nonempty environment
+overrides. See [Working directory support](working-directory.md).
 
 Older Agents that omit the field remain compatible and appear with an empty capability list. This allows rolling upgrades without changing the existing WebSocket protocol all at once.
