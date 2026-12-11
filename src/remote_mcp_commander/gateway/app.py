@@ -71,6 +71,7 @@ from remote_mcp_commander.protocol import (
     AgentList,
     ApprovalCreateBody,
     ApprovalTicket,
+    ApprovedTextCreateBody,
     ArchiveCreateBody,
     ArchiveCreateRequest,
     ArchiveCreateResult,
@@ -2962,7 +2963,7 @@ async def start_upload_transfer(
         reply = await asyncio.wait_for(
             future, timeout=settings.transfer_request_timeout_s
         )
-        if not isinstance(reply, UploadStartResult):
+        if not isinstance(reply, UploadStartResult) or reply.session_id != session_id:
             raise HTTPException(status_code=502, detail="unexpected agent response")
         audit(
             "file_upload_started",
@@ -3071,6 +3072,94 @@ async def finish_upload_transfer(
         raise HTTPException(status_code=503, detail="agent disconnected") from exc
     finally:
         connection.pending.pop(request_id, None)
+
+
+@app.post(
+    "/api/v1/agents/{agent_id}/files/create-approved-text",
+    dependencies=[Depends(require_control_token)],
+)
+async def create_approved_text_file(
+    agent_id: str, body: ApprovedTextCreateBody, settings: SettingsDep,
+) -> UploadFinishResult:
+    """Compose the existing approved create-only transfer, never a legacy upload."""
+    connection = connections.get(agent_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="agent not connected")
+    require_agent_capability(connection, "file.transfer_upload_approved_create")
+    try:
+        data = body.content.encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise HTTPException(status_code=422, detail="invalid UTF-8 text") from exc
+    if len(data) > 262_144:
+        raise HTTPException(status_code=422, detail="text exceeds 256 KiB UTF-8 limit")
+    digest = hashlib.sha256(data).hexdigest()
+    started = await start_upload_transfer(
+        agent_id, UploadStartBody(
+            path=body.path, size=len(data), sha256=digest,
+            approval_id=body.approval_id, approval_secret=body.approval_secret,
+        ), settings,
+    )
+    if started.rejected:
+        return UploadFinishResult(
+            request_id=started.request_id, session_id=started.session_id,
+            rejected=True, error=started.error or "approved create start rejected",
+        )
+    sid = started.session_id
+    finish_attempted = False
+
+    def require_same_connection() -> None:
+        if connections.get(agent_id) is not connection:
+            raise HTTPException(
+                status_code=503, detail="agent connection changed; no create retry",
+            )
+
+    try:
+        require_same_connection()
+        if (
+            started.size != len(data) or started.sha256 != digest
+            or started.received != 0 or started.chunk_size < len(data)
+        ):
+            raise HTTPException(status_code=502, detail="unexpected create start response")
+        if data:
+            chunk = await upload_transfer_chunk(
+                agent_id, sid, UploadChunkBody(
+                    offset=0, data_base64=base64.b64encode(data).decode("ascii"),
+                ), settings,
+            )
+            if (
+                chunk.rejected or chunk.session_id != sid or chunk.offset != 0
+                or chunk.received != len(data) or chunk.bytes_accepted != len(data)
+                or not chunk.complete
+            ):
+                raise HTTPException(status_code=409, detail="approved create chunk not accepted")
+        require_same_connection()
+        finish_attempted = True
+        try:
+            result = await finish_upload_transfer(agent_id, sid, settings)
+        except HTTPException as exc:
+            raise HTTPException(
+                status_code=exc.status_code,
+                detail=f"create finish not confirmed; inspect target and session {sid}",
+            ) from exc
+        if result.session_id != sid or (
+            result.committed and (
+                result.rejected or result.size != len(data) or result.sha256 != digest
+            )
+        ):
+            raise HTTPException(
+                status_code=502,
+                detail=f"unexpected create finish; inspect target and session {sid}",
+            )
+        return result
+    finally:
+        # Before finish only: abandon a known stage, without retrying any write.
+        # After a finish attempt the outcome may be uncertain; reconcile read-only.
+        if not finish_attempted and connections.get(agent_id) is connection:
+            try:
+                await close_transfer(agent_id, sid, settings)
+            except Exception:
+                # Existing transfer expiry/disconnect cleanup remains in force.
+                pass
 
 
 @app.post(

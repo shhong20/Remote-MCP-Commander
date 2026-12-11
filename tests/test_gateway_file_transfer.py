@@ -499,3 +499,139 @@ async def test_windows_directory_intent_gateway_requires_one_use_approval(monkey
         assert exc.value.status_code == 403 and len(socket.payloads) == 1
     finally:
         gateway.connections.pop("server-01", None)
+
+
+class ApprovedTextSocket(FakeTransferWebSocket):
+    def __init__(self, *, reject_chunk=False, fail_finish=False):
+        super().__init__()
+        self.reject_chunk = reject_chunk
+        self.fail_finish = fail_finish
+
+    async def send_text(self, raw):
+        import base64
+
+        payload = json.loads(raw)
+        kind = payload["type"]
+        if kind == "upload_start_request":
+            return await super().send_text(raw)
+        self.payloads.append(payload)
+        request_id = payload["request_id"]
+        session_id = payload["session_id"]
+        start = self.payloads[0]
+        if kind == "upload_chunk_request":
+            count = len(base64.b64decode(payload["data_base64"]))
+            result = UploadChunkResult(
+                request_id=request_id, session_id=session_id,
+                bytes_accepted=count, received=count, complete=True,
+                rejected=self.reject_chunk,
+            )
+        elif kind == "upload_finish_request":
+            if self.fail_finish:
+                raise ConnectionError("fixture disconnect")
+            result = UploadFinishResult(
+                request_id=request_id, session_id=session_id,
+                path=start["path"], size=start["size"], sha256=start["sha256"],
+                committed=True,
+            )
+        elif kind == "transfer_close_request":
+            result = TransferCloseResult(
+                request_id=request_id, session_id=session_id, kind="upload", closed=True,
+            )
+        else:
+            raise AssertionError(kind)
+        gateway.connections["server-01"].pending[request_id].set_result(result)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("content", ["한글\r\n", ""])
+async def test_approved_text_create_composes_existing_transfer(monkeypatch, content):
+    import hashlib
+
+    from remote_mcp_commander.gateway.approvals import ApprovalStore, upload_create_approval_target
+    from remote_mcp_commander.protocol import ApprovedTextCreateBody
+
+    store = ApprovalStore()
+    monkeypatch.setattr(gateway, "approval_store", lambda: store)
+    records = []
+    monkeypatch.setattr(gateway, "audit", lambda event, **kw: records.append(kw))
+    monkeypatch.setattr(gateway, "audit_required", lambda event, **kw: records.append(kw))
+    ws = ApprovedTextSocket()
+    install_connection(ws)
+    path = r"C:\Workspace\new.txt"
+    data = content.encode()
+    digest = hashlib.sha256(data).hexdigest()
+    grant, secret = await store.issue(
+        agent_id="server-01", operation="file.upload.create",
+        target=upload_create_approval_target(path, len(data), digest), ttl_s=60,
+    )
+    body = ApprovedTextCreateBody(
+        path=path, content=content, approval_id=grant.approval_id, approval_secret=secret,
+    )
+    try:
+        with pytest.raises(HTTPException) as denied:
+            await gateway.create_approved_text_file("server-01", body, make_settings())
+        assert denied.value.status_code == 409 and not ws.payloads
+        gateway.connections["server-01"].capabilities = ["file.transfer_upload_approved_create"]
+        for update, code in (({"content": content + "x"}, 403), ({"content": "가" * 90000}, 422)):
+            with pytest.raises(HTTPException) as denied:
+                await gateway.create_approved_text_file(
+                    "server-01", body.model_copy(update=update), make_settings(),
+                )
+            assert denied.value.status_code == code
+        assert not ws.payloads
+        result = await gateway.create_approved_text_file("server-01", body, make_settings())
+        assert result.committed and result.sha256 == digest and result.size == len(data)
+        expected = ["upload_start_request"]
+        if data:
+            expected.append("upload_chunk_request")
+        assert [item["type"] for item in ws.payloads] == expected + ["upload_finish_request"]
+        assert ws.payloads[0]["approved_create"] is True
+        assert not any("approval_secret" in item for item in ws.payloads + records)
+        assert not any("content" in item or "data_base64" in item for item in records)
+        with pytest.raises(HTTPException) as replay:
+            await gateway.create_approved_text_file("server-01", body, make_settings())
+        assert replay.value.status_code == 403
+    finally:
+        gateway.connections.pop("server-01", None)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["chunk", "finish"])
+async def test_approved_text_create_never_retries_and_only_abandons_before_finish(
+    monkeypatch, stage,
+):
+    import hashlib
+
+    from remote_mcp_commander.gateway.approvals import ApprovalStore, upload_create_approval_target
+    from remote_mcp_commander.protocol import ApprovedTextCreateBody
+
+    store = ApprovalStore()
+    monkeypatch.setattr(gateway, "approval_store", lambda: store)
+    monkeypatch.setattr(gateway, "audit", lambda *args, **kwargs: None)
+    monkeypatch.setattr(gateway, "audit_required", lambda *args, **kwargs: None)
+    ws = ApprovedTextSocket(reject_chunk=stage == "chunk", fail_finish=stage == "finish")
+    install_connection(ws)
+    gateway.connections["server-01"].capabilities = ["file.transfer_upload_approved_create"]
+    path = r"C:\Workspace\new.txt"
+    grant, secret = await store.issue(
+        agent_id="server-01", operation="file.upload.create",
+        target=upload_create_approval_target(path, 3, hashlib.sha256(b"abc").hexdigest()),
+        ttl_s=60,
+    )
+    body = ApprovedTextCreateBody(
+        path=path, content="abc", approval_id=grant.approval_id, approval_secret=secret,
+    )
+    try:
+        with pytest.raises(HTTPException) as error:
+            await gateway.create_approved_text_file("server-01", body, make_settings())
+        expected = ["upload_start_request", "upload_chunk_request"]
+        if stage == "chunk":
+            assert error.value.status_code == 409
+            expected.append("transfer_close_request")
+        else:
+            assert error.value.status_code == 503
+            assert "inspect target and session" in error.value.detail
+            expected.append("upload_finish_request")
+        assert [item["type"] for item in ws.payloads] == expected
+    finally:
+        gateway.connections.pop("server-01", None)

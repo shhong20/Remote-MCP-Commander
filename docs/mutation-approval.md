@@ -34,6 +34,18 @@ for replacement are denied. Subsequent chunks and finish are tied to the
 session and the approved content SHA-256. No second approval is issued by MCP.
 Existing POSIX upload behavior is unchanged. No operating configuration is changed.
 
+The `create_approved_text_file` MCP tool and dedicated HTTP route compose this
+same upload lifecycle for new UTF-8 text files up to 256 KiB (byte length, not
+character count). The caller supplies the existing external ticket. The route
+computes the exact UTF-8 SHA-256, requires the approved-create capability,
+and never falls back to legacy upload. No overwrite or replacement option
+is accepted. Before finish, failures abandon a known staging session on the
+same connection where possible; existing expiration/disconnect cleanup
+still applies. Once finish is attempted, there is no automatic cleanup or
+retry of publication: reconcile the target read-only before requesting a
+new grant. Older Agents with the existing approved-create capability can
+use the same transfer protocol; older Gateways do not expose the new route.
+
 ## Windows SCM approved control (experimental, disabled by default)
 
 The Windows control route is distinct from the existing systemd route.
