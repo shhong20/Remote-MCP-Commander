@@ -19,6 +19,7 @@ from remote_mcp_commander.mcp_server import build_mcp
 from remote_mcp_commander.protocol import (
     AcceleratorStatusResult,
     FileRootListRequest,
+    ProfileReadinessResult,
     RuntimeConfigResult,
 )
 
@@ -28,6 +29,12 @@ async def test_diagnostic_protocol_round_trip(tmp_path, monkeypatch):
     root = tmp_path.resolve()
     (root / "conda-meta").mkdir()
     (root / "conda-meta" / "python-3.12.12-test.json").touch()
+    profile = root / 'profile'
+    (profile / 'bin').mkdir(parents=True, mode=0o700)
+    profile.chmod(0o700)
+    binary = profile / 'bin/python'
+    binary.write_bytes(b'inert fixture')
+    binary.chmod(0o700)
     settings = Settings(
         _env_file=None,
         agent_id="diagnostics-fixture",
@@ -36,6 +43,13 @@ async def test_diagnostic_protocol_round_trip(tmp_path, monkeypatch):
         operation_mode="personal",
         allowed_roots_json=json.dumps([str(root)]),
         development_environment_roots_json=json.dumps([str(root)]),
+        development_profile_readiness_enabled=True,
+        development_execution_profiles_json=json.dumps({
+            'research': {'prefix': str(profile), 'tools': ['python']},
+        }),
+        development_execution_gateway_profiles_json=json.dumps({
+            'diagnostics-fixture': {'research': ['python']},
+        }),
         ollama_status_enabled=True,
         nvidia_status_enabled=True,
         accelerator_status_agent_ids_json='["diagnostics-fixture"]',
@@ -45,6 +59,7 @@ async def test_diagnostic_protocol_round_trip(tmp_path, monkeypatch):
     roots = allowed_roots(settings.allowed_roots)
     events = []
     monkeypatch.setattr(gateway, "audit", lambda event, **kw: events.append(event))
+    monkeypatch.setattr(gateway, "audit_required", lambda event, **kw: events.append(event))
     dependency = gateway.get_settings
     monkeypatch.setitem(gateway.app.dependency_overrides, dependency, lambda: settings)
     monkeypatch.setattr(gateway, "get_settings", lambda: settings)
@@ -83,6 +98,7 @@ async def test_diagnostic_protocol_round_trip(tmp_path, monkeypatch):
         hello = agent.agent_hello(settings, [
             c for c in caps if c in {
                 "command.discovery", "diagnostics.ollama_status", "diagnostics.nvidia_status",
+                "diagnostics.profile_readiness",
             }
         ])
         await inbound.put({"type": "websocket.receive", "text": hello.model_dump_json()})
@@ -133,6 +149,19 @@ async def test_diagnostic_protocol_round_trip(tmp_path, monkeypatch):
                 "/api/v1/agents/diagnostics-fixture/diagnostics/accelerators",
             )
             assert response.status_code == 401
+            url = "/api/v1/agents/diagnostics-fixture/diagnostics/profile-readiness"
+            body = {"profile_id": "research", "tool": "python"}
+            headers = {"Authorization": "Bearer control-placeholder-value"}
+            assert (await client.post(url, json=body)).status_code == 401
+            if os.name == "posix" and hasattr(os, "O_PATH"):
+                response = await client.post(url, json=body, headers=headers)
+                assert response.status_code == 200
+                report = ProfileReadinessResult.model_validate(response.json())
+                assert report.state == "metadata_ready"
+                assert len(report.snapshot_sha256) == 64
+                assert "profile_readiness_checked" in events
+            settings.development_profile_readiness_enabled = False
+            assert (await client.post(url, json=body, headers=headers)).status_code == 403
         assert "accelerator_status" in events
         assert gateway.connections[settings.agent_id].pending == {}
     finally:

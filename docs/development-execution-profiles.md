@@ -189,3 +189,23 @@ Remote integration would require authenticated Agent evidence tied to
 the exact request and final execution context, and an independent
 execution-time identity check. The test observation is not a substitute
 for that boundary.
+
+## Read-only Gateway/Agent readiness protocol
+
+The opt-in `COMMANDER_DEVELOPMENT_PROFILE_READINESS_ENABLED` setting is
+false by default on both sides. The Agent advertises
+`diagnostics.profile_readiness` only on supported POSIX hosts with O_PATH
+and valid nonempty local declarations. The authenticated Gateway POST
+`/api/v1/agents/{agent_id}/diagnostics/profile-readiness` accepts only a
+profile ID and a tool identity; extra fields are rejected. The Gateway and
+Agent both enforce their independent declarations. The Gateway requires
+the negotiated capability, matches the request ID, Agent ID, profile and
+tool, verifies the connection is unchanged, and requires an audit record.
+No local filesystem path or command arguments are returned. A digest is
+present only for metadata_ready.
+
+The response is an observation, not a grant or a signed attestation. No
+approval is issued or consumed, no subprocess is started, and no execution
+endpoint or MCP tool is introduced. The tests include an in-process
+authenticated ASGI/WebSocket round trip, authorization denial, missing
+capability, unexpected reply identities and invalid schema fields.

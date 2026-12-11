@@ -20,6 +20,7 @@ from remote_mcp_commander.agent.capabilities import (
     discover_commands,
     native_file_request_allowed,
 )
+from remote_mcp_commander.agent.development_profile_protocol import handle_profile_readiness
 from remote_mcp_commander.agent.diagnostics import lookup_port, service_logs, system_health
 from remote_mcp_commander.agent.document_edit_ops import edit_xlsx_range, replace_docx_text
 from remote_mcp_commander.agent.document_ops import preview_document
@@ -146,6 +147,8 @@ from remote_mcp_commander.protocol import (
     ProcessListRequest,
     ProcessSignalRequest,
     ProcessTerminateRequest,
+    ProfileReadinessRequest,
+    ProfileReadinessResult,
     PtySessionCancelRequest,
     PtySessionDiscardRequest,
     PtySessionInputRequest,
@@ -201,8 +204,11 @@ def agent_hello(settings: Settings, capabilities: list[str]) -> AgentHello:
 
 async def handle_runtime_diagnostic(
     payload: dict, settings: Settings,
-) -> AcceleratorStatusResult | CommandDiscoveryResult | None:
-    """Handle only the two runtime diagnostic message types."""
+) -> AcceleratorStatusResult | CommandDiscoveryResult | ProfileReadinessResult | None:
+    """Handle read-only runtime diagnostic messages."""
+    if payload.get("type") == "profile_readiness_request":
+        request = ProfileReadinessRequest.model_validate(payload)
+        return await asyncio.to_thread(handle_profile_readiness, request, settings)
     if payload.get("type") == "accelerator_status_request":
         request = AcceleratorStatusRequest.model_validate(payload)
         result = AcceleratorStatusResult(request_id=request.request_id)
@@ -363,6 +369,7 @@ async def agent_loop() -> None:
 
                         if message_type in {
                             "accelerator_status_request", "command_discovery_request",
+                            "profile_readiness_request",
                         }:
                             diagnostic = await handle_runtime_diagnostic(payload, settings)
                             if diagnostic is not None:
