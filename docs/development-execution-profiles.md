@@ -26,3 +26,23 @@ where required, audit coverage, and fail-closed behavior on stale profiles.
 Do not treat an inventory name, a caller-supplied path, a symlink escape,
 or a failed execution request as a source of new execution permission.
 Windows, sessions and PTY integration are outside this initial scope.
+
+## Python filesystem metadata inspection
+
+For a declared prefix, the inspector opens each directory component without
+following symlinks, including the prefix's bin directory. The prefix, bin and
+final Python file must be owned by root or the Agent UID and must not be
+group/world writable. The final file must be regular, owner-executable and
+must not have setuid/setgid bits. Only same-directory Python basename aliases
+are followed, at most eight hops; loops and external links are rejected.
+Linux uses an O_PATH no-follow metadata handle; other supported POSIX
+platforms use descriptor-relative stat. No file contents are read.
+
+The returned local snapshot contains file identity and timestamps, not proof
+of a valid Python binary. A missing file, unsafe metadata or inaccessible
+path cannot be used as successful verification. Ordinary symlink-based venvs
+with an external interpreter are intentionally not supported by this
+inspection. It does not attest every ancestor's permissions, package content,
+or prevent a subsequent replacement. Before launch, a separate design must
+bind the verified identity to execution and recheck all applicable policies.
+No execution route or live registration is introduced by this change.
