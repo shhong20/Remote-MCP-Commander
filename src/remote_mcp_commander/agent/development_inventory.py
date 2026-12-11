@@ -115,7 +115,7 @@ def _venv_version(fd: int) -> tuple[list[str], bool]:
         else:
             incomplete = True
     # Conflicting markers are observations, not a selected runtime version.
-    return sorted(versions)[:8], incomplete or len(versions) > 1
+    return sorted(versions)[:8], incomplete or len(versions) > 8
 
 
 def _pip_pytest_versions(fd: int, budget: _MetadataBudget) -> tuple[list[str], bool]:
@@ -259,7 +259,13 @@ def discover_development_inventory(settings: Settings) -> DevelopmentInventory:
                     pass
         except OSError:
             unreadable += 1
+    # Multiple metadata versions do not establish which runtime is active.
+    # Preserve all bounded observations, but distinguish conflict from a clipped scan.
+    conflict = any(
+        len(item.python_metadata_versions) > 1 or len(item.pytest_metadata_versions) > 1
+        for item in results
+    )
     return DevelopmentInventory(
-        state="partial" if unreadable or truncated else "complete",
+        state="partial" if unreadable or truncated or conflict else "complete",
         environments=results, truncated=truncated, unreadable_count=unreadable,
     )
