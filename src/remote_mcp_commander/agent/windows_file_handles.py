@@ -170,6 +170,48 @@ def read_verified_windows_file(
                           offset=offset)
 
 
+@dataclass(frozen=True)
+class VerifiedTail:
+    path: str
+    size: int
+    data: bytes
+    position: int
+    starts_at_boundary: bool
+
+
+def read_verified_windows_tail(raw: str, root: Path, *, max_bytes: int) -> VerifiedTail:
+    """Read a bounded suffix and at most one boundary byte from a verified handle.
+
+    Unlike a small full-file read, the file itself may exceed the scan limit.
+    Keep the existing no-write/no-delete sharing and identity revalidation.
+    """
+    if not 1 <= max_bytes <= _MAX_READ:
+        raise ValueError("invalid native tail limit")
+    with open_verified_file(raw, root) as (kernel, handle, path, before, revalidate):
+        position = max(0, before.size - max_bytes)
+        start = max(0, position - 1)
+        seek = kernel.SetFilePointerEx
+        seek.argtypes = [
+            wintypes.HANDLE, ctypes.c_longlong,
+            ctypes.POINTER(ctypes.c_longlong), wintypes.DWORD,
+        ]
+        seek.restype = wintypes.BOOL
+        actual = ctypes.c_longlong()
+        if not seek(handle, start, ctypes.byref(actual), 0):
+            raise ctypes.WinError(ctypes.get_last_error())
+        if actual.value != start:
+            raise OSError("Windows tail seek mismatch")
+        length = before.size - start
+        data = _read_prefix(kernel, handle, length)
+        if len(data) != length:
+            raise PermissionError("file size changed during tail read")
+        revalidate()
+        starts_at_boundary = position == 0 or data[:1] == b"\n"
+        if position:
+            data = data[1:]
+        return VerifiedTail(str(path), before.size, data, position, starts_at_boundary)
+
+
 def read_verified_download_snapshot(
     raw: str, root: Path, *, max_file_bytes: int,
 ) -> VerifiedRead:
