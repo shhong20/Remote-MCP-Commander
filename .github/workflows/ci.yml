@@ -20,6 +20,12 @@ jobs:
       - run: pytest -q
       - run: remote-mcp-package build --repo . --commit HEAD --output /tmp/remote-mcp-package
       - run: remote-mcp-package verify --bundle /tmp/remote-mcp-package
+      - name: Verify complete package reproducibility under alternate umask
+        run: |
+          umask 002
+          remote-mcp-package build --repo . --commit HEAD --output /tmp/remote-mcp-package-alt-mask
+          remote-mcp-package verify --bundle /tmp/remote-mcp-package-alt-mask
+          diff -r /tmp/remote-mcp-package /tmp/remote-mcp-package-alt-mask
 
   native-smoke:
     strategy:

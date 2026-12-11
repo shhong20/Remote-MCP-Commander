@@ -101,7 +101,10 @@ class PackageManifest(BaseModel):
 
 
 def _run(
-    command: list[str], *, cwd: Path | None = None, env: dict[str, str] | None = None
+    command: list[str], *,
+    cwd: Path | None = None,
+    env: dict[str, str] | None = None,
+    umask: int = -1,
 ) -> bytes:
     try:
         result = subprocess.run(
@@ -110,6 +113,7 @@ def _run(
             env=env,
             check=True,
             capture_output=True,
+            umask=umask,
         )
     except (OSError, subprocess.CalledProcessError) as exc:
         detail = ""
@@ -449,6 +453,9 @@ def _build_wheel(
             str(source_root),
         ],
         env=env,
+        # Normalize generated ZIP member modes without changing the parent process.
+        # POSIX subprocess umask applies to setuptools and its child processes only.
+        umask=0o022 if os.name == "posix" else -1,
     )
     wheels = sorted(output_dir.glob("*.whl"))
     if len(wheels) != 1:

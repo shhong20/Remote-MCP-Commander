@@ -56,3 +56,17 @@ Add a new package public key before publishing artifacts with the new key ID. Re
 Removing `<key-id>.pem` immediately revokes package bundles signed only by that key. This affects package publication trust only; release activation trust is independently controlled by `trusted-release-keys/`.
 
 The package signing layer authenticates artifact publication. `remote-mcp-runtime` can bind that trusted package to an exact wheel-only dependency closure; see `runtime-input-locks.md`. Runtime-lock authenticity is intentionally a separate follow-up trust layer.
+
+
+## Build permission reproducibility
+
+On POSIX, wheel builds use a child-process umask of 022 so generated
+ZIP member permission metadata does not depend on the caller's umask.
+The parent process's umask is unchanged. Tests compare complete bundles
+built from the same commit under umasks 022, 002 and 077.
+
+This change does not rewrite existing wheels, change previously signed
+manifests, or guarantee identical compressed bytes across every Python
+patch version, zlib build or operating system. Windows retains its
+native permission behavior. Compare independently rebuilt artifact hashes
+before publication; retain the original artifacts for existing releases.

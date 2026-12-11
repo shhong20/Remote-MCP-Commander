@@ -12,6 +12,7 @@ from remote_mcp_commander.package import (
     BUILD_TOOLCHAIN,
     PACKAGE_MANIFEST,
     PackagingError,
+    _run,
     _snapshot,
     build_bundle,
     verify_bundle,
@@ -182,3 +183,38 @@ def test_snapshot_rejects_project_rename(tmp_path: Path) -> None:
 
     with pytest.raises(PackagingError, match="project name"):
         _snapshot(repo.resolve(), commit)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX subprocess umask")
+def test_build_subprocess_umask_does_not_change_parent(tmp_path: Path) -> None:
+    old_mask = os.umask(0o002)
+    try:
+        child = tmp_path / "child"
+        _run([
+            sys.executable, "-c",
+            "from pathlib import Path; import sys; Path(sys.argv[1]).write_text('fixture')",
+            str(child),
+        ], umask=0o022)
+        parent = tmp_path / "parent"
+        parent.write_text("fixture")
+        assert child.stat().st_mode & 0o777 == 0o644
+        assert parent.stat().st_mode & 0o777 == 0o664
+    finally:
+        os.umask(old_mask)
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX build reproducibility")
+def test_build_bundle_is_reproducible_across_umasks(tmp_path: Path) -> None:
+    repo, commit = make_repo(tmp_path)
+    old_mask = os.umask(0o022)
+    try:
+        baseline = build_bundle(repo=repo, commit=commit, output=tmp_path / "mask-022")
+        for mask in (0o002, 0o077):
+            os.umask(mask)
+            bundle = tmp_path / f"mask-{mask:03o}"
+            result = build_bundle(repo=repo, commit=commit, output=bundle)
+            assert result == baseline
+            for name in {PACKAGE_MANIFEST, *(item.filename for item in baseline.artifacts)}:
+                assert (bundle / name).read_bytes() == (tmp_path / "mask-022" / name).read_bytes()
+    finally:
+        os.umask(old_mask)
