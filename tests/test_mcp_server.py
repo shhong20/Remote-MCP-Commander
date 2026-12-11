@@ -633,7 +633,6 @@ async def test_execute_tool_error_preserves_gateway_request_id(monkeypatch) -> N
     async with Client(build_mcp(make_settings())) as client:
         result = await client.call_tool(
             "execute", {"agent_id": "server-01", "argv": ["echo", "fixture"]},
-            raise_on_error=False,
         )
     assert result.is_error
     assert f"request_id={request_id}" in result.content[0].text
