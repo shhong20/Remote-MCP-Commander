@@ -844,6 +844,7 @@ async def execute(agent_id: str, body: ExecuteBody, settings: SettingsDep) -> Co
             stage=stage,
             status_code=exc.status_code,
         )
+        exc.headers = {**(exc.headers or {}), "X-Commander-Request-ID": request_id}
         raise
     future = pending_request(connection, request_id)
     audit(
