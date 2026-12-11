@@ -3,13 +3,18 @@ from pathlib import Path
 
 import pytest
 
-from remote_mcp_commander.agent.windows_file_handles import read_verified_windows_file
+from remote_mcp_commander.agent.windows_file_handles import (
+    read_verified_windows_file,
+    read_verified_windows_tail,
+)
 
 
 def test_invalid_read_bounds(tmp_path: Path) -> None:
     for limit in (0, -1, 1048577):
         with pytest.raises(ValueError, match="limit"):
             read_verified_windows_file(str(tmp_path), tmp_path, max_bytes=limit)
+        with pytest.raises(ValueError, match="limit"):
+            read_verified_windows_tail(str(tmp_path), tmp_path, max_bytes=limit)
 
 
 @pytest.mark.skipif(os.name == "nt", reason="non-Windows rejection")
@@ -65,3 +70,23 @@ def test_verified_read_rejects_reparse_point(tmp_path: Path) -> None:
         pytest.skip(f"Windows symlink creation unavailable: {exc}")
     with pytest.raises(PermissionError, match="reparse"):
         read_verified_windows_file(str(alias), root, max_bytes=1024)
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows verified tail")
+def test_verified_tail_preserves_boundary_and_rejects_reparse(tmp_path: Path) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    target = root / "target.log"
+    target.write_bytes(b"prefix\nline1\nline2")
+    boundary = read_verified_windows_tail(str(target), root, max_bytes=11)
+    assert boundary.data == b"line1\nline2" and boundary.starts_at_boundary
+    assert boundary.position == 7
+    partial = read_verified_windows_tail(str(target), root, max_bytes=10)
+    assert partial.data == b"ine1\nline2" and not partial.starts_at_boundary
+    alias = root / "alias.log"
+    try:
+        alias.symlink_to(target)
+    except OSError as exc:
+        pytest.skip(f"Windows symlink creation unavailable: {exc}")
+    with pytest.raises(PermissionError, match="reparse"):
+        read_verified_windows_tail(str(alias), root, max_bytes=10)

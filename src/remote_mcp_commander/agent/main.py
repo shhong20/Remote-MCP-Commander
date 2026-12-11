@@ -934,6 +934,7 @@ async def agent_loop() -> None:
                                 request.request_id, request.path, roots=roots,
                                 offset=request.offset, max_lines=request.max_lines,
                                 max_file_bytes=settings.file_max_bytes,
+                                windows_read_enabled=settings.windows_verified_read_enabled,
                             )
                             await websocket.send(result.model_dump_json())
                             continue
@@ -943,6 +944,7 @@ async def agent_loop() -> None:
                             result = await tail_text_file(
                                 request.request_id, request.path, roots=roots,
                                 lines=request.lines, max_bytes=request.max_bytes,
+                                windows_read_enabled=settings.windows_verified_read_enabled,
                             )
                             await websocket.send(result.model_dump_json())
                             continue
