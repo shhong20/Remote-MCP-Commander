@@ -17,7 +17,7 @@ from remote_mcp_commander.policy import (
     generic_executables_for_mode,
     resolve_generic_executable,
 )
-from remote_mcp_commander.protocol import CommandDiscoveryResult
+from remote_mcp_commander.protocol import CommandDiscoveryResult, CommandProfileState
 
 # Keep the Agent dispatch boundary independent of Gateway capability filtering.
 _WINDOWS_FILE_REQUEST_PREFIXES = (
@@ -332,11 +332,26 @@ def discover_commands(settings: Settings, request_id: str) -> CommandDiscoveryRe
         available = target is not None or name in windows_profiles
         (pty_available if available else pty_unavailable).append(name)
 
+    # Fixed diagnostic names; do not probe unregistered executables.
+    diagnostics: dict[str, CommandProfileState] = {}
+    for name in ("conda", "python", "python3", "pytest", "ollama", "nvidia-smi"):
+        if name in generic_available:
+            diagnostics[name] = "available"
+        elif name in generic_unavailable:
+            diagnostics[name] = "configured_unresolved"
+        elif not settings.personal_mode and name not in generic_executables_for_mode(
+            settings.operation_mode
+        ):
+            diagnostics[name] = "not_permitted_by_mode"
+        else:
+            diagnostics[name] = "not_registered"
+
     return CommandDiscoveryResult(
         request_id=request_id,
         operation_mode=settings.operation_mode,
         generic_available=generic_available,
         generic_unavailable=generic_unavailable,
+        generic_diagnostics=diagnostics,
         pty_available=pty_available,
         pty_unavailable=pty_unavailable,
     )

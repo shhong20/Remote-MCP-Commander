@@ -20,6 +20,11 @@ CapabilityName = Annotated[
 ]
 
 
+CommandProfileState = Literal[
+    "available", "configured_unresolved", "not_registered", "not_permitted_by_mode"
+]
+
+
 class CommandDiscoveryRequest(BaseModel):
     type: Literal["command_discovery_request"] = "command_discovery_request"
     request_id: str
@@ -31,6 +36,7 @@ class CommandDiscoveryResult(BaseModel):
     operation_mode: Literal["hardened", "personal"]
     generic_available: list[str] = Field(default_factory=list)
     generic_unavailable: list[str] = Field(default_factory=list)
+    generic_diagnostics: dict[str, CommandProfileState] = Field(default_factory=dict)
     pty_available: list[str] = Field(default_factory=list)
     pty_unavailable: list[str] = Field(default_factory=list)
 
@@ -55,6 +61,11 @@ class CommandResult(BaseModel):
     timed_out: bool = False
     rejected: bool = False
     error: str | None = None
+    error_code: Literal[
+        "policy_rejected", "profile_not_allowed", "profile_unresolved",
+        "invalid_execution_context", "launch_not_found", "launch_permission_denied",
+        "launch_failed", "execution_timeout",
+    ] | None = None
 
 
 class BatchCommandSpec(BaseModel):
@@ -2260,6 +2271,7 @@ class RuntimeConfigResult(BaseModel):
     allowed_roots: list[str] = Field(default_factory=list)
     generic_available: list[str] = Field(default_factory=list)
     generic_unavailable: list[str] = Field(default_factory=list)
+    generic_diagnostics: dict[str, CommandProfileState] = Field(default_factory=dict)
     pty_available: list[str] = Field(default_factory=list)
     pty_unavailable: list[str] = Field(default_factory=list)
 

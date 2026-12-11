@@ -57,3 +57,40 @@ def test_hardened_command_discovery_does_not_widen_from_configured_profile(monke
     )
     assert "echo" in result.generic_available
     assert "uv" not in result.generic_available
+
+
+def test_development_diagnostics_distinguish_unresolved_and_unregistered(monkeypatch):
+    seen = []
+    def resolve(name, settings):
+        seen.append(name)
+        return "/usr/bin/python3" if name == "python3" else None
+
+    monkeypatch.setattr(capabilities, "_resolve_configured_command", resolve)
+    monkeypatch.setattr(capabilities, "resolve_pty_executable", lambda *args, **kw: None)
+    result = capabilities.discover_commands(make_settings(), "dev")
+    assert result.generic_diagnostics == {
+        "conda": "not_registered",
+        "python": "configured_unresolved",
+        "python3": "available",
+        "pytest": "configured_unresolved",
+        "ollama": "not_registered",
+        "nvidia-smi": "configured_unresolved",
+    }
+    assert "ollama" not in seen
+    assert "conda" not in seen
+    assert "/usr/bin" not in result.model_dump_json()
+
+
+def test_development_diagnostics_preserve_hardened_policy(monkeypatch):
+    seen = []
+    def resolve(name, settings):
+        seen.append(name)
+        return None
+
+    monkeypatch.setattr(capabilities, "_resolve_configured_command", resolve)
+    monkeypatch.setattr(capabilities, "resolve_pty_executable", lambda *args, **kw: None)
+    settings = make_settings(operation_mode="hardened", allowed_executables="echo,python,ollama")
+    result = capabilities.discover_commands(settings, "dev-hardened")
+    assert set(result.generic_diagnostics.values()) == {"not_permitted_by_mode"}
+    assert seen == ["echo"]
+    assert not result.generic_available

@@ -86,16 +86,23 @@ async def execute_argv(
         argv, mode=policy_mode, personal_allowlist=allowlist
     )
     if policy_error is not None:
-        return CommandResult(request_id=request_id, rejected=True, error=policy_error)
+        return CommandResult(
+            request_id=request_id, rejected=True, error=policy_error,
+            error_code="policy_rejected",
+        )
     executable = Path(argv[0]).name
     native_error = validate_native_options(argv, cwd=cwd, env=env_overrides)
     if native_error is not None:
-        return CommandResult(request_id=request_id, rejected=True, error=native_error)
+        return CommandResult(
+            request_id=request_id, rejected=True, error=native_error,
+            error_code="invalid_execution_context",
+        )
     if executable not in allowlist:
         return CommandResult(
             request_id=request_id,
             rejected=True,
             error=f"executable not allowed: {executable}",
+            error_code="profile_not_allowed",
         )
     if executable in VERSION_PROFILES:
         resolved = await asyncio.to_thread(
@@ -109,6 +116,7 @@ async def execute_argv(
             request_id=request_id,
             rejected=True,
             error=f"executable not found in trusted path: {executable}",
+            error_code="profile_unresolved",
         )
     if executable == WINDOWS_STDIN_PROFILE:
         return CommandResult(
@@ -131,6 +139,7 @@ async def execute_argv(
                 stderr_truncated=result.stderr_truncated,
                 timed_out=result.timed_out,
                 error="execution timed out" if result.timed_out else None,
+                error_code="execution_timeout" if result.timed_out else None,
             )
         except asyncio.CancelledError:
             raise
@@ -139,6 +148,7 @@ async def execute_argv(
                 request_id=request_id,
                 rejected=True,
                 error=f"Windows native execution failed: {type(exc).__name__}",
+                error_code="launch_failed",
             )
 
     try:
@@ -149,7 +159,10 @@ async def execute_argv(
             personal_mode=policy_mode == "personal",
         )
     except (OSError, PermissionError, ValueError) as exc:
-        return CommandResult(request_id=request_id, rejected=True, error=str(exc))
+        return CommandResult(
+            request_id=request_id, rejected=True, error=str(exc),
+            error_code="invalid_execution_context",
+        )
 
     try:
         process = await asyncio.create_subprocess_exec(
@@ -191,10 +204,22 @@ async def execute_argv(
             stderr_truncated=stderr_truncated,
             timed_out=timed_out,
             error="execution timed out" if timed_out else None,
+            error_code="execution_timeout" if timed_out else None,
         )
     except FileNotFoundError:
-        return CommandResult(request_id=request_id, rejected=True, error="executable not found")
+        return CommandResult(
+            request_id=request_id, rejected=True, error="executable not found",
+            error_code="launch_not_found",
+        )
+    except PermissionError:
+        return CommandResult(
+            request_id=request_id, error="execution failed: PermissionError",
+            error_code="launch_permission_denied",
+        )
     except asyncio.CancelledError:
         raise
     except Exception as exc:  # defensive boundary around OS execution
-        return CommandResult(request_id=request_id, error=f"execution failed: {type(exc).__name__}")
+        return CommandResult(
+            request_id=request_id, error=f"execution failed: {type(exc).__name__}",
+            error_code="launch_failed",
+        )
