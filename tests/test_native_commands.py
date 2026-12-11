@@ -87,3 +87,5 @@ async def test_windows_personal_mode_cannot_bypass_native_restrictions(tmp_path:
     )
     rejected = await manager.start("native-denied", "b" * 32, ["hostname"], cwd=str(tmp_path))
     assert rejected.rejected
+    assert rejected.error_code == "invalid_execution_context"
+    assert rejected.error_detail_code == "native_options_invalid"

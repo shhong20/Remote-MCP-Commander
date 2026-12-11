@@ -163,3 +163,15 @@ def test_session_process_identity_fields_are_backward_compatible() -> None:
     assert runtime.pid is None and runtime.create_time_ms is None
     assert command.pid is None and command.create_time_ms is None
     assert pty.pid is None and pty.create_time_ms is None
+
+
+def test_command_session_optional_error_codes_are_backward_compatible():
+    legacy = {"request_id": "r", "session_id": "a" * 32, "state": "failed",
+              "rejected": True, "error": "legacy message"}
+    snapshot = CommandSessionSnapshot.model_validate(legacy)
+    assert snapshot.error_code is None and snapshot.error_detail_code is None
+    updated = snapshot.model_copy(update={
+        "error_code": "invalid_execution_context",
+        "error_detail_code": "working_directory_invalid",
+    })
+    assert CommandSessionSnapshot.model_validate_json(updated.model_dump_json()) == updated

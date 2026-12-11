@@ -99,6 +99,23 @@ class CommandRequest(BaseModel):
     timeout_s: float | None = Field(default=None, ge=0.1, le=60.0)
 
 
+CommandErrorCode = Literal[
+    "policy_rejected", "profile_not_allowed", "profile_unresolved",
+    "invalid_execution_context", "launch_not_found", "launch_permission_denied",
+    "launch_failed", "execution_timeout",
+    "gateway_authentication_failed", "gateway_policy_denied",
+    "gateway_agent_unavailable", "gateway_capability_unavailable",
+    "gateway_invalid_request", "gateway_timeout", "gateway_unavailable",
+    "gateway_response_invalid", "gateway_request_failed", "transport_timeout",
+    "transport_unavailable",
+]
+CommandErrorDetailCode = Literal[
+    "working_directory_invalid", "environment_invalid",
+    "native_options_invalid", "command_session_required",
+    "active_command_limit",
+]
+
+
 class CommandResult(BaseModel):
     type: Literal["command_result"] = "command_result"
     request_id: str
@@ -110,21 +127,8 @@ class CommandResult(BaseModel):
     timed_out: bool = False
     rejected: bool = False
     error: str | None = None
-    error_code: Literal[
-        "policy_rejected", "profile_not_allowed", "profile_unresolved",
-        "invalid_execution_context", "launch_not_found", "launch_permission_denied",
-        "launch_failed", "execution_timeout",
-        "gateway_authentication_failed", "gateway_policy_denied",
-        "gateway_agent_unavailable", "gateway_capability_unavailable",
-        "gateway_invalid_request", "gateway_timeout", "gateway_unavailable",
-        "gateway_response_invalid", "gateway_request_failed", "transport_timeout",
-        "transport_unavailable",
-    ] | None = None
-    error_detail_code: Literal[
-        "working_directory_invalid", "environment_invalid",
-        "native_options_invalid", "command_session_required",
-        "active_command_limit",
-    ] | None = None
+    error_code: CommandErrorCode | None = None
+    error_detail_code: CommandErrorDetailCode | None = None
     error_source: Literal["gateway", "transport"] | None = None
     gateway_status_code: int | None = Field(default=None, ge=100, le=599)
     execution_outcome_unknown: bool = False
@@ -2579,6 +2583,8 @@ class CommandSessionSnapshot(BaseModel):
     stderr_truncated: bool = False
     rejected: bool = False
     error: str | None = None
+    error_code: CommandErrorCode | None = None
+    error_detail_code: CommandErrorDetailCode | None = None
 
 
 class CommandSessionOutput(BaseModel):
