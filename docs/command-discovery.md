@@ -35,6 +35,13 @@ rejection semantics remain intact. The MCP one-shot command and batch command su
 HTTP failures and transport failures into structured unsuccessful results.
 These fields do not grant new execution permissions.
 
+An optional error_detail_code distinguishes invalid working directories,
+environment overrides, native options, session-only commands and saturated
+one-shot capacity. The original error_code and rejection behavior remain
+unchanged. Older payloads may omit the detail. An unresolved executable
+means the existing trusted lookup failed; it is not proof that the tool
+is absent from the machine. No alternate lookup or automatic retry occurs.
+
 
 ## Optional development environment inventory
 

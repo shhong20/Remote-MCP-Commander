@@ -135,3 +135,54 @@ async def test_registered_profile_unresolved_has_distinct_error(monkeypatch):
     )
     assert result.rejected
     assert result.error_code == "profile_unresolved"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("options", "detail"), [
+    ({"cwd": "relative"}, "working_directory_invalid"),
+    ({"env_overrides": {"FIXTURE": "value"}}, "environment_invalid"),
+])
+async def test_context_error_detail_without_launch(monkeypatch, options, detail):
+    from remote_mcp_commander.agent import executor
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("invalid execution context must not launch")
+
+    monkeypatch.setattr(executor.asyncio, "create_subprocess_exec", forbidden)
+    result = await execute_argv(
+        "req-context", ["echo", "ok"], allowlist={"echo"},
+        timeout_s=1, max_output_bytes=1024, **options,
+    )
+    assert result.rejected
+    assert result.error_code == "invalid_execution_context"
+    assert result.error_detail_code == detail
+    assert result.returncode is None
+
+
+def test_legacy_command_result_has_no_error_detail():
+    from remote_mcp_commander.protocol import CommandResult
+
+    result = CommandResult.model_validate({
+        "request_id": "legacy", "rejected": True,
+        "error_code": "invalid_execution_context",
+    })
+    assert result.error_detail_code is None
+
+
+@pytest.mark.asyncio
+async def test_native_options_error_detail(monkeypatch):
+    from remote_mcp_commander.agent import executor
+
+    monkeypatch.setattr(executor, "validate_native_options", lambda *a, **kw: "fixture denied")
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("denied native options must not resolve or launch")
+
+    monkeypatch.setattr(executor, "resolve_generic_executable", forbidden)
+    result = await execute_argv(
+        "req-native-options", ["echo", "ok"], allowlist={"echo"},
+        timeout_s=1, max_output_bytes=1024,
+    )
+    assert result.rejected
+    assert result.error_code == "invalid_execution_context"
+    assert result.error_detail_code == "native_options_invalid"

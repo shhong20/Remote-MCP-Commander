@@ -96,6 +96,7 @@ async def execute_argv(
         return CommandResult(
             request_id=request_id, rejected=True, error=native_error,
             error_code="invalid_execution_context",
+            error_detail_code="native_options_invalid",
         )
     if executable not in allowlist:
         return CommandResult(
@@ -121,6 +122,7 @@ async def execute_argv(
     if executable == WINDOWS_STDIN_PROFILE:
         return CommandResult(
             request_id=request_id, rejected=True, error="use a command session for stdin",
+            error_detail_code="command_session_required",
         )
     if is_windows():
         # Only validated native read-only profiles reach this branch. Never
@@ -153,6 +155,14 @@ async def execute_argv(
 
     try:
         resolved_cwd = resolve_allowed_directory(cwd, roots or []) if cwd is not None else None
+    except (OSError, PermissionError, ValueError) as exc:
+        return CommandResult(
+            request_id=request_id, rejected=True, error=str(exc),
+            error_code="invalid_execution_context",
+            error_detail_code="working_directory_invalid",
+        )
+
+    try:
         process_env = merge_command_env(
             child_env or {"PATH": exec_search_path},
             env_overrides or {},
@@ -162,6 +172,7 @@ async def execute_argv(
         return CommandResult(
             request_id=request_id, rejected=True, error=str(exc),
             error_code="invalid_execution_context",
+            error_detail_code="environment_invalid",
         )
 
     try:

@@ -56,6 +56,7 @@ class OneShotCommandDispatcher:
                 request_id=request.request_id,
                 rejected=True,
                 error="too many active one-shot commands",
+                error_detail_code="active_command_limit",
             )
             await send_text(rejected.model_dump_json())
             return False

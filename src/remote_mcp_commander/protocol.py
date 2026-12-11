@@ -120,6 +120,11 @@ class CommandResult(BaseModel):
         "gateway_response_invalid", "gateway_request_failed", "transport_timeout",
         "transport_unavailable",
     ] | None = None
+    error_detail_code: Literal[
+        "working_directory_invalid", "environment_invalid",
+        "native_options_invalid", "command_session_required",
+        "active_command_limit",
+    ] | None = None
     error_source: Literal["gateway", "transport"] | None = None
     gateway_status_code: int | None = Field(default=None, ge=100, le=599)
     execution_outcome_unknown: bool = False
