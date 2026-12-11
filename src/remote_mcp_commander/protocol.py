@@ -83,7 +83,15 @@ class CommandResult(BaseModel):
         "policy_rejected", "profile_not_allowed", "profile_unresolved",
         "invalid_execution_context", "launch_not_found", "launch_permission_denied",
         "launch_failed", "execution_timeout",
+        "gateway_authentication_failed", "gateway_policy_denied",
+        "gateway_agent_unavailable", "gateway_capability_unavailable",
+        "gateway_invalid_request", "gateway_timeout", "gateway_unavailable",
+        "gateway_response_invalid", "gateway_request_failed", "transport_timeout",
+        "transport_unavailable",
     ] | None = None
+    error_source: Literal["gateway", "transport"] | None = None
+    gateway_status_code: int | None = Field(default=None, ge=100, le=599)
+    execution_outcome_unknown: bool = False
 
 
 class BatchCommandSpec(BaseModel):
@@ -96,6 +104,7 @@ class BatchCommandSpec(BaseModel):
 class BatchCommandItemResult(BaseModel):
     index: int = Field(ge=0)
     result: CommandResult | None = None
+    failure: CommandResult | None = None
     status_code: int | None = None
     error: str | None = None
 

@@ -4,6 +4,7 @@ import asyncio
 import base64
 import binascii
 import secrets
+import uuid
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlparse
@@ -15,7 +16,7 @@ from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver import Image
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.transport_security import TransportSecuritySettings
-from pydantic import AnyHttpUrl, Field
+from pydantic import AnyHttpUrl, Field, ValidationError
 
 from remote_mcp_commander import __version__
 from remote_mcp_commander.config import Settings, get_settings
@@ -134,6 +135,42 @@ from remote_mcp_commander.protocol import (
 )
 
 
+def command_gateway_failure(exc: Exception) -> CommandResult:
+    """Return a bounded error without forwarding untrusted HTTP response details."""
+    status_code = None
+    source = "gateway"
+    if isinstance(exc, GatewayAPIError):
+        status_code = exc.status_code
+        code, message = {
+            401: ("gateway_authentication_failed", "gateway authentication failed"),
+            403: ("gateway_policy_denied", "policy denied"),
+            404: ("gateway_agent_unavailable", "agent or gateway route unavailable"),
+            409: ("gateway_capability_unavailable", "requested capability unavailable"),
+            422: ("gateway_invalid_request", "gateway rejected request validation"),
+            502: ("gateway_response_invalid", "unexpected gateway or agent response"),
+            503: ("gateway_unavailable", "gateway or agent unavailable"),
+            504: ("gateway_timeout", "gateway request timed out"),
+        }.get(status_code, ("gateway_request_failed", "gateway request failed"))
+    elif isinstance(exc, httpx.TimeoutException):
+        source = "transport"
+        code, message = "transport_timeout", "MCP to gateway transport timed out"
+    elif isinstance(exc, httpx.RequestError):
+        source = "transport"
+        code, message = "transport_unavailable", "MCP to gateway transport unavailable"
+    else:
+        code, message = "gateway_response_invalid", "gateway returned an invalid response"
+    rejected = status_code in {401, 403, 404, 409, 422}
+    return CommandResult(
+        request_id=uuid.uuid4().hex,
+        rejected=rejected,
+        error=message,
+        error_code=code,
+        error_source=source,
+        gateway_status_code=status_code,
+        execution_outcome_unknown=not rejected,
+    )
+
+
 async def execute_many_commands(
     settings: Settings,
     agent_id: str,
@@ -152,9 +189,11 @@ async def execute_many_commands(
                     timeout_s=command.timeout_s,
                 )
                 return BatchCommandItemResult(index=index, result=result)
-            except GatewayAPIError as exc:
+            except (GatewayAPIError, httpx.RequestError, ValidationError, ValueError) as exc:
+                failure = command_gateway_failure(exc)
                 return BatchCommandItemResult(
-                    index=index, status_code=exc.status_code, error=exc.detail
+                    index=index, status_code=failure.gateway_status_code,
+                    error=failure.error, failure=failure,
                 )
 
     results = await asyncio.gather(
@@ -578,9 +617,12 @@ def build_mcp(settings: Settings) -> MCPServer:
         timeout_s: float | None = None,
     ) -> CommandResult:
         """Execute argv with optional cwd/env and a bounded one-shot timeout override."""
-        return await GatewayClient(settings).execute(
-            agent_id, argv, cwd=cwd, env=env, timeout_s=timeout_s
-        )
+        try:
+            return await GatewayClient(settings).execute(
+                agent_id, argv, cwd=cwd, env=env, timeout_s=timeout_s
+            )
+        except (GatewayAPIError, httpx.RequestError, ValidationError, ValueError) as exc:
+            return command_gateway_failure(exc)
 
     @server.tool()
     async def execute_many(

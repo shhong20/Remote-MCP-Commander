@@ -150,7 +150,7 @@ class GatewayClient:
             try:
                 payload = response.json()
                 detail = str(payload.get("detail", "gateway error"))
-            except ValueError:
+            except (ValueError, AttributeError):
                 detail = "gateway error"
             raise GatewayAPIError(response.status_code, detail)
         return response.json()

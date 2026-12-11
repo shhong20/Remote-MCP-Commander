@@ -31,8 +31,9 @@ register new executables or change execution policy. Older Agents omit the map.
 Agent one-shot command results also carry an optional `error_code` for
 policy rejection, operator allowlist rejection, unresolved profiles, invalid
 execution context, launch failure and timeouts. Existing error text and
-rejection semantics remain intact. Gateway transport errors are separate;
-this field does not classify them or grant new execution permissions.
+rejection semantics remain intact. The MCP one-shot command and batch command surfaces also classify Gateway
+HTTP failures and transport failures into structured unsuccessful results.
+These fields do not grant new execution permissions.
 
 
 ## Optional POSIX development environment inventory
@@ -64,3 +65,27 @@ Absolute paths, PATH values and configuration contents are omitted.
 Inventory never registers a command, runs a Python interpreter, invokes
 Conda, alters PATH or overrides any execution or approval policy. Windows
 inventory is intentionally disabled pending a native verified implementation.
+
+
+## Gateway and MCP command failures
+
+The MCP execute result distinguishes Agent command errors from failures at
+the Gateway or MCP-to-Gateway transport boundary. For the latter it includes
+an error_code, error_source, optional gateway_status_code and a local
+correlation ID (not a confirmed Agent request ID). Raw HTTP error bodies
+and transport exception messages are not forwarded in these command results.
+
+Authentication, policy denial, unavailable agent/route, missing capability,
+and request validation are classified using HTTP status. Gateway and transport
+timeouts, unexpected responses and service failures may leave the remote
+execution outcome unknown; execution_outcome_unknown is set in that case.
+The result has no returncode and must not be interpreted as command success.
+No automatic retry is attempted. In particular, do not repeat a mutation
+just because its response was lost.
+
+For execute_many, a Gateway or transport failure is isolated to the affected
+item. Its result remains null, its legacy status_code/error fields are
+retained with sanitized messages, and its failure field contains the typed
+command failure. Other items preserve input order and execute under their
+existing policies. This change covers one-shot and batch commands, not every
+MCP tool or client-side platform failure.
