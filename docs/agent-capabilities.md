@@ -61,3 +61,17 @@ and out-of-root paths. Files already open for incompatible writing or deletion
 may be unavailable: the verified read sharing policy is unchanged. This is a
 bounded snapshot, not a continuous log-follow stream. No mutation capability or
 new command authorization is introduced.
+### File metadata fields
+
+The existing `file_info` result includes optional creation, access and
+metadata-change timestamps, link count, hidden and Windows read-only
+attributes, and filesystem-local identity fields. On POSIX, creation time
+is returned only when exposed as birth time; ctime is metadata change time,
+not creation time. Hidden means a dot-prefixed basename. On Windows, the
+hidden and read-only flags come from native file attributes, not ACLs;
+POSIX mode and metadata-change time remain unavailable. Filesystem and
+file identifiers are opaque, local to a filesystem and not globally unique
+or stable after deletion/recreation. Windows metadata is obtained from the
+verified handle and retains reparse-point and hardlink rejection. Unsupported
+fields are null; older responses remain compatible. No access permission or
+mutation policy is changed.

@@ -485,6 +485,8 @@ async def test_filesystem_discovery_methods_use_expected_routes() -> None:
                 "path": "/srv/project/file.txt",
                 "kind": "file",
                 "size": 3,
+                "file_id": "456", "filesystem_id": "123", "link_count": 1,
+                "hidden": False, "read_only_attribute": True,
             },
         )
 
@@ -496,6 +498,8 @@ async def test_filesystem_discovery_methods_use_expected_routes() -> None:
     assert roots.roots == ["/srv/project"]
     assert listed.path == "/srv/project"
     assert info.kind == "file"
+    assert info.file_id == "456" and info.filesystem_id == "123"
+    assert info.link_count == 1 and info.read_only_attribute is True
     assert requests[0].method == "GET"
     assert requests[0].url.path.endswith("/files/roots")
     assert requests[1].method == "POST"

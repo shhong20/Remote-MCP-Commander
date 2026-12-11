@@ -127,3 +127,30 @@ async def test_file_info_rejects_relative_path(tmp_path: Path) -> None:
 
     assert result.rejected is True
     assert result.error == "file path must be absolute"
+
+
+@pytest.mark.asyncio
+async def test_file_info_extended_posix_metadata(tmp_path: Path) -> None:
+    import os
+    from datetime import UTC, datetime
+
+    target = tmp_path / ".sample.txt"
+    target.write_bytes(b"abc")
+    before = target.stat()
+    result = await file_info("metadata", str(target), roots=[tmp_path.resolve()])
+    assert not result.rejected, result.error
+    assert result.size == 3 and result.hidden is True
+    assert result.accessed_at == datetime.fromtimestamp(before.st_atime, tz=UTC)
+    assert result.metadata_changed_at == datetime.fromtimestamp(before.st_ctime, tz=UTC)
+    birth = getattr(before, "st_birthtime", None)
+    expected_created = datetime.fromtimestamp(birth, tz=UTC) if birth is not None else None
+    assert result.created_at == expected_created
+    assert result.link_count == before.st_nlink
+    assert result.filesystem_id == str(before.st_dev)
+    assert result.file_id == str(before.st_ino)
+    assert result.read_only_attribute is None
+    alias = tmp_path / "alias.txt"
+    os.link(target, alias)
+    linked = await file_info("linked", str(alias), roots=[tmp_path.resolve()])
+    assert linked.file_id == result.file_id and linked.filesystem_id == result.filesystem_id
+    assert linked.link_count == 2 and linked.hidden is False

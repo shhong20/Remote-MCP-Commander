@@ -1357,6 +1357,14 @@ class FileInfoResult(BaseModel):
     size: int | None = None
     modified_at: datetime | None = None
     mode: str | None = None
+    created_at: datetime | None = None
+    accessed_at: datetime | None = None
+    metadata_changed_at: datetime | None = None
+    link_count: int | None = Field(default=None, ge=0)
+    hidden: bool | None = None
+    read_only_attribute: bool | None = None
+    filesystem_id: str | None = Field(default=None, max_length=64)
+    file_id: str | None = Field(default=None, max_length=64)
     rejected: bool = False
     error: str | None = None
 

@@ -111,7 +111,7 @@ def _open_handle(
             raise ctypes.WinError(ctypes.get_last_error())
 
 
-def _identity(kernel, handle: int) -> FileIdentity:
+def _file_information(kernel, handle: int) -> _FileInformation:
     if kernel.GetFileType(handle) != _FILE_TYPE_DISK:
         raise PermissionError("not a disk file handle")
     info = _FileInformation()
@@ -119,6 +119,10 @@ def _identity(kernel, handle: int) -> FileIdentity:
         raise ctypes.WinError(ctypes.get_last_error())
     if info.dwFileAttributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
         raise PermissionError("reparse point handle is not permitted")
+    return info
+
+
+def _identity_from_information(info: _FileInformation) -> FileIdentity:
     return FileIdentity(
         info.dwVolumeSerialNumber,
         (info.nFileIndexHigh << 32) | info.nFileIndexLow,
@@ -128,6 +132,9 @@ def _identity(kernel, handle: int) -> FileIdentity:
         (info.ftLastWriteTime.dwHighDateTime << 32) | info.ftLastWriteTime.dwLowDateTime,
     )
 
+
+def _identity(kernel, handle: int) -> FileIdentity:
+    return _identity_from_information(_file_information(kernel, handle))
 
 def _final_path(kernel, handle: int) -> Path:
     buffer = ctypes.create_unicode_buffer(32768)

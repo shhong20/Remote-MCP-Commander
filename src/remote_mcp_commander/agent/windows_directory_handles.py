@@ -10,8 +10,10 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from remote_mcp_commander.agent.windows_file_handles import (
+    _file_information,
     _final_path,
     _identity,
+    _identity_from_information,
     _kernel32,
     _open_handle,
 )
@@ -164,12 +166,26 @@ def list_verified_directory(
 
 
 def verified_file_info(request_id: str, raw: str, roots: list[Path]) -> FileInfoResult:
-    with _verified_metadata_handle(raw, roots, listing=False) as (_, _, path, identity):
+    with _verified_metadata_handle(raw, roots, listing=False) as (kernel, handle, path, identity):
+        information = _file_information(kernel, handle)
+        if _identity_from_information(information) != identity:
+            raise PermissionError("file changed during metadata read")
         directory = bool(identity.attributes & stat.FILE_ATTRIBUTE_DIRECTORY)
+        creation = information.ftCreationTime
+        access = information.ftLastAccessTime
+        created_ticks = (creation.dwHighDateTime << 32) | creation.dwLowDateTime
+        accessed_ticks = (access.dwHighDateTime << 32) | access.dwLowDateTime
         return FileInfoResult(
             request_id=request_id, path=str(path),
             kind="directory" if directory else "file",
             size=None if directory else identity.size,
             modified_at=_modified(identity.modified_ticks),
             mode=None,  # POSIX permission bits do not describe Windows ACLs.
+            created_at=_modified(created_ticks) if created_ticks else None,
+            accessed_at=_modified(accessed_ticks) if accessed_ticks else None,
+            link_count=identity.links,
+            hidden=bool(identity.attributes & stat.FILE_ATTRIBUTE_HIDDEN),
+            read_only_attribute=bool(identity.attributes & stat.FILE_ATTRIBUTE_READONLY),
+            filesystem_id=str(identity.volume),
+            file_id=str(identity.index),
         )
