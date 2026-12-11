@@ -111,6 +111,42 @@ async def test_gateway_error_preserves_status_and_detail() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "header, expected",
+    [
+        ("0123456789abcdef0123456789abcdef", "0123456789abcdef0123456789abcdef"),
+        (None, None),
+        ("untrusted-value", None),
+        ("a" * 33, None),
+        ("A" * 32, None),
+        ("a" * 32 + ", " + "b" * 32, None),
+    ],
+)
+async def test_gateway_error_preserves_only_valid_request_id(
+    header: str | None, expected: str | None,
+) -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/v1/agents/server-01/execute"
+        return httpx.Response(
+            403,
+            json={"detail": "policy denied"},
+            headers={} if header is None else {"X-Commander-Request-ID": header},
+        )
+
+    client = GatewayClient(make_settings(), transport=httpx.MockTransport(handler))
+    with pytest.raises(GatewayAPIError) as exc_info:
+        await client.execute("server-01", ["echo", "fixture"])
+    error = exc_info.value
+    assert error.status_code == 403
+    assert error.detail == "policy denied"
+    assert error.request_id == expected
+    message = "gateway request failed (403): policy denied"
+    if expected is not None:
+        message += f" [request_id={expected}]"
+    assert str(error) == message
+
+
+@pytest.mark.asyncio
 async def test_file_methods_send_structured_payloads() -> None:
     requests: list[httpx.Request] = []
 
