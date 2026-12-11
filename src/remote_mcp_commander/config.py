@@ -86,6 +86,7 @@ class Settings(BaseSettings):
     pty_input_max_bytes: int = Field(default=16_384, ge=1, le=65_536)
     allowed_roots_json: str = "[]"
     development_environment_roots_json: str = "[]"
+    development_execution_profiles_json: str = "{}"
     ollama_status_enabled: bool = False
     nvidia_status_enabled: bool = False
     accelerator_status_agent_ids_json: str = "[]"
