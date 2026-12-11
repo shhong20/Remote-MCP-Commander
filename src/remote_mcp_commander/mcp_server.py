@@ -130,6 +130,8 @@ from remote_mcp_commander.protocol import (
     WindowsDirectoryIntentResult,
     WindowsDirectoryPlanBody,
     WindowsDirectoryPlanResult,
+    WindowsFileMovePlanBody,
+    WindowsFileMovePlanResult,
     WindowsServiceConfigResult,
     WindowsServiceControlResult,
     WindowsServiceListResult,
@@ -1186,6 +1188,19 @@ def build_mcp(settings: Settings) -> MCPServer:
             approval_id=approval_id, approval_secret=approval_secret,
         )
         return await GatewayClient(settings).request_windows_directory_intent(agent_id, body)
+
+    @server.tool()
+    async def plan_windows_file_move(
+        agent_id: str,
+        source: Annotated[str, Field(min_length=1, max_length=4096)],
+        destination: Annotated[str, Field(min_length=1, max_length=4096)],
+        expected_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")],
+    ) -> WindowsFileMovePlanResult:
+        """Read-only preflight for same-directory Windows rename, never move a file."""
+        body = WindowsFileMovePlanBody(
+            source=source, destination=destination, expected_sha256=expected_sha256,
+        )
+        return await GatewayClient(settings).get_windows_file_move_plan(agent_id, body)
 
     @server.tool()
     async def plan_windows_directory(

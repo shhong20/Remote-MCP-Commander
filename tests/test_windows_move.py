@@ -7,7 +7,9 @@ import pytest
 from remote_mcp_commander.agent import windows_move
 from remote_mcp_commander.agent.windows_file_handles import open_verified_file
 from remote_mcp_commander.agent.windows_move import move_verified_windows_file
+from remote_mcp_commander.agent.windows_move_plan import plan_windows_file_move
 from remote_mcp_commander.agent.windows_security_metadata import security_descriptor_sddl
+from remote_mcp_commander.protocol import WindowsFileMovePlanRequest
 
 
 def test_move_requires_maintenance_and_same_directory(tmp_path: Path) -> None:
@@ -216,3 +218,72 @@ def test_cross_directory_move_refuses_late_target(monkeypatch, tmp_path: Path) -
         )
     assert source.read_bytes() == b"original"
     assert target.read_bytes() == b"late"
+
+
+def test_move_plan_is_read_only_opt_in():
+    from remote_mcp_commander.agent.capabilities import native_file_request_allowed
+
+    for family in ("windows", "linux", "darwin"):
+        for verified in (False, True):
+            for enabled in (False, True):
+                options = dict(
+                    family=family, verified_read_enabled=verified,
+                    directory_plan_enabled=enabled,
+                )
+                assert native_file_request_allowed(
+                    "file_windows_move_plan_request", **options,
+                ) == (family == "windows" and verified and enabled)
+                assert not native_file_request_allowed(
+                    "file_windows_move_execute_request", **options,
+                )
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows native move plan")
+def test_move_plan_never_changes_files(tmp_path: Path) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    source = root / "원본.txt"
+    target = root / "변경.txt"
+    source.write_bytes(b"original")
+    request = WindowsFileMovePlanRequest(
+        request_id="plan", source=str(source), destination=str(target),
+        expected_sha256=hashlib.sha256(b"original").hexdigest(),
+    )
+    assert plan_windows_file_move(request, roots=[root]).rejected
+    result = plan_windows_file_move(request, roots=[root], enabled=True)
+    assert not result.rejected, result.error
+    assert result.size == 8 and result.plan_sha256
+    again = plan_windows_file_move(request, roots=[root], enabled=True)
+    assert again.plan_sha256 == result.plan_sha256
+    other = request.model_copy(update={"destination": str(root / "other.txt")})
+    changed = plan_windows_file_move(other, roots=[root], enabled=True)
+    assert changed.plan_sha256 and changed.plan_sha256 != result.plan_sha256
+    assert source.read_bytes() == b"original" and not target.exists()
+    stale = request.model_copy(update={"expected_sha256": "0" * 64})
+    assert plan_windows_file_move(stale, roots=[root], enabled=True).rejected
+    target.write_bytes(b"existing")
+    assert plan_windows_file_move(request, roots=[root], enabled=True).rejected
+    assert target.read_bytes() == b"existing"
+    target.unlink()
+    os.link(source, root / "alias.txt")
+    assert plan_windows_file_move(request, roots=[root], enabled=True).rejected
+    assert source.read_bytes() == b"original" and not target.exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows native move plan")
+def test_move_plan_rejects_cross_directory_and_reserved_names(tmp_path: Path) -> None:
+    root = tmp_path / "workspace"
+    root.mkdir()
+    source = root / "source.txt"
+    source.write_bytes(b"original")
+    other = root / "other"
+    other.mkdir()
+    for target in (other / "target.txt", root / ".remote-mcp-stage-fake.tmp"):
+        request = WindowsFileMovePlanRequest(
+            request_id="plan", source=str(source), destination=str(target),
+            expected_sha256=hashlib.sha256(b"original").hexdigest(),
+        )
+        result = plan_windows_file_move(request, roots=[root], enabled=True)
+        assert result.rejected and result.plan_sha256 is None
+        assert not target.exists()
+    assert source.read_bytes() == b"original"

@@ -499,3 +499,49 @@ async def test_windows_directory_intent_gateway_requires_one_use_approval(monkey
         assert exc.value.status_code == 403 and len(socket.payloads) == 1
     finally:
         gateway.connections.pop("server-01", None)
+
+
+@pytest.mark.asyncio
+async def test_windows_move_plan_is_capability_and_response_bound(monkeypatch):
+    from remote_mcp_commander.protocol import WindowsFileMovePlanBody, WindowsFileMovePlanResult
+
+    class MoveSocket(FakeTransferWebSocket):
+        wrong = False
+
+        async def send_text(self, raw):
+            payload = json.loads(raw)
+            self.payloads.append(payload)
+            rid = payload["request_id"]
+            result = WindowsFileMovePlanResult(
+                request_id=rid, source=payload["source"],
+                destination=payload["destination"] + ("wrong" if self.wrong else ""),
+                plan_sha256="b" * 64, size=3,
+            )
+            gateway.connections["server-01"].pending[rid].set_result(result)
+
+    ws = MoveSocket()
+    install_connection(ws)
+    monkeypatch.setattr(gateway, "audit", lambda *args, **kwargs: None)
+    body = WindowsFileMovePlanBody(
+        source=r"C:\Workspace\source.txt", destination=r"C:\Workspace\new.txt",
+        expected_sha256="a" * 64,
+    )
+    personal = Settings(_env_file=None, operation_mode="personal")
+    hardened = Settings(_env_file=None, operation_mode="hardened")
+    try:
+        with pytest.raises(HTTPException) as denied:
+            await gateway.get_windows_file_move_plan("server-01", body, personal)
+        assert denied.value.status_code == 409
+        gateway.connections["server-01"].capabilities = ["file.windows_move_plan"]
+        with pytest.raises(HTTPException) as denied:
+            await gateway.get_windows_file_move_plan("server-01", body, hardened)
+        assert denied.value.status_code == 403 and not ws.payloads
+        result = await gateway.get_windows_file_move_plan("server-01", body, personal)
+        assert result.plan_sha256 == "b" * 64 and result.size == 3
+        assert ws.payloads[0]["type"] == "file_windows_move_plan_request"
+        ws.wrong = True
+        with pytest.raises(HTTPException) as denied:
+            await gateway.get_windows_file_move_plan("server-01", body, personal)
+        assert denied.value.status_code == 502
+    finally:
+        gateway.connections.pop("server-01", None)

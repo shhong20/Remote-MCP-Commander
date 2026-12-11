@@ -108,6 +108,8 @@ from remote_mcp_commander.protocol import (
     WindowsDirectoryIntentResult,
     WindowsDirectoryPlanBody,
     WindowsDirectoryPlanResult,
+    WindowsFileMovePlanBody,
+    WindowsFileMovePlanResult,
     WindowsServiceConfigResult,
     WindowsServiceControlResult,
     WindowsServiceListResult,
@@ -861,6 +863,15 @@ class GatewayClient:
             json_body=body.model_dump(), timeout_s=self.settings.transfer_request_timeout_s,
         )
         return WindowsDirectoryIntentResult.model_validate(payload)
+
+    async def get_windows_file_move_plan(
+        self, agent_id: str, body: WindowsFileMovePlanBody,
+    ) -> WindowsFileMovePlanResult:
+        payload = await self._request(
+            "POST", f"/api/v1/agents/{agent_id}/files/windows/move-plan",
+            json_body=body.model_dump(), timeout_s=self.settings.transfer_request_timeout_s,
+        )
+        return WindowsFileMovePlanResult.model_validate(payload)
 
     async def get_windows_directory_plan(
         self, agent_id: str, body: WindowsDirectoryPlanBody,

@@ -298,6 +298,9 @@ from remote_mcp_commander.protocol import (
     WindowsDirectoryPlanBody,
     WindowsDirectoryPlanRequest,
     WindowsDirectoryPlanResult,
+    WindowsFileMovePlanBody,
+    WindowsFileMovePlanRequest,
+    WindowsFileMovePlanResult,
     WindowsServiceConfigBody,
     WindowsServiceConfigRequest,
     WindowsServiceConfigResult,
@@ -326,6 +329,7 @@ AgentReply = (
     | ReplacementCommitIntentResult
     | ReplacementStatusResult
     | WindowsDirectoryPlanResult
+    | WindowsFileMovePlanResult
     | WindowsDirectoryIntentResult
     | UploadChunkResult
     | UploadFinishResult
@@ -2655,6 +2659,41 @@ async def write_binary_file(
 
 
 @app.post(
+    "/api/v1/agents/{agent_id}/files/windows/move-plan",
+    dependencies=[Depends(require_control_token)],
+)
+async def get_windows_file_move_plan(
+    agent_id: str, body: WindowsFileMovePlanBody, settings: SettingsDep,
+) -> WindowsFileMovePlanResult:
+    if not settings.personal_mode:
+        raise HTTPException(status_code=403, detail="file move planning requires personal mode")
+    connection = connections.get(agent_id)
+    if connection is None:
+        raise HTTPException(status_code=404, detail="agent not connected")
+    require_agent_capability(connection, "file.windows_move_plan")
+    request_id = uuid.uuid4().hex
+    future = pending_request(connection, request_id)
+    try:
+        request = WindowsFileMovePlanRequest(request_id=request_id, **body.model_dump())
+        await connection.websocket.send_text(request.model_dump_json())
+        reply = await asyncio.wait_for(future, timeout=settings.transfer_request_timeout_s)
+        if not isinstance(reply, WindowsFileMovePlanResult) or (
+            reply.request_id != request_id or reply.source != body.source
+            or reply.destination != body.destination
+            or (not reply.rejected and reply.plan_sha256 is None)
+        ):
+            raise HTTPException(status_code=502, detail="unexpected agent response")
+        audit("windows_file_move_plan_read", agent_id=agent_id, rejected=reply.rejected)
+        return reply
+    except TimeoutError as exc:
+        raise HTTPException(status_code=504, detail="move planning timed out") from exc
+    except ConnectionError as exc:
+        raise HTTPException(status_code=503, detail="agent disconnected") from exc
+    finally:
+        connection.pending.pop(request_id, None)
+
+
+@app.post(
     "/api/v1/agents/{agent_id}/directories/windows/plan",
     dependencies=[Depends(require_control_token)],
 )
@@ -4637,6 +4676,8 @@ async def agent_socket(websocket: WebSocket, agent_id: str) -> None:
                 reply = ReplacementCommitIntentResult.model_validate(payload)
             elif message_type == "directory_windows_intent_result":
                 reply = WindowsDirectoryIntentResult.model_validate(payload)
+            elif message_type == "file_windows_move_plan_result":
+                reply = WindowsFileMovePlanResult.model_validate(payload)
             elif message_type == "directory_windows_plan_result":
                 reply = WindowsDirectoryPlanResult.model_validate(payload)
             elif message_type == "file_replacement_status_result":

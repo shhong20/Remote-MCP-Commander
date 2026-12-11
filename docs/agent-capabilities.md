@@ -44,3 +44,17 @@ Windows native commands and ConPTY reject custom cwd and nonempty environment
 overrides. See [Working directory support](working-directory.md).
 
 Older Agents that omit the field remain compatible and appear with an empty capability list. This allows rolling upgrades without changing the existing WebSocket protocol all at once.
+
+
+### Windows file move preflight
+
+`plan_windows_file_move` is available only in personal mode with the
+existing verified-read and Windows directory-plan opt-ins and configured
+roots. It checks a same-directory rename of an ordinary single-link file
+(up to 16 MiB), the expected source SHA-256, default data stream, source
+security, and an absent destination. The native handle identities and
+source security digest contribute to a read-only plan digest. A plan is
+not an authorization or guarantee of later success. It does not move,
+copy, delete, or overwrite anything. Cross-directory and cross-root plans
+are not supported in this first step. Existing local exclusive-maintenance
+move requirements are unchanged; there is no remote commit route.
