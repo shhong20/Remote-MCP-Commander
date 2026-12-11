@@ -189,3 +189,25 @@ def test_large_lib_directory_uses_targeted_python_lookup(tmp_path, monkeypatch):
     result = inventory.discover_development_inventory(settings([root], [root]))
     assert result.state == "complete"
     assert result.environments[0].pytest_metadata_versions == ["8.4.2"]
+
+
+
+@pytest.mark.parametrize(
+    ("metadata", "versions", "state"),
+    [
+        ("version_info = 3.12.10.final.0", ["3.12.10"], "complete"),
+        ("version_info = 3.12.10", ["3.12.10"], "complete"),
+        ("version = 3.12.10\nversion_info = 3.12.10.final.0", ["3.12.10"], "complete"),
+        ("version = 3.12.10\nversion_info = 3.11.7.final.0", ["3.11.7", "3.12.10"], "partial"),
+        ("version_info = 3.13.0.candidate.1", [], "partial"),
+        ("version_info = /untrusted/path", [], "partial"),
+        ("version = 3.12.10\nversion_info = invalid", ["3.12.10"], "partial"),
+    ],
+)
+def test_venv_version_marker_formats(tmp_path, metadata, versions, state):
+    root = tmp_path.resolve()
+    (root / "pyvenv.cfg").write_text(metadata)
+    result = inventory.discover_development_inventory(settings([root], [root]))
+    assert result.state == state
+    assert result.environments[0].python_metadata_versions == versions
+    assert "/untrusted/path" not in result.model_dump_json()

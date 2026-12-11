@@ -98,11 +98,24 @@ def _venv_version(fd: int) -> tuple[list[str], bool]:
     if len(raw) > MAX_CFG_BYTES:
         return [], True
     versions = set()
+    incomplete = False
     for line in raw.decode("utf-8", errors="replace").splitlines():
         key, sep, value = line.partition("=")
-        if sep and key.strip() == "version" and re.fullmatch(VERSION, value.strip()):
-            versions.add(value.strip())
-    return sorted(versions)[:8], len(versions) > 8
+        key, value = key.strip(), value.strip()
+        if not sep or key not in {"version", "version_info"}:
+            continue
+        if key == "version_info":
+            # virtualenv uses a five-part interpreter version tuple.
+            # Do not represent prerelease metadata as a final release.
+            match = re.fullmatch(r"([0-9]{1,5}\.[0-9]{1,5}\.[0-9]{1,5})\.final\.0", value)
+            if match:
+                value = match.group(1)
+        if re.fullmatch(VERSION, value):
+            versions.add(value)
+        else:
+            incomplete = True
+    # Conflicting markers are observations, not a selected runtime version.
+    return sorted(versions)[:8], incomplete or len(versions) > 1
 
 
 def _pip_pytest_versions(fd: int, budget: _MetadataBudget) -> tuple[list[str], bool]:
