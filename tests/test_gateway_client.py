@@ -1646,3 +1646,20 @@ async def test_pdf_rewrite_client_uses_structured_route() -> None:
     assert '"source_path":"/home/ubuntu/source.pdf"' in body
     assert '"kind":"markdown"' in body
     assert '"expected_source_sha256":"aaaaaaaaaaaaaaaa' in body
+
+
+@pytest.mark.asyncio
+async def test_command_session_client_preserves_optional_diagnostics():
+    def handler(request):
+        return httpx.Response(200, json={
+            "request_id": "r", "session_id": "a" * 32, "state": "failed",
+            "rejected": True, "error": "invalid directory",
+            "error_code": "invalid_execution_context",
+            "error_detail_code": "working_directory_invalid",
+        })
+
+    client = GatewayClient(make_settings(), transport=httpx.MockTransport(handler))
+    result = await client.start_command_session("server-01", ["uptime"])
+    assert result.rejected
+    assert result.error_code == "invalid_execution_context"
+    assert result.error_detail_code == "working_directory_invalid"

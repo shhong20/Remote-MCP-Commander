@@ -175,3 +175,15 @@ def test_command_session_optional_error_codes_are_backward_compatible():
         "error_detail_code": "working_directory_invalid",
     })
     assert CommandSessionSnapshot.model_validate_json(updated.model_dump_json()) == updated
+
+
+def test_pty_optional_diagnostics_preserve_legacy_snapshot():
+    legacy = {"request_id": "r", "session_id": "a" * 32, "state": "failed",
+              "rejected": True, "error": "legacy"}
+    snapshot = PtySessionSnapshot.model_validate(legacy)
+    assert snapshot.error_code is None and snapshot.error_detail_code is None
+    updated = PtySessionSnapshot.model_validate({
+        **legacy, "error_code": "invalid_execution_context",
+        "error_detail_code": "environment_invalid",
+    })
+    assert PtySessionSnapshot.model_validate_json(updated.model_dump_json()) == updated

@@ -47,3 +47,9 @@ failures, active command limits and execution timeout. Older responses may
 omit either field; unknown or unclassified failures may have null codes.
 These codes describe Agent responses, not Gateway HTTP errors, and do not
 change command policy or authorize retries.
+
+PTY snapshots also expose the optional diagnostic fields. POSIX PTY start
+validation distinguishes working-directory and environment failures. Windows
+ConPTY reports selected approval, dimension and timeout failures; other
+failures may remain unclassified. Input, resize and output response models
+are unchanged.

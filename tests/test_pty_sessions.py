@@ -351,3 +351,24 @@ async def test_pty_session_signal_rechecks_identity_and_targets_group(
     assert seen and seen[0][0] == started.pid
     monkeypatch.undo()
     await manager.cancel("cancel", session_id)
+
+
+@pytest.mark.asyncio
+async def test_pty_context_diagnostics_precede_launch(tmp_path, monkeypatch):
+    from remote_mcp_commander.agent import pty_ops
+
+    make_fake_terminal(tmp_path, "print('unused')")
+    def fail_launch():
+        raise AssertionError("PTY should not be opened")
+    monkeypatch.setattr(pty_ops.os, "openpty", fail_launch)
+    manager = make_manager(exec_search_path=str(tmp_path), roots=[tmp_path])
+    for kwargs, detail in [
+        ({"cwd": "."}, "working_directory_invalid"),
+        ({"env_overrides": {"DEMO_FLAG": "blocked"}}, "environment_invalid"),
+    ]:
+        result = await manager.start(
+            "r", "a" * 32, ["terminal"], columns=80, rows=24, **kwargs,
+        )
+        assert result.rejected and result.state == "failed"
+        assert result.error_code == "invalid_execution_context"
+        assert result.error_detail_code == detail

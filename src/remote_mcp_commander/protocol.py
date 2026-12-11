@@ -2734,6 +2734,8 @@ class PtySessionSnapshot(BaseModel):
     output_truncated: bool = False
     rejected: bool = False
     error: str | None = None
+    error_code: CommandErrorCode | None = None
+    error_detail_code: CommandErrorDetailCode | None = None
 
 
 class PtySessionOutput(BaseModel):

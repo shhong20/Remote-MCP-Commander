@@ -19,6 +19,7 @@ from remote_mcp_commander.agent.windows_conpty_policy import resolve_conpty_prof
 from remote_mcp_commander.config import Settings
 from remote_mcp_commander.protocol import (
     SESSION_ID_PATTERN,
+    CommandErrorCode,
     ProcessSignal,
     PtySessionDiscardResult,
     PtySessionInputResult,
@@ -57,10 +58,13 @@ class WindowsPtySessionManager:
         self._closed = False
 
     @staticmethod
-    def _reject(request_id: str, session_id: str, error: str) -> PtySessionSnapshot:
+    def _reject(
+        request_id: str, session_id: str, error: str,
+        *, error_code: CommandErrorCode | None = None,
+    ) -> PtySessionSnapshot:
         return PtySessionSnapshot(
             request_id=request_id, session_id=session_id, state="failed",
-            rejected=True, error=error,
+            rejected=True, error=error, error_code=error_code,
         )
 
     async def status(self, request_id: str, session_id: str) -> PtySessionSnapshot:
@@ -68,11 +72,13 @@ class WindowsPtySessionManager:
         if session is None:
             return self._reject(request_id, session_id, "PTY session not found")
         view = session.native.snapshot()
+        state = protocol_state(view)
         return PtySessionSnapshot(
             request_id=request_id, session_id=session_id, executable=session.profile,
-            pid=view.pid, state=protocol_state(view), columns=view.columns, rows=view.rows,
+            pid=view.pid, state=state, columns=view.columns, rows=view.rows,
             started_at=session.started_at, returncode=view.returncode, output=view.text,
             output_truncated=view.truncated, error=view.error,
+            error_code="execution_timeout" if state == "timed_out" else None,
         )
 
     async def start(
@@ -83,9 +89,15 @@ class WindowsPtySessionManager:
         if not re.fullmatch(SESSION_ID_PATTERN, session_id):
             raise ValueError("invalid PTY session ID")
         if not approved_start:
-            return self._reject(request_id, session_id, "Windows terminal approval required")
+            return self._reject(
+                request_id, session_id, "Windows terminal approval required",
+                error_code="policy_rejected",
+            )
         if not 20 <= columns <= 500 or not 5 <= rows <= 200:
-            return self._reject(request_id, session_id, "invalid PTY dimensions")
+            return self._reject(
+                request_id, session_id, "invalid PTY dimensions",
+                error_code="invalid_execution_context",
+            )
         try:
             plan = resolve_conpty_profile(
                 argv, enabled=self.settings.windows_conpty_enabled,
