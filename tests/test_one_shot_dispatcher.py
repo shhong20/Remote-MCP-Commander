@@ -70,6 +70,7 @@ async def test_dispatcher_rejects_when_active_limit_is_reached(monkeypatch) -> N
     rejected = json.loads(sent[0])
     assert rejected["request_id"] == "req-2"
     assert rejected["rejected"] is True
+    assert rejected["error_detail_code"] == "active_command_limit"
     release.set()
     await dispatcher.cancel_all()
 

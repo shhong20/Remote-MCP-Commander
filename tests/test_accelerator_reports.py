@@ -68,3 +68,62 @@ def test_nvidia_empty_processes_and_unavailable():
     assert not report.processes
     assert parse_nvidia_status(None, None).state == "unavailable"
     assert parse_nvidia_status("x" * (MAX_REPORT_BYTES + 1), None).state == "invalid"
+
+
+def test_ollama_optional_model_metadata():
+    details = {
+        "family": "qwen3", "parameter_size": "35.0B",
+        "quantization_level": "Q4_K_M", "parent_model": "/private/model",
+    }
+    report = parse_ollama_status(
+        {"version": "0.12.3"},
+        {"models": [{"name": "fixture:35b", "details": details}]},
+        {"models": [{
+            "name": "fixture:35b", "details": details,
+            "context_length": 8192, "size": 200, "size_vram": 100,
+        }]},
+    )
+    assert report.state == "complete"
+    assert report.installed[0].family == "qwen3"
+    assert report.installed[0].parameter_size == "35.0B"
+    assert report.installed[0].quantization_level == "Q4_K_M"
+    assert report.installed[0].context_length is None
+    assert report.loaded[0].context_length == 8192
+    assert "/private/model" not in report.model_dump_json()
+
+
+def test_ollama_invalid_optional_metadata_is_partial():
+    report = parse_ollama_status(
+        {"version": "0.12.3"},
+        {"models": [{"name": "fixture:1b", "details": {
+            "family": "/private/model", "parameter_size": 35,
+            "quantization_level": "x" * 33,
+        }}]},
+        {"models": [{"name": "fixture:1b", "context_length": True}]},
+    )
+    assert report.state == "partial"
+    assert report.installed[0].family is None
+    assert report.installed[0].parameter_size is None
+    assert report.installed[0].quantization_level is None
+    assert report.loaded[0].context_length is None
+    assert "/private/model" not in report.model_dump_json()
+
+
+def test_ollama_missing_optional_metadata_remains_compatible():
+    report = parse_ollama_status(
+        {"version": "0.12.3"},
+        {"models": [{"name": "fixture:1b"}]},
+        {"models": [{"name": "fixture:1b"}]},
+    )
+    assert report.state == "complete"
+    assert report.loaded[0].context_length is None
+    assert report.loaded[0].quantization_level is None
+
+
+def test_ollama_zero_context_is_unknown():
+    report = parse_ollama_status(
+        {"version": "0.12.3"}, {"models": []},
+        {"models": [{"name": "fixture:1b", "context_length": 0}]},
+    )
+    assert report.state == "partial"
+    assert report.loaded[0].context_length is None

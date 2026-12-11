@@ -7,6 +7,13 @@ service, issue a GPU command, or connect to a network endpoint.
 
 ## Ollama
 
+Optional model metadata includes family, parameter size and quantization
+level from the existing status responses. Loaded models may additionally
+report their current context length; this is not the model maximum. Missing
+fields remain unknown, and invalid nonempty values mark the report partial.
+Only bounded allowlisted metadata is retained. No additional HTTP requests
+or model operations are introduced.
+
 The accepted inputs are status objects corresponding to version, installed
 model inventory, and currently loaded model inventory. Installed and loaded
 lists remain separate. Size and VRAM fields are bytes when present.

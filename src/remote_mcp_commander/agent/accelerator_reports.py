@@ -26,6 +26,10 @@ class OllamaModelStatus(BaseModel):
     name: str = Field(max_length=192)
     size_bytes: Number | None = None
     vram_bytes: Number | None = None
+    family: str | None = Field(default=None, max_length=64)
+    parameter_size: str | None = Field(default=None, max_length=32)
+    quantization_level: str | None = Field(default=None, max_length=32)
+    context_length: Number | None = None
 
 
 class OllamaStatus(BaseModel):
@@ -87,7 +91,33 @@ def _models(payload: object, *, loaded: bool):
             clipped = True
         if loaded and model.get("size_vram") is not None and vram is None:
             clipped = True
-        items.append(OllamaModelStatus(name=name, size_bytes=size, vram_bytes=vram))
+        details = model.get("details")
+        if details is not None and not isinstance(details, dict):
+            clipped = True
+        details = details if isinstance(details, dict) else {}
+        fields = {}
+        for key, pattern in (
+            ("family", r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}"),
+            ("parameter_size", r"[0-9]{1,12}(?:\.[0-9]{1,8})?[KMBT]?"),
+            ("quantization_level", r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}"),
+        ):
+            value = details.get(key)
+            if value is None or value == "":
+                continue
+            if not isinstance(value, str) or not re.fullmatch(pattern, value):
+                clipped = True
+                continue
+            fields[key] = value
+        context = _uint(model.get("context_length")) if loaded else None
+        if loaded and model.get("context_length") is not None and (
+            context is None or context == 0
+        ):
+            clipped = True
+            context = None
+        items.append(OllamaModelStatus(
+            name=name, size_bytes=size, vram_bytes=vram, context_length=context,
+            **fields,
+        ))
     return items, True, clipped
 
 

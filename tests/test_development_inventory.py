@@ -112,6 +112,8 @@ def test_conda_pip_pytest_metadata_combined(tmp_path):
     (site / "pytest-8.3.5.dist-info").mkdir(parents=True)
     result = inventory.discover_development_inventory(settings([root], [root]))
     assert result.environments[0].pytest_metadata_versions == ["8.0.0", "8.3.5"]
+    assert result.state == "partial"
+    assert not result.truncated
 
 
 def test_oversize_venv_metadata_is_partial(tmp_path):
@@ -189,3 +191,67 @@ def test_large_lib_directory_uses_targeted_python_lookup(tmp_path, monkeypatch):
     result = inventory.discover_development_inventory(settings([root], [root]))
     assert result.state == "complete"
     assert result.environments[0].pytest_metadata_versions == ["8.4.2"]
+
+
+
+@pytest.mark.parametrize(
+    ("metadata", "versions", "state"),
+    [
+        ("version_info = 3.12.10.final.0", ["3.12.10"], "complete"),
+        ("version_info = 3.12.10", ["3.12.10"], "complete"),
+        ("version = 3.12.10\nversion_info = 3.12.10.final.0", ["3.12.10"], "complete"),
+        ("version = 3.12.10\nversion_info = 3.11.7.final.0", ["3.11.7", "3.12.10"], "partial"),
+        ("version_info = 3.13.0.candidate.1", [], "partial"),
+        ("version_info = /untrusted/path", [], "partial"),
+        ("version = 3.12.10\nversion_info = invalid", ["3.12.10"], "partial"),
+    ],
+)
+def test_venv_version_marker_formats(tmp_path, metadata, versions, state):
+    root = tmp_path.resolve()
+    (root / "pyvenv.cfg").write_text(metadata)
+    result = inventory.discover_development_inventory(settings([root], [root]))
+    assert result.state == state
+    assert result.environments[0].python_metadata_versions == versions
+    assert "/untrusted/path" not in result.model_dump_json()
+
+
+def test_conda_conflicting_python_versions_are_partial(tmp_path):
+    root = tmp_path.resolve()
+    meta = root / "conda-meta"
+    meta.mkdir()
+    for version in ("3.11.7", "3.12.10"):
+        (meta / f"python-{version}-build.json").touch()
+    result = inventory.discover_development_inventory(settings([root], [root]))
+    assert result.state == "partial"
+    assert not result.truncated
+    assert result.unreadable_count == 0
+    assert result.environments[0].python_metadata_versions == ["3.11.7", "3.12.10"]
+
+
+def test_conda_matching_pip_and_conda_versions_are_not_conflicts(tmp_path):
+    root = tmp_path.resolve()
+    meta = root / "conda-meta"
+    meta.mkdir()
+    (meta / "python-3.12.10-build.json").touch()
+    (meta / "pytest-8.4.2-build.json").touch()
+    (root / "lib/python3.12/site-packages/pytest-8.4.2.dist-info").mkdir(parents=True)
+    result = inventory.discover_development_inventory(settings([root], [root]))
+    assert result.state == "complete"
+    assert result.environments[0].pytest_metadata_versions == ["8.4.2"]
+
+
+def test_conda_without_python_is_a_valid_environment(tmp_path):
+    root = tmp_path.resolve()
+    (root / "conda-meta").mkdir()
+    result = inventory.discover_development_inventory(settings([root], [root]))
+    assert result.state == "complete"
+    assert result.environments[0].python_metadata_versions == []
+
+
+def test_venv_conflicting_versions_are_not_scan_truncation(tmp_path):
+    root = tmp_path.resolve()
+    (root / "pyvenv.cfg").write_text("version = 3.12.10\nversion_info = 3.11.7.final.0")
+    result = inventory.discover_development_inventory(settings([root], [root]))
+    assert result.state == "partial"
+    assert not result.truncated
+    assert result.unreadable_count == 0
