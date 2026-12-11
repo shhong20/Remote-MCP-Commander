@@ -15,6 +15,8 @@ from remote_mcp_commander.protocol import DevelopmentEnvironment, DevelopmentInv
 MAX_ROOTS = 8
 MAX_ENVS = 32
 MAX_ENTRIES = 512
+MAX_METADATA_ENTRIES = 8192
+MAX_TOTAL_METADATA_ENTRIES = 65536
 SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}")
 VERSION = r"[0-9]{1,5}(?:\.[0-9]{1,5}){1,2}"
 PYTHON = re.compile(rf"python-({VERSION})-[^/]+\.json")
@@ -60,6 +62,33 @@ def _names(fd: int, *, directories: bool):
     return sorted(names), len(page) > MAX_ENTRIES
 
 
+class _MetadataBudget:
+    def __init__(self):
+        self.remaining = MAX_TOTAL_METADATA_ENTRIES
+
+
+def _metadata_names(
+    fd: int, patterns: tuple[re.Pattern[str], ...], *,
+    directories: bool, budget: _MetadataBudget,
+) -> tuple[list[str], bool]:
+    """Scan names within a separate shared budget; stat only matching entries."""
+    names: list[str] = []
+    limit = min(MAX_METADATA_ENTRIES, budget.remaining)
+    if limit <= 0:
+        return [], True
+    with os.scandir(fd) as entries:
+        for index, entry in enumerate(islice(entries, limit + 1)):
+            if index == limit:
+                return sorted(names), True
+            budget.remaining -= 1
+            if not any(pattern.fullmatch(entry.name) for pattern in patterns):
+                continue
+            if (entry.is_dir(follow_symlinks=False) if directories
+                    else entry.is_file(follow_symlinks=False)):
+                names.append(entry.name)
+    return sorted(names), False
+
+
 def _venv_version(fd: int) -> tuple[list[str], bool]:
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
     with os.fdopen(os.open("pyvenv.cfg", flags, dir_fd=fd), "rb") as cfg:
@@ -76,7 +105,7 @@ def _venv_version(fd: int) -> tuple[list[str], bool]:
     return sorted(versions)[:8], len(versions) > 8
 
 
-def _pip_pytest_versions(fd: int) -> tuple[list[str], bool]:
+def _pip_pytest_versions(fd: int, budget: _MetadataBudget) -> tuple[list[str], bool]:
     found: set[str] = set()
     try:
         with _dir(fd, "lib") as lib:
@@ -86,7 +115,9 @@ def _pip_pytest_versions(fd: int) -> tuple[list[str], bool]:
             for name in candidates[:MAX_PYTHON_LIBS]:
                 try:
                     with _dir(lib, name) as python_lib, _dir(python_lib, "site-packages") as site:
-                        entries, clipped = _names(site, directories=True)
+                        entries, clipped = _metadata_names(
+                            site, (PYTEST_DIST,), directories=True, budget=budget,
+                        )
                         cut |= clipped
                         for entry in entries:
                             match = PYTEST_DIST.fullmatch(entry)
@@ -103,10 +134,12 @@ def _pip_pytest_versions(fd: int) -> tuple[list[str], bool]:
     return sorted(found)[:8], cut or len(found) > 8
 
 
-def _inspect(fd: int, index: int, name: str):
+def _inspect(fd: int, index: int, name: str, budget: _MetadataBudget):
     try:
         with _dir(fd, "conda-meta") as meta:
-            names, cut = _names(meta, directories=False)
+            names, cut = _metadata_names(
+                meta, (PYTHON, PYTEST), directories=False, budget=budget,
+            )
     except FileNotFoundError:
         try:
             info = os.stat("pyvenv.cfg", dir_fd=fd, follow_symlinks=False)
@@ -115,7 +148,7 @@ def _inspect(fd: int, index: int, name: str):
         if not stat.S_ISREG(info.st_mode):
             return None, False
         python, cut = _venv_version(fd)
-        pytest, pip_cut = _pip_pytest_versions(fd)
+        pytest, pip_cut = _pip_pytest_versions(fd, budget)
         return DevelopmentEnvironment(
             root_index=index, name=name, kind="venv",
             python_metadata_versions=python,
@@ -124,15 +157,16 @@ def _inspect(fd: int, index: int, name: str):
 
     def versions(pattern):
         found = {m.group(1) for n in names if (m := pattern.fullmatch(n))}
-        return sorted(found)[:8]
+        return sorted(found)
 
-    pip_versions, pip_cut = _pip_pytest_versions(fd)
+    pip_versions, pip_cut = _pip_pytest_versions(fd, budget)
+    python_versions = versions(PYTHON)
     pytest_versions = sorted(set(versions(PYTEST)) | set(pip_versions))
     return DevelopmentEnvironment(
         root_index=index, name=name, kind="conda",
-        python_metadata_versions=versions(PYTHON),
+        python_metadata_versions=python_versions[:8],
         pytest_metadata_versions=pytest_versions[:8],
-    ), cut or pip_cut or len(pytest_versions) > 8
+    ), cut or pip_cut or len(pytest_versions) > 8 or len(python_versions) > 8
 
 
 def _absolute(value: str) -> Path:
@@ -174,6 +208,7 @@ def discover_development_inventory(settings: Settings) -> DevelopmentInventory:
     truncated = False
     unreadable = 0
     remaining = MAX_ENVS
+    budget = _MetadataBudget()
     for index, path in enumerate(roots):
         if remaining <= 0:
             truncated = True
@@ -181,7 +216,7 @@ def discover_development_inventory(settings: Settings) -> DevelopmentInventory:
         try:
             with _root(path) as fd:
                 remaining -= 1
-                item, cut = _inspect(fd, index, "root")
+                item, cut = _inspect(fd, index, "root", budget)
                 truncated |= cut
                 if item is not None:
                     results.append(item)
@@ -200,7 +235,7 @@ def discover_development_inventory(settings: Settings) -> DevelopmentInventory:
                             remaining -= 1
                             try:
                                 with _dir(envs, name) as child:
-                                    item, cut = _inspect(child, index, name)
+                                    item, cut = _inspect(child, index, name, budget)
                                 truncated |= cut
                                 if item is not None:
                                     results.append(item)

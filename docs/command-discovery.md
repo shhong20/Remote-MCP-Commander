@@ -46,7 +46,10 @@ No settings are changed by a discovery request.
 
 The inventory is enabled only on Personal-mode POSIX agents supporting
 directory descriptors and no-follow opens. It inspects at most 8 configured
-roots, 32 candidate environments and 512 entries per directory. It examines
+roots, 32 candidate environments and 512 entries per structural directory.
+Package metadata scans use a separate 8192-entry per-directory limit and
+a shared 65536-entry budget per inventory; only matching metadata names
+are inspected for file type. It examines
 a Conda prefix and immediate children of its envs directory. An explicit
 venv is recognized by its regular pyvenv.cfg marker. Symlinks are not
 followed. Package contents and executables are not opened. For venvs, only

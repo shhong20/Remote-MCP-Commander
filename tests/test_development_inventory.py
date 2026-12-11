@@ -132,3 +132,44 @@ def test_venv_library_symlink_not_followed(tmp_path):
     result = inventory.discover_development_inventory(settings([root], [root]))
     assert result.state == "partial"
     assert result.environments[0].pytest_metadata_versions == []
+
+
+def test_large_site_packages_uses_separate_metadata_budget(tmp_path, monkeypatch):
+    root = tmp_path.resolve()
+    (root / "pyvenv.cfg").write_text("version = 3.12.12")
+    site = root / "lib" / "python3.12" / "site-packages"
+    site.mkdir(parents=True)
+    for i in range(730):
+        (site / f"package_{i}").mkdir()
+    (site / "pytest-8.4.2.dist-info").mkdir()
+    monkeypatch.setattr(inventory, "MAX_ENTRIES", 8)
+    result = inventory.discover_development_inventory(settings([root], [root]))
+    assert result.state == "complete"
+    assert result.environments[0].pytest_metadata_versions == ["8.4.2"]
+
+
+def test_metadata_budget_is_bounded_and_marks_partial(tmp_path, monkeypatch):
+    root = tmp_path.resolve()
+    (root / "conda-meta").mkdir()
+    for i in range(8):
+        (root / "conda-meta" / f"package-{i}.json").touch()
+    monkeypatch.setattr(inventory, "MAX_METADATA_ENTRIES", 4)
+    result = inventory.discover_development_inventory(settings([root], [root]))
+    assert result.state == "partial"
+    assert result.truncated
+
+
+def test_metadata_budget_shared_across_environments(tmp_path, monkeypatch):
+    root = tmp_path.resolve()
+    (root / "conda-meta").mkdir()
+    for name in ("a", "b"):
+        meta = root / "envs" / name / "conda-meta"
+        meta.mkdir(parents=True)
+        (meta / "python-3.12.12-build.json").touch()
+    monkeypatch.setattr(inventory, "MAX_TOTAL_METADATA_ENTRIES", 1)
+    result = inventory.discover_development_inventory(settings([root], [root]))
+    assert result.state == "partial"
+    assert result.truncated
+    assert len(result.environments) == 3
+    assert result.environments[1].python_metadata_versions == ["3.12.12"]
+    assert result.environments[2].python_metadata_versions == []
