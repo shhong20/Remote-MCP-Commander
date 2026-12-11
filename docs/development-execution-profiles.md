@@ -116,3 +116,25 @@ never exposed or retained after the call, and a match does not authorize
 execution or attest executable contents or runtime dependencies. A later
 path-based launch would still have a race. Platforms without O_PATH return
 unavailable rather than silently accepting a weaker binding check.
+
+## Approval binding and audit projection (local contract)
+
+The proposed operation identity is development.profile.execute. A versioned
+canonical digest binds the Agent, registered profile, tool, snapshot digest,
+arguments, cwd, environment overrides and effective timeout in milliseconds.
+The environment is canonicalized by key and validated with the existing
+override policy. Changed inputs produce a different approval target.
+The existing in-memory ApprovalStore is tested using synthetic grants:
+wrong operation or target does not authorize a request, and a successful
+consume cannot be repeated. No new operation is accepted by the live
+approval issuance API at this stage.
+
+The audit projection records identifiers, the binding digest, argument and
+environment counts, cwd presence and timeout, not raw arguments, cwd,
+environment values or approval secrets. A digest is not encryption and
+must not be treated as protection for low-entropy secrets. Production
+integration must obtain the snapshot digest from independently verified
+Agent evidence, validate effective context, use the existing authenticated
+administrator issuance route and mandatory audit journal, and deny dispatch
+on audit or approval failure. The helpers do not issue live grants, write
+audit events, authorize execution or launch a process.
