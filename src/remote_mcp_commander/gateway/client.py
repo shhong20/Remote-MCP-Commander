@@ -11,6 +11,7 @@ from remote_mcp_commander.protocol import (
     AcceleratorStatusResult,
     AgentInfo,
     AgentList,
+    ApprovedTextCreateBody,
     ArchiveCreateBody,
     ArchiveCreateResult,
     ArchiveExtractBody,
@@ -888,6 +889,16 @@ class GatewayClient:
             json_body=body.model_dump(), timeout_s=self.settings.transfer_request_timeout_s,
         )
         return ReplacementPrepareResult.model_validate(payload)
+
+    async def create_approved_text_file(
+        self, agent_id: str, body: ApprovedTextCreateBody,
+    ) -> UploadFinishResult:
+        payload = await self._request(
+            "POST", f"/api/v1/agents/{agent_id}/files/create-approved-text",
+            json_body=body.model_dump(),
+            timeout_s=4 * self.settings.transfer_request_timeout_s,
+        )
+        return UploadFinishResult.model_validate(payload)
 
     async def start_upload_transfer(
         self,

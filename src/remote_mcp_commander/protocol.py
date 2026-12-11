@@ -647,6 +647,16 @@ class UploadStartBody(BaseModel):
     )
 
 
+class ApprovedTextCreateBody(BaseModel):
+    """Create-only request; approval binds UTF-8 byte count and digest."""
+
+    model_config = ConfigDict(extra="forbid")
+    path: str = Field(min_length=1, max_length=4096)
+    content: str = Field(max_length=262_144)
+    approval_id: str = Field(min_length=8, max_length=256)
+    approval_secret: str = Field(min_length=16, max_length=512)
+
+
 class UploadChunkBody(BaseModel):
     offset: int = Field(ge=0, le=1_073_741_824)
     data_base64: str = Field(max_length=349_528)

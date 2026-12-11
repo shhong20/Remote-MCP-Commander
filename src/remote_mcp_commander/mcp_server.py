@@ -26,6 +26,7 @@ from remote_mcp_commander.protocol import (
     AGENT_ID_PATTERN,
     AcceleratorStatusResult,
     AgentInfo,
+    ApprovedTextCreateBody,
     ArchiveCreateResult,
     ArchiveExtractResult,
     ArchiveInspectResult,
@@ -1228,6 +1229,25 @@ def build_mcp(settings: Settings) -> MCPServer:
             approval_id=approval_id, approval_secret=approval_secret,
         )
         return await GatewayClient(settings).prepare_file_replacement(agent_id, body)
+
+    @server.tool()
+    async def create_approved_text_file(
+        agent_id: str,
+        path: Annotated[str, Field(min_length=1, max_length=4096)],
+        content: Annotated[str, Field(max_length=262_144)],
+        approval_id: Annotated[str, Field(min_length=8, max_length=256)],
+        approval_secret: Annotated[str, Field(min_length=16, max_length=512)],
+    ) -> UploadFinishResult:
+        """Create a new Windows UTF-8 file (<=256 KiB) with an external one-use grant.
+
+        Never overwrite. The existing create-only approval binds exact path, byte count
+        and SHA-256. On uncertain results inspect the target before requesting a new grant.
+        """
+        body = ApprovedTextCreateBody(
+            path=path, content=content,
+            approval_id=approval_id, approval_secret=approval_secret,
+        )
+        return await GatewayClient(settings).create_approved_text_file(agent_id, body)
 
     @server.tool()
     async def start_file_upload(
