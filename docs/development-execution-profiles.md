@@ -155,3 +155,19 @@ fixed local version commands. The QA invocation is external to this helper;
 no process is launched by the helper, no arbitrary argv is accepted, and
 no remote execution or approval endpoint is registered. External-interpreter
 venv links remain unsupported by the metadata policy.
+
+## Existing executor compatibility check
+
+The compatibility helper compares the existing generic resolver's selected
+Python path to the declared prefix and the observed file identity. It never
+adds paths to lookup, changes settings, substitutes an executable, or
+dispatches a process. An unresolved name remains unresolved, and a different
+prefix is a mismatch even if it contains a hard link to the same inode.
+A successful comparison is diagnostic evidence only.
+
+A standalone QA process using the dedicated copy-based venv as its configured
+search path exercised the existing execute_argv engine with fixed Python
+and pytest version arguments. This is an isolated compatibility test, not
+a new profile execution API. The existing production search path and
+command policies are untouched. A future remote execution implementation
+must still satisfy the approval, audit and execution-identity contract.

@@ -3,6 +3,7 @@ import os
 
 import pytest
 
+from remote_mcp_commander.agent import development_profile_compatibility as compatibility
 from remote_mcp_commander.agent import development_profile_readiness as readiness
 from remote_mcp_commander.config import Settings
 
@@ -84,3 +85,56 @@ def test_binding_failure_denied(settings, monkeypatch):
     result = readiness.inspect_version_probe(s, "research", "python")
     assert result.state == "binding_stale"
     assert result.snapshot_sha256 is None
+
+
+def test_existing_resolver_matches_declared_prefix(settings, monkeypatch):
+    s, root = settings
+    monkeypatch.setenv("PATH", str(root / "bin"))
+    assert compatibility.existing_executor_compatibility(s, "research", "python") == (
+        "existing_profile_match"
+    )
+
+
+def test_existing_resolver_unresolved_does_not_add_path(settings, monkeypatch):
+    s, root = settings
+    path = str(root / "missing-bin")
+    monkeypatch.setenv("PATH", path)
+    assert compatibility.existing_executor_compatibility(s, "research", "python") == (
+        "existing_profile_unresolved"
+    )
+    assert os.environ["PATH"] == path
+
+
+def test_existing_resolver_other_prefix_rejected(settings, monkeypatch, tmp_path):
+    s, root = settings
+    other = tmp_path / "other"
+    other.mkdir()
+    # Even a hard link to the same inode is not the declared prefix.
+    os.link(root / "bin/python3.12", other / "python")
+    monkeypatch.setenv("PATH", str(other))
+    assert compatibility.existing_executor_compatibility(s, "research", "python") == (
+        "existing_profile_mismatch"
+    )
+
+
+def test_existing_resolver_policy_denied(settings, monkeypatch):
+    s, _ = settings
+    s.operation_mode = "hardened"
+    def unexpected(*args, **kwargs):
+        pytest.fail("denied profile must not resolve an executable")
+    monkeypatch.setattr(compatibility, "resolve_generic_executable", unexpected)
+    assert compatibility.existing_executor_compatibility(s, "research", "python") == (
+        "profile_mode_denied"
+    )
+
+
+def test_existing_resolver_change_detected(settings, monkeypatch):
+    s, root = settings
+    target = root / "bin/python3.12"
+    def changed(*args, **kwargs):
+        target.write_bytes(b"changed")
+        return str(root / "bin/python")
+    monkeypatch.setattr(compatibility, "resolve_generic_executable", changed)
+    assert compatibility.existing_executor_compatibility(s, "research", "python") == (
+        "existing_profile_changed"
+    )
