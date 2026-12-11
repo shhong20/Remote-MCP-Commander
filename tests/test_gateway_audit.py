@@ -1,5 +1,6 @@
 import json
 
+import httpx
 import pytest
 from fastapi import HTTPException
 
@@ -147,8 +148,35 @@ async def test_command_preflight_failure_audit(
     assert fields["stage"] == stage
     assert fields["status_code"] == status
     assert len(str(fields["request_id"])) == 32
+    assert exc_info.value.headers == {"X-Commander-Request-ID": fields["request_id"]}
     assert "private-value" not in str(events)
     assert "/private-fixture" not in str(events)
     assert not connection.pending
     assert not any(event in {"command_requested", "command_completed"} for event, _ in events)
     assert any(event == "command_denied" for event, _ in events) is (status == 403)
+
+
+@pytest.mark.asyncio
+async def test_command_preflight_correlation_over_http(monkeypatch: pytest.MonkeyPatch) -> None:
+    events: list[tuple[str, dict[str, object]]] = []
+    monkeypatch.setattr(gateway, "audit", lambda event, **fields: events.append((event, fields)))
+    monkeypatch.delitem(gateway.connections, "server-01", raising=False)
+    settings = Settings(
+        agent_token="agent-placeholder-value",
+        control_token="control-placeholder-value",
+    )
+    monkeypatch.setitem(gateway.app.dependency_overrides, gateway.get_settings, lambda: settings)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=gateway.app), base_url="http://fixture",
+    ) as client:
+        response = await client.post(
+            "/api/v1/agents/server-01/execute",
+            headers={"Authorization": f"Bearer {settings.control_token}"},
+            json={"argv": ["echo", "private-fixture"]},
+        )
+    assert response.status_code == 404
+    assert response.json() == {"detail": "agent not connected"}
+    failures = [fields for event, fields in events if event == "command_preflight_failed"]
+    assert len(failures) == 1
+    assert response.headers["X-Commander-Request-ID"] == failures[0]["request_id"]
+    assert "private-fixture" not in str(events)
