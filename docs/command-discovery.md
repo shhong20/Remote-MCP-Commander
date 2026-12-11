@@ -48,13 +48,17 @@ directory descriptors and no-follow opens. It inspects at most 8 configured
 roots, 32 candidate environments and 512 entries per directory. It examines
 a Conda prefix and immediate children of its envs directory. An explicit
 venv is recognized by its regular pyvenv.cfg marker. Symlinks are not
-followed, and package contents, environment files and executables are not
-opened. A partial result indicates skipped/unreadable or capped enumeration.
+followed. Package contents and executables are not opened. For venvs, only
+a bounded regular pyvenv.cfg file is read, and only the numeric version
+field is retained. A partial result indicates skipped/unreadable or capped enumeration.
 
 Results contain root indices, bounded environment names, environment type,
-and Python/pytest version hints from Conda package metadata filenames only.
-These are inventory hints, not proof of working interpreters or installed
-pip packages. Venv package/version inspection is not yet supported.
+and Python/pytest version hints from Conda package metadata filenames,
+venv configuration, and pytest dist-info directory names. Up to eight
+Python library directories per environment are inspected. These are
+inventory hints, not proof of working interpreters or package integrity.
+Only standard POSIX lib/pythonX.Y/site-packages layouts are inspected;
+editable and nonstandard installations may not be detected.
 Absolute paths, PATH values and configuration contents are omitted.
 
 Inventory never registers a command, runs a Python interpreter, invokes

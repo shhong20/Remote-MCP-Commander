@@ -87,3 +87,48 @@ def test_scan_budget(tmp_path, monkeypatch):
 def test_old_agent_payload_has_no_inventory():
     result = CommandDiscoveryResult(request_id="old", operation_mode="personal")
     assert result.development_inventory is None
+
+
+def test_venv_version_and_pytest_dist_info(tmp_path):
+    root = tmp_path.resolve()
+    (root / "pyvenv.cfg").write_text("home = /private/base\nversion = 3.12.10\n")
+    site = root / "lib" / "python3.12" / "site-packages"
+    site.mkdir(parents=True)
+    (site / "pytest-8.3.5.dist-info").mkdir()
+    (site / "pytest-9.9.9.dist-info").symlink_to(site, target_is_directory=True)
+    result = inventory.discover_development_inventory(settings([root], [root]))
+    item = result.environments[0]
+    assert result.state == "complete"
+    assert item.python_metadata_versions == ["3.12.10"]
+    assert item.pytest_metadata_versions == ["8.3.5"]
+    assert "/private/base" not in result.model_dump_json()
+
+
+def test_conda_pip_pytest_metadata_combined(tmp_path):
+    root = tmp_path.resolve()
+    (root / "conda-meta").mkdir()
+    (root / "conda-meta" / "pytest-8.0.0-build.json").touch()
+    site = root / "lib" / "python3.12" / "site-packages"
+    (site / "pytest-8.3.5.dist-info").mkdir(parents=True)
+    result = inventory.discover_development_inventory(settings([root], [root]))
+    assert result.environments[0].pytest_metadata_versions == ["8.0.0", "8.3.5"]
+
+
+def test_oversize_venv_metadata_is_partial(tmp_path):
+    root = tmp_path.resolve()
+    (root / "pyvenv.cfg").write_text("x" * (inventory.MAX_CFG_BYTES + 1))
+    result = inventory.discover_development_inventory(settings([root], [root]))
+    assert result.state == "partial"
+    assert result.environments[0].python_metadata_versions == []
+
+
+def test_venv_library_symlink_not_followed(tmp_path):
+    root = tmp_path.resolve() / "venv"
+    root.mkdir()
+    (root / "pyvenv.cfg").touch()
+    outside = tmp_path.resolve() / "outside"
+    (outside / "python3.12" / "site-packages" / "pytest-8.0.0.dist-info").mkdir(parents=True)
+    (root / "lib").symlink_to(outside, target_is_directory=True)
+    result = inventory.discover_development_inventory(settings([root], [root]))
+    assert result.state == "partial"
+    assert result.environments[0].pytest_metadata_versions == []
