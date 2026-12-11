@@ -549,9 +549,15 @@ def build_mcp(settings: Settings) -> MCPServer:
         timeout_s: float | None = None,
     ) -> CommandResult:
         """Execute argv with optional cwd/env and a bounded one-shot timeout override."""
-        return await GatewayClient(settings).execute(
-            agent_id, argv, cwd=cwd, env=env, timeout_s=timeout_s
-        )
+        try:
+            return await GatewayClient(settings).execute(
+                agent_id, argv, cwd=cwd, env=env, timeout_s=timeout_s
+            )
+        except GatewayAPIError as exc:
+            message = f"gateway request failed ({exc.status_code})"
+            if exc.request_id is not None:
+                message += f" [request_id={exc.request_id}]"
+            raise ToolError(message) from exc
 
     @server.tool()
     async def execute_many(

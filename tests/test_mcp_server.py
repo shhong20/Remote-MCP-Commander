@@ -613,15 +613,15 @@ async def test_list_commands_schema_requires_only_agent_id() -> None:
 
 
 @pytest.mark.asyncio
-async def test_execute_tool_error_preserves_gateway_request_id(monkeypatch) -> None:
-    request_id = "0123456789abcdef0123456789abcdef"
+@pytest.mark.parametrize("request_id", ["0123456789abcdef0123456789abcdef", None])
+async def test_execute_tool_error_preserves_gateway_request_id(monkeypatch, request_id) -> None:
 
     def handler(request: httpx.Request) -> httpx.Response:
         assert request.url.path == "/api/v1/agents/server-01/execute"
         return httpx.Response(
             403,
-            json={"detail": "policy denied"},
-            headers={"X-Commander-Request-ID": request_id},
+            json={"detail": "private-fixture"},
+            headers={} if request_id is None else {"X-Commander-Request-ID": request_id},
         )
 
     original_init = GatewayClient.__init__
@@ -635,8 +635,13 @@ async def test_execute_tool_error_preserves_gateway_request_id(monkeypatch) -> N
             "execute", {"agent_id": "server-01", "argv": ["echo", "fixture"]},
         )
     assert result.is_error
-    assert f"request_id={request_id}" in result.content[0].text
-    assert "policy denied" in result.content[0].text
+    message = result.content[0].text
+    assert "gateway request failed (403)" in message
+    assert "private-fixture" not in message
+    if request_id is not None:
+        assert f"request_id={request_id}" in message
+    else:
+        assert "request_id=" not in message
 
 
 @pytest.mark.asyncio
