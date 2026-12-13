@@ -9,3 +9,7 @@ Command sessions start with a stdin pipe. Writes are accepted only while the ses
 The Gateway requires the `command.stdin` capability before dispatch. Persistent audit preflight records only session ID and input byte count; input contents are never stored in the audit journal. The Agent independently enforces the byte limit.
 
 Session timeout and cancellation also use the common process-group TERM/KILL cleanup path on POSIX so descendants created by shell commands are reaped with the parent.
+
+## Output cleanup boundary
+
+After command termination handling, stdout and stderr readers have a two-second drain budget. A stalled reader is cancelled and its owned read pipe is closed. The affected retained output is marked truncated, and an explicit error indicates that descendant cleanup is not confirmed. PTY drain timeouts likewise mark truncation and report an error. This does not signal a stale process group or establish that detached descendants exited. Existing process-group and Windows Job termination policies are unchanged.

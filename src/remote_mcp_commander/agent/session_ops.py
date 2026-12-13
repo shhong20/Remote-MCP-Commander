@@ -321,7 +321,28 @@ class CommandSessionManager:
             setattr(session, output_attr, getattr(session, output_attr) + tail)
             getattr(session, f"{output_attr}_event").set()
 
-    async def _wait_readers(self, *tasks: asyncio.Task[None]) -> str | None:
+    async def _wait_readers(
+        self, session: _CommandSession, *tasks: asyncio.Task[None],
+    ) -> str | None:
+        # A descendant can retain a pipe after the direct child has exited.
+        # Bound collection; never signal an old process group just to obtain EOF.
+        _, pending = await asyncio.wait(tasks, timeout=2.0)
+        if pending:
+            for task, attr in zip(tasks, ("stdout_truncated", "stderr_truncated"), strict=True):
+                if task in pending:
+                    setattr(session, attr, True)
+                    task.cancel()
+            # asyncio.Process has no public close-pipe method. Limit use of the
+            # CPython transport to the owned child and its read pipes.
+            transport = getattr(session.process, "_transport", None)
+            if transport is not None:
+                for fd, task in zip((1, 2), tasks, strict=True):
+                    if task in pending:
+                        pipe = transport.get_pipe_transport(fd)
+                        if pipe is not None:
+                            pipe.close()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            return "output drain timed out; descendant cleanup not confirmed"
         results = await asyncio.gather(*tasks, return_exceptions=True)
         for result in results:
             if isinstance(result, BaseException):
@@ -453,10 +474,13 @@ class CommandSessionManager:
             terminal_state = "failed"
             terminal_error = f"session failed: {type(exc).__name__}"
         finally:
-            capture_error = await self._wait_readers(stdout_task, stderr_task)
-            if capture_error is not None and terminal_state == "completed":
-                terminal_state = "failed"
-                terminal_error = capture_error
+            capture_error = await self._wait_readers(session, stdout_task, stderr_task)
+            if capture_error is not None:
+                if terminal_state == "completed":
+                    terminal_state = "failed"
+                terminal_error = (
+                    f"{terminal_error}; {capture_error}" if terminal_error else capture_error
+                )
             session.stdin_closed = True
             session.state = terminal_state
             session.error = terminal_error

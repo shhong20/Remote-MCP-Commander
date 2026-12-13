@@ -614,3 +614,62 @@ async def test_command_session_context_diagnostics(tmp_path, monkeypatch):
     assert result.rejected and result.error_code == "invalid_execution_context"
     launch.assert_not_awaited()
     assert (await manager.status("r", sid)).error == "session not found"
+
+
+@pytest.mark.asyncio
+async def test_stalled_reader_cleanup_marks_only_affected_stream():
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    manager = make_manager()
+    transport = Mock()
+    pipe = transport.get_pipe_transport.return_value
+    session = SimpleNamespace(
+        process=SimpleNamespace(_transport=transport),
+        stdout_truncated=False, stderr_truncated=False,
+    )
+    complete = asyncio.create_task(asyncio.sleep(0))
+    stalled = asyncio.create_task(asyncio.Event().wait())
+    result = await asyncio.wait_for(manager._wait_readers(session, complete, stalled), 3)
+    assert "descendant cleanup not confirmed" in result
+    assert session.stderr_truncated and not session.stdout_truncated
+    assert complete.done() and stalled.cancelled()
+    transport.get_pipe_transport.assert_called_once_with(2)
+    pipe.close.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_disconnect_reaps_fixture_child_and_parent(tmp_path: Path):
+    import asyncio
+
+    make_fake_uptime(
+        tmp_path,
+        "import signal, subprocess, sys\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(10)'])\n"
+        "def stop(*args):\n"
+        "    child.wait(timeout=3)\n"
+        "    raise SystemExit(0)\n"
+        "signal.signal(signal.SIGTERM, stop)\n"
+        "print(child.pid, flush=True)\n"
+        "child.wait()\n",
+    )
+    manager = make_manager(timeout_s=15, exec_search_path=str(tmp_path))
+    sid = "c" * 32
+    started = await manager.start("start", sid, ["uptime"])
+    try:
+        async with asyncio.timeout(3):
+            while True:
+                view = await manager.status("status", sid)
+                if view.stdout.strip():
+                    break
+                await asyncio.sleep(0.02)
+        parent = psutil.Process(started.pid)
+        child = psutil.Process(int(view.stdout.strip()))
+        assert child.ppid() == parent.pid
+        await asyncio.wait_for(manager.cancel_all(), timeout=5)
+        end = await manager.status("status", sid)
+        assert end.state == "cancelled" and end.finished_at is not None
+        assert not parent.is_running() and not child.is_running()
+    finally:
+        await manager.cancel_all()
