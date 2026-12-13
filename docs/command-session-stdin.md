@@ -9,3 +9,7 @@ Command sessions start with a stdin pipe. Writes are accepted only while the ses
 The Gateway requires the `command.stdin` capability before dispatch. Persistent audit preflight records only session ID and input byte count; input contents are never stored in the audit journal. The Agent independently enforces the byte limit.
 
 Session timeout and cancellation also use the common process-group TERM/KILL cleanup path on POSIX so descendants created by shell commands are reaped with the parent.
+
+## Input receipts
+
+Optional requested_bytes, delivery_status and timed_out fields distinguish complete transport acceptance, partial acceptance, not_sent and uncertain outcomes. Counts are UTF-8 bytes, not characters; acceptance does not establish child consumption. An uncertain count is only a known lower bound, never a replay cursor. A partial count can end inside a UTF-8 character; do not automatically resend. POSIX command stdin drain is bounded to one second. On drain timeout or cancellation the pipe transport is aborted and subsequent input is rejected; bytes already delivered cannot be recalled. Existing native write limits and approval policy remain unchanged. Older agents may omit receipt fields.

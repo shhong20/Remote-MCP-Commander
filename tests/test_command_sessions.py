@@ -289,6 +289,7 @@ async def test_command_session_accepts_stdin_until_explicit_eof(tmp_path: Path) 
     first = await manager.write_input("input-1", session_id, "hello\n")
     second = await manager.write_input("input-2", session_id, "world\n")
     assert first.accepted_bytes == len(b"hello\n")
+    assert first.delivery_status == "complete" and first.requested_bytes == 6
     assert second.accepted_bytes == len(b"world\n")
 
     closed = await manager.close_stdin("close", session_id)

@@ -138,6 +138,8 @@ async def _exercise(settings: Settings) -> None:
         payload = "literal; not a command\r"
         written = await client.write_pty_input(_AGENT, sid, payload)
         assert not written.rejected and written.accepted_bytes == len(payload.encode())
+        assert written.delivery_status == "complete"
+        assert written.requested_bytes == written.accepted_bytes
         async with asyncio.timeout(15):
             while True:
                 view = await client.pty_session_status(_AGENT, sid)

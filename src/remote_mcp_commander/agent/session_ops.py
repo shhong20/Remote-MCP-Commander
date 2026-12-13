@@ -10,6 +10,7 @@ from pathlib import Path
 
 from remote_mcp_commander.agent.env_policy import merge_command_env
 from remote_mcp_commander.agent.file_ops import resolve_allowed_directory
+from remote_mcp_commander.agent.input_receipt import input_receipt
 from remote_mcp_commander.agent.native_commands import (
     WINDOWS_STDIN_PROFILE,
     is_windows,
@@ -483,17 +484,18 @@ class CommandSessionManager:
     async def write_input(
         self, request_id: str, session_id: str, data: str
     ) -> CommandSessionInputResult:
+        encoded = data.encode("utf-8")
+        requested = len(encoded)
         session = self._sessions.get(session_id)
         if session is None:
             return CommandSessionInputResult(
                 request_id=request_id, session_id=session_id, rejected=True,
-                error="session not found",
+                error="session not found", **input_receipt(requested),
             )
-        encoded = data.encode("utf-8")
         if len(encoded) > self.max_input_bytes:
             return CommandSessionInputResult(
                 request_id=request_id, session_id=session_id, rejected=True,
-                error="input exceeds size limit",
+                error="input exceeds size limit", **input_receipt(requested),
             )
         if isinstance(session.process, NativeJobSession):
             if (
@@ -502,47 +504,65 @@ class CommandSessionManager:
             ):
                 return CommandSessionInputResult(
                     request_id=request_id, session_id=session_id, rejected=True,
-                    error="session stdin is not writable",
+                    error="session stdin is not writable", **input_receipt(requested),
                 )
             if len(encoded) > 16384:
                 return CommandSessionInputResult(
                     request_id=request_id, session_id=session_id, rejected=True,
-                    error="input exceeds native size limit",
+                    error="input exceeds native size limit", **input_receipt(requested),
                 )
             try:
                 result = await session.process.write_input(encoded, timeout_s=1.0)
             except (OSError, RuntimeError, ValueError) as exc:
                 return CommandSessionInputResult(
                     request_id=request_id, session_id=session_id, rejected=True,
-                    error=f"native stdin failed: {type(exc).__name__}",
+                    error=f"native stdin failed: {type(exc).__name__}; outcome uncertain",
+                    **input_receipt(
+                        requested, timed_out=isinstance(exc, TimeoutError), uncertain=True,
+                    ),
                 )
             if result.closed:
                 session.stdin_closed = True
             error = (
-                "native stdin timed out; retry only unaccepted bytes" if result.timed_out
+                "native stdin timed out; inspect accepted byte count before further input"
+                if result.timed_out
                 else "session stdin is closed" if result.closed else None
             )
             return CommandSessionInputResult(
                 request_id=request_id, session_id=session_id,
-                accepted_bytes=result.accepted_bytes, rejected=error is not None, error=error,
+                **input_receipt(requested, result.accepted_bytes, timed_out=result.timed_out),
+                rejected=error is not None, error=error,
             )
         writer = session.process.stdin
         if session.state != "running" or writer is None or session.stdin_closed:
             return CommandSessionInputResult(
                 request_id=request_id, session_id=session_id, rejected=True,
-                error="session stdin is not writable",
+                error="session stdin is not writable", **input_receipt(requested),
             )
         try:
             writer.write(encoded)
-            await writer.drain()
+            await asyncio.wait_for(writer.drain(), timeout=1.0)
+        except asyncio.CancelledError:
+            session.stdin_closed = True
+            writer.transport.abort()
+            raise
+        except TimeoutError:
+            session.stdin_closed = True
+            writer.transport.abort()
+            return CommandSessionInputResult(
+                request_id=request_id, session_id=session_id, rejected=True,
+                error="stdin drain timed out; delivery uncertain; input channel closed",
+                **input_receipt(requested, timed_out=True, uncertain=True),
+            )
         except (BrokenPipeError, ConnectionResetError):
             session.stdin_closed = True
             return CommandSessionInputResult(
                 request_id=request_id, session_id=session_id, rejected=True,
-                error="session stdin is closed",
+                error="session stdin is closed; delivery uncertain",
+                **input_receipt(requested, uncertain=True),
             )
         return CommandSessionInputResult(
-            request_id=request_id, session_id=session_id, accepted_bytes=len(encoded)
+            request_id=request_id, session_id=session_id, **input_receipt(requested, requested)
         )
 
     async def close_stdin(

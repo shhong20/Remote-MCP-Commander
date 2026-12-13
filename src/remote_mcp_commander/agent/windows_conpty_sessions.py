@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from remote_mcp_commander.agent.input_receipt import input_receipt
 from remote_mcp_commander.agent.output_lines import wait_for_output_progress
 from remote_mcp_commander.agent.session_diagnostics import session_diagnostics
 from remote_mcp_commander.agent.windows_conpty_async import (
@@ -184,22 +185,34 @@ class WindowsPtySessionManager:
         return await conpty_output_lines(request, session.native.snapshot)
 
     async def input(self, request_id: str, session_id: str, data: str) -> PtySessionInputResult:
+        encoded = data.encode("utf-8")
+        requested = len(encoded)
         fields = dict(request_id=request_id, session_id=session_id)
         session = self._sessions.get(session_id)
         if session is None or not session.accepts_input:
-            return PtySessionInputResult(**fields, rejected=True, error="PTY input not allowed")
+            return PtySessionInputResult(
+                **fields, **input_receipt(requested), rejected=True, error="PTY input not allowed",
+            )
+        if not encoded or len(encoded) > min(self.settings.pty_input_max_bytes, 16384):
+            return PtySessionInputResult(
+                **fields, **input_receipt(requested), rejected=True,
+                error="PTY input exceeds byte bounds",
+            )
         try:
-            encoded = data.encode("utf-8")
-            if not encoded or len(encoded) > min(self.settings.pty_input_max_bytes, 16384):
-                raise ValueError("PTY input exceeds byte bounds")
             result = await session.native.write_input(encoded)
             rejected = result.closed or result.timed_out
             return PtySessionInputResult(
-                **fields, accepted_bytes=result.accepted_bytes, rejected=rejected,
+                **fields,
+                **input_receipt(requested, result.accepted_bytes, timed_out=result.timed_out),
+                rejected=rejected,
                 error="PTY input closed or timed out" if rejected else None,
             )
         except (OSError, ValueError, RuntimeError) as exc:
-            return PtySessionInputResult(**fields, rejected=True, error=type(exc).__name__)
+            return PtySessionInputResult(
+                **fields, **input_receipt(requested, timed_out=isinstance(exc, TimeoutError),
+                                         uncertain=True),
+                rejected=True, error=f"{type(exc).__name__}; delivery uncertain",
+            )
 
     async def resize(
         self, request_id: str, session_id: str, *, columns: int, rows: int,
