@@ -37,6 +37,7 @@ def conpty_output(
     fields = dict(
         request_id=request.request_id, session_id=request.session_id,
         state=protocol_state(snapshot), output_truncated=snapshot.truncated,
+        retained_chars=len(snapshot.text),
     )
     if request.offset > len(snapshot.text):
         return PtySessionOutput(
@@ -46,6 +47,10 @@ def conpty_output(
     text = snapshot.text[request.offset:request.offset + request.max_chars]
     return PtySessionOutput(
         **fields, output=text, next_offset=request.offset + len(text),
+        eof=(
+            protocol_state(snapshot) != "running"
+            and request.offset + len(text) >= len(snapshot.text)
+        ),
         error=snapshot.error,
     )
 

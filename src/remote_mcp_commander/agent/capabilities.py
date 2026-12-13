@@ -303,7 +303,7 @@ def detect_capabilities(settings: Settings, roots: list[Path]) -> list[str]:
         })
 
     if {"command.output_lines", "command.pty_output_lines"}.intersection(capabilities):
-        capabilities.add("command.output_wait")
+        capabilities.update({"command.output_wait", "command.output_char_wait"})
 
     if {"command.session", "command.pty"}.intersection(capabilities):
         capabilities.add("command.session_list")

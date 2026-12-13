@@ -49,6 +49,7 @@ def test_output_protocol_preserves_character_offsets_and_closing_state() -> None
         request.model_copy(update={"offset": 3}), replace(snapshot, state="completed"),
     )
     assert final.state == "completed" and final.output == "" and not final.rejected
+    assert final.eof and final.retained_chars == 3 and final.output_truncated
 
 
 @pytest.mark.asyncio

@@ -135,3 +135,28 @@ async def test_pty_wait_dispatches_in_background() -> None:
     ptys.release.set()
     await wait_idle(dispatcher)
     assert json.loads(sent[0])["content"] == "pty\n"
+
+@pytest.mark.asyncio
+async def test_character_and_line_waits_share_limit_and_cancel():
+    from remote_mcp_commander.protocol import CommandSessionOutputRequest
+
+    commands = FakeCommandSessions()
+    commands.output = commands.output_lines
+    dispatcher = LineOutputWaitDispatcher(commands, FakePtySessions(), max_active=1)
+    sent = []
+
+    async def send_text(raw):
+        sent.append(json.loads(raw))
+
+    request = CommandSessionOutputRequest(
+        request_id="chars", session_id="a" * 32, wait_ms=1000,
+    )
+    assert await dispatcher.submit_chars(request, send_text)
+    await asyncio.sleep(0)
+    line = CommandSessionLineOutputRequest(
+        request_id="lines", session_id="a" * 32, wait_ms=1000,
+    )
+    assert not await dispatcher.submit_command(line, send_text)
+    assert sent[0]["rejected"]
+    await dispatcher.cancel_all()
+    assert commands.cancelled.is_set() and dispatcher.active_count == 0

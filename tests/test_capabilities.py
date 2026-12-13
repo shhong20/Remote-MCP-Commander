@@ -86,6 +86,7 @@ def test_capabilities_reflect_available_tools_and_allowed_roots(
         "command.timeout",
         "command.output_lines",
         "command.output_wait",
+        "command.output_char_wait",
         "command.session_list",
     }
     assert result == sorted(expected)

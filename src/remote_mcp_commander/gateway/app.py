@@ -1282,6 +1282,8 @@ async def get_command_session_output(
     connection = connections.get(agent_id)
     if connection is None:
         raise HTTPException(status_code=404, detail="agent not connected")
+    if body.wait_ms:
+        require_agent_capability(connection, "command.output_char_wait")
     request_id = uuid.uuid4().hex
     future = pending_request(connection, request_id)
     try:
@@ -1291,7 +1293,9 @@ async def get_command_session_output(
             **body.model_dump(),
         )
         await connection.websocket.send_text(request.model_dump_json())
-        reply = await asyncio.wait_for(future, timeout=settings.request_timeout_s)
+        reply = await asyncio.wait_for(
+            future, timeout=max(settings.request_timeout_s, body.wait_ms / 1000 + 2),
+        )
         if not isinstance(reply, CommandSessionOutput):
             raise HTTPException(status_code=502, detail="unexpected agent response")
         return reply
@@ -1633,6 +1637,8 @@ async def get_pty_output(
     if connection is None:
         raise HTTPException(status_code=404, detail="agent not connected")
     require_agent_capability(connection, "command.pty")
+    if body.wait_ms:
+        require_agent_capability(connection, "command.output_char_wait")
     request_id = uuid.uuid4().hex
     future = pending_request(connection, request_id)
     try:
@@ -1641,10 +1647,12 @@ async def get_pty_output(
                 request_id=request_id,
                 session_id=session_id,
                 offset=body.offset,
-                max_chars=body.max_chars,
+                max_chars=body.max_chars, wait_ms=body.wait_ms,
             ).model_dump_json()
         )
-        reply = await asyncio.wait_for(future, timeout=settings.request_timeout_s)
+        reply = await asyncio.wait_for(
+            future, timeout=max(settings.request_timeout_s, body.wait_ms / 1000 + 2),
+        )
         if not isinstance(reply, PtySessionOutput):
             raise HTTPException(status_code=502, detail="unexpected agent response")
         return reply
