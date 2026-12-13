@@ -200,11 +200,15 @@ async def test_pty_session_listing_filters_running_and_completed(tmp_path: Path)
     assert [item.session_id for item in active] == [running_id]
     assert active[0].kind == "pty"
     assert active[0].state == "running"
+    assert active[0].lifecycle_phase == "running"
+    assert active[0].input_state == "enabled"
 
     all_infos = await manager.list_infos(include_completed=True)
     by_id = {item.session_id: item for item in all_infos}
     assert set(by_id) == {completed_id, running_id}
     assert by_id[completed_id].state == "completed"
+    assert by_id[completed_id].lifecycle_phase == "finished"
+    assert by_id[completed_id].input_state == "closed"
     assert by_id[completed_id].output_chars >= len("done")
     await manager.cancel_all()
 

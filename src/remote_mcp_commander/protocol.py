@@ -2484,6 +2484,8 @@ class AuditVerificationResult(BaseModel):
 
 
 CommandSessionState = Literal["running", "completed", "cancelled", "timed_out", "failed"]
+SessionLifecyclePhase = Literal["starting", "running", "finishing", "finished"]
+SessionInputState = Literal["enabled", "disabled", "closed", "unavailable"]
 RuntimeSessionKind = Literal["command", "pty"]
 RuntimeSessionFilter = Literal["all", "command", "pty"]
 
@@ -2495,6 +2497,8 @@ class RuntimeSessionInfo(BaseModel):
     pid: int | None = None
     create_time_ms: int | None = None
     state: CommandSessionState
+    lifecycle_phase: SessionLifecyclePhase | None = None
+    input_state: SessionInputState | None = None
     cwd: str | None = None
     timeout_s: float | None = None
     started_at: datetime | None = None
@@ -2643,6 +2647,8 @@ class CommandSessionSnapshot(BaseModel):
     pid: int | None = None
     create_time_ms: int | None = None
     state: CommandSessionState
+    lifecycle_phase: SessionLifecyclePhase | None = None
+    input_state: SessionInputState | None = None
     cwd: str | None = None
     timeout_s: float | None = None
     started_at: datetime | None = None
@@ -2795,6 +2801,8 @@ class PtySessionSnapshot(BaseModel):
     pid: int | None = None
     create_time_ms: int | None = None
     state: CommandSessionState
+    lifecycle_phase: SessionLifecyclePhase | None = None
+    input_state: SessionInputState | None = None
     cwd: str | None = None
     columns: int = 80
     rows: int = 24

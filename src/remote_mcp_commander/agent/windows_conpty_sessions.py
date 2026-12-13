@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from remote_mcp_commander.agent.session_diagnostics import session_diagnostics
 from remote_mcp_commander.agent.windows_conpty_async import (
     LocalAsyncConPty,
     LocalConPtySessionManager,
@@ -67,6 +68,14 @@ class WindowsPtySessionManager:
             rejected=True, error=error, error_code=error_code,
         )
 
+    @staticmethod
+    def _diagnostics(session, view) -> dict:
+        phase, input_state = session_diagnostics(
+            protocol_state(view), input_enabled=session.accepts_input,
+            starting=view.state == "starting", finishing=view.state == "closing",
+        )
+        return {"lifecycle_phase": phase, "input_state": input_state}
+
     async def status(self, request_id: str, session_id: str) -> PtySessionSnapshot:
         session = self._sessions.get(session_id)
         if session is None:
@@ -76,6 +85,7 @@ class WindowsPtySessionManager:
         return PtySessionSnapshot(
             request_id=request_id, session_id=session_id, executable=session.profile,
             pid=view.pid, state=state, columns=view.columns, rows=view.rows,
+            **self._diagnostics(session, view),
             started_at=session.started_at, returncode=view.returncode, output=view.text,
             output_truncated=view.truncated, error=view.error,
             error_code="execution_timeout" if state == "timed_out" else None,
@@ -236,6 +246,7 @@ class WindowsPtySessionManager:
             result.append(RuntimeSessionInfo(
                 session_id=identifier, kind="pty", executable=session.profile, pid=view.pid,
                 state=state, started_at=session.started_at, returncode=view.returncode,
+                **self._diagnostics(session, view),
                 timeout_s=self.settings.pty_timeout_s, output_chars=len(view.text),
                 output_truncated=view.truncated,
             ))

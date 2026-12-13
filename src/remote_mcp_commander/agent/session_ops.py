@@ -18,6 +18,7 @@ from remote_mcp_commander.agent.native_commands import (
     windows_launch_context,
 )
 from remote_mcp_commander.agent.output_lines import wait_for_line_page
+from remote_mcp_commander.agent.session_diagnostics import session_diagnostics
 from remote_mcp_commander.agent.system_ops import process_create_time_ms, process_signal_value
 from remote_mcp_commander.agent.windows_devtools import VERSION_PROFILES
 from remote_mcp_commander.agent.windows_job_async import NativeJobSession, _Capture
@@ -96,6 +97,20 @@ class CommandSessionManager:
         self._sessions: dict[str, _CommandSession] = {}
         self._lock = asyncio.Lock()
 
+    @staticmethod
+    def _diagnostics(session: _CommandSession) -> dict:
+        native = isinstance(session.process, NativeJobSession)
+        writer = session.process.stdin
+        phase, input_state = session_diagnostics(
+            session.state,
+            input_enabled=(
+                session.executable == WINDOWS_STDIN_PROFILE if native else writer is not None
+            ),
+            input_closed=session.stdin_closed or (writer is not None and writer.is_closing()),
+            finishing=session.cancel_requested or session.process.returncode is not None,
+        )
+        return {"lifecycle_phase": phase, "input_state": input_state}
+
     def _snapshot(self, request_id: str, session: _CommandSession) -> CommandSessionSnapshot:
         return CommandSessionSnapshot(
             request_id=request_id,
@@ -104,6 +119,7 @@ class CommandSessionManager:
             pid=session.process.pid,
             create_time_ms=session.create_time_ms,
             state=session.state,
+            **self._diagnostics(session),
             cwd=session.cwd,
             timeout_s=session.timeout_s,
             started_at=session.started_at,
@@ -582,6 +598,7 @@ class CommandSessionManager:
                 pid=session.process.pid,
                 create_time_ms=session.create_time_ms,
                 state=session.state,
+                **self._diagnostics(session),
                 cwd=session.cwd,
                 timeout_s=session.timeout_s,
                 started_at=session.started_at,

@@ -260,11 +260,15 @@ async def test_command_session_listing_filters_running_and_completed(tmp_path: P
     assert [item.session_id for item in active] == [running_id]
     assert active[0].kind == "command"
     assert active[0].state == "running"
+    assert active[0].lifecycle_phase == "running"
+    assert active[0].input_state == "enabled"
 
     all_infos = await manager.list_infos(include_completed=True)
     by_id = {item.session_id: item for item in all_infos}
     assert set(by_id) == {completed_id, running_id}
     assert by_id[completed_id].state == "completed"
+    assert by_id[completed_id].lifecycle_phase == "finished"
+    assert by_id[completed_id].input_state == "closed"
     assert by_id[completed_id].output_chars == len("done\n")
     await manager.cancel_all()
 
@@ -280,6 +284,8 @@ async def test_command_session_accepts_stdin_until_explicit_eof(tmp_path: Path) 
     started = await manager.start("start", session_id, ["uptime"])
     assert started.state == "running"
 
+    assert started.lifecycle_phase == "running" and started.input_state == "enabled"
+
     first = await manager.write_input("input-1", session_id, "hello\n")
     second = await manager.write_input("input-2", session_id, "world\n")
     assert first.accepted_bytes == len(b"hello\n")
@@ -287,6 +293,7 @@ async def test_command_session_accepts_stdin_until_explicit_eof(tmp_path: Path) 
 
     closed = await manager.close_stdin("close", session_id)
     assert closed.closed is True
+    assert (await manager.status("closed", session_id)).input_state == "closed"
     result = await wait_terminal(manager, session_id)
     assert result.state == "completed"
     assert result.stdout == "got:hello\nworld\n"
