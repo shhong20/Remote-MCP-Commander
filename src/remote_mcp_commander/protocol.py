@@ -2604,6 +2604,9 @@ class CommandSessionInputResult(BaseModel):
     request_id: str
     session_id: str = Field(pattern=SESSION_ID_PATTERN)
     accepted_bytes: int = 0
+    requested_bytes: int | None = Field(default=None, ge=0)
+    delivery_status: Literal["complete", "partial", "not_sent", "uncertain"] | None = None
+    timed_out: bool | None = None
     rejected: bool = False
     error: str | None = None
 
@@ -2838,6 +2841,9 @@ class PtySessionInputResult(BaseModel):
     request_id: str
     session_id: str = Field(pattern=SESSION_ID_PATTERN)
     accepted_bytes: int = 0
+    requested_bytes: int | None = Field(default=None, ge=0)
+    delivery_status: Literal["complete", "partial", "not_sent", "uncertain"] | None = None
+    timed_out: bool | None = None
     rejected: bool = False
     error: str | None = None
 

@@ -25,6 +25,8 @@ class FakeCommandStdinWebSocket:
                 request_id=payload["request_id"],
                 session_id=payload["session_id"],
                 accepted_bytes=len(str(payload["data"]).encode()),
+                requested_bytes=len(str(payload["data"]).encode()),
+                delivery_status="complete", timed_out=False,
             )
         else:
             reply = CommandSessionStdinCloseResult(
@@ -71,6 +73,8 @@ async def test_gateway_writes_and_closes_command_stdin_without_logging_content(
         gateway.connections.pop("server-01", None)
 
     assert written.accepted_bytes == len(b"private-input\n")
+    assert written.requested_bytes == written.accepted_bytes
+    assert written.delivery_status == "complete" and written.timed_out is False
     assert closed.closed is True
     assert audits[0][0] == "command_session_input_requested"
     assert audits[0][1]["input_bytes"] == len(b"private-input\n")

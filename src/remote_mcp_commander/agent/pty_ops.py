@@ -13,6 +13,7 @@ from pathlib import Path
 
 from remote_mcp_commander.agent.env_policy import merge_command_env
 from remote_mcp_commander.agent.file_ops import resolve_allowed_directory
+from remote_mcp_commander.agent.input_receipt import input_receipt
 from remote_mcp_commander.agent.output_lines import wait_for_line_page
 from remote_mcp_commander.agent.platform_adapter import native_adapter
 from remote_mcp_commander.agent.system_ops import process_create_time_ms, process_signal_value
@@ -536,6 +537,8 @@ class PtySessionManager:
         )
 
     async def input(self, request_id: str, session_id: str, data: str) -> PtySessionInputResult:
+        encoded = data.encode("utf-8")
+        requested = len(encoded)
         session = self._sessions.get(session_id)
         if session is None:
             return PtySessionInputResult(
@@ -543,6 +546,7 @@ class PtySessionManager:
                 session_id=session_id,
                 rejected=True,
                 error="PTY session not found",
+                **input_receipt(requested),
             )
         if session.state != "running":
             return PtySessionInputResult(
@@ -550,14 +554,15 @@ class PtySessionManager:
                 session_id=session_id,
                 rejected=True,
                 error="PTY session is not running",
+                **input_receipt(requested),
             )
-        encoded = data.encode("utf-8")
         if len(encoded) > self.max_input_bytes:
             return PtySessionInputResult(
                 request_id=request_id,
                 session_id=session_id,
                 rejected=True,
                 error="PTY input exceeds byte limit",
+                **input_receipt(requested),
             )
         try:
             written = os.write(session.master_fd, encoded)
@@ -567,6 +572,7 @@ class PtySessionManager:
                 session_id=session_id,
                 rejected=True,
                 error="PTY input would block",
+                **input_receipt(requested),
             )
         except OSError:
             return PtySessionInputResult(
@@ -574,11 +580,12 @@ class PtySessionManager:
                 session_id=session_id,
                 rejected=True,
                 error="PTY input failed",
+                **input_receipt(requested),
             )
         return PtySessionInputResult(
             request_id=request_id,
             session_id=session_id,
-            accepted_bytes=written,
+            **input_receipt(requested, written),
         )
 
     async def resize(
