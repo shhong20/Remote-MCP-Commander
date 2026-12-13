@@ -76,32 +76,54 @@ def process_signal_value(requested_signal: ProcessSignal) -> int | None:
     }[requested_signal]
 
 
+def _optional_process_value(getter):
+    try:
+        return getter()
+    except (psutil.AccessDenied, psutil.ZombieProcess, NotImplementedError):
+        return None
+
+
+def _process_snapshot(pid: int) -> ProcessInfo:
+    """Read one identity-bound snapshot without sampling delays or sensitive fields."""
+    process = psutil.Process(pid)
+    created = process.create_time()
+    with process.oneshot():
+        name = process.name()
+        username = _optional_process_value(process.username)
+        status = _optional_process_value(process.status)
+        memory = _optional_process_value(process.memory_info)
+        cpu = _optional_process_value(process.cpu_times)
+        parent = _optional_process_value(process.ppid)
+        threads = _optional_process_value(process.num_threads)
+    # A fresh object avoids cached creation times if the PID was reused.
+    if psutil.Process(pid).create_time() != created:
+        raise psutil.NoSuchProcess(pid)
+    return ProcessInfo(
+        pid=pid, create_time_ms=round(created * 1000), name=name,
+        username=username, status=status,
+        memory_rss=memory.rss if memory is not None else None,
+        memory_vms=memory.vms if memory is not None else None,
+        parent_pid=parent, thread_count=threads,
+        cpu_user_seconds=cpu.user if cpu is not None else None,
+        cpu_system_seconds=cpu.system if cpu is not None else None,
+        elapsed_seconds=max(0.0, time.time() - created),
+    )
+
+
 def _list_processes_sync(request_id: str, limit: int) -> ProcessListResult:
     processes: list[ProcessInfo] = []
-    for process in psutil.process_iter(attrs=["pid", "name", "username", "status", "memory_info"]):
+    for pid in sorted(psutil.pids()):
+        if pid <= 0:
+            continue
         try:
-            info = process.info
-            memory = info.get("memory_info")
-            create_time_ms = round(process.create_time() * 1000)
-            processes.append(
-                ProcessInfo(
-                    pid=int(info["pid"]),
-                    create_time_ms=create_time_ms,
-                    name=str(info.get("name") or ""),
-                    username=info.get("username"),
-                    status=info.get("status"),
-                    memory_rss=int(memory.rss) if memory is not None else None,
-                )
-            )
+            processes.append(_process_snapshot(pid))
         except (psutil.AccessDenied, psutil.NoSuchProcess, psutil.ZombieProcess):
             continue
-
-    processes.sort(key=lambda item: item.pid)
-    truncated = len(processes) > limit
+        if len(processes) > limit:
+            break
     return ProcessListResult(
-        request_id=request_id,
-        processes=processes[:limit],
-        truncated=truncated,
+        request_id=request_id, processes=processes[:limit],
+        truncated=len(processes) > limit,
     )
 
 
@@ -111,33 +133,7 @@ async def list_processes(request_id: str, limit: int) -> ProcessListResult:
 
 def _process_info_sync(request_id: str, pid: int) -> ProcessInfoResult:
     try:
-        process = psutil.Process(pid)
-        create_time_ms = round(process.create_time() * 1000)
-        with process.oneshot():
-            name = process.name()
-            try:
-                username = process.username()
-            except psutil.AccessDenied:
-                username = None
-            try:
-                status = process.status()
-            except psutil.AccessDenied:
-                status = None
-            try:
-                memory_rss = process.memory_info().rss
-            except psutil.AccessDenied:
-                memory_rss = None
-        return ProcessInfoResult(
-            request_id=request_id,
-            process=ProcessInfo(
-                pid=pid,
-                create_time_ms=create_time_ms,
-                name=name,
-                username=username,
-                status=status,
-                memory_rss=memory_rss,
-            ),
-        )
+        return ProcessInfoResult(request_id=request_id, process=_process_snapshot(pid))
     except psutil.NoSuchProcess:
         return ProcessInfoResult(
             request_id=request_id, rejected=True, error="process no longer exists"

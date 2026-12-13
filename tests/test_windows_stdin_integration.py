@@ -48,6 +48,8 @@ async def test_opt_in_stdin_session_round_trip() -> None:
         result = await manager.write_input("input", sid, text)
         assert not result.rejected, result.error
         assert result.accepted_bytes == len(text.encode("utf-8"))
+        assert result.delivery_status == "complete"
+        assert result.requested_bytes == result.accepted_bytes
         # Test a second request and ensure input is treated purely as text.
         literal = "Get-Process; exit\n"
         result = await manager.write_input("literal", sid, literal)

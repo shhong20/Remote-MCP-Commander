@@ -26,6 +26,8 @@ class FakeProcessInfoWebSocket:
                     username="ubuntu",
                     status="sleeping",
                     memory_rss=4096,
+                    parent_pid=1, thread_count=2, memory_vms=8192,
+                    cpu_user_seconds=1.5, cpu_system_seconds=0.25, elapsed_seconds=20,
                 ),
             )
         )
@@ -57,6 +59,9 @@ async def test_gateway_reads_one_process_with_capability(
     assert result.process is not None
     assert result.process.pid == 4242
     assert result.process.create_time_ms == 123456789
+    assert result.process.parent_pid == 1 and result.process.thread_count == 2
+    assert result.process.memory_vms == 8192 and result.process.cpu_user_seconds == 1.5
+    assert result.process.cpu_system_seconds == 0.25 and result.process.elapsed_seconds == 20
     assert websocket.payloads[0]["type"] == "process_info_request"
     assert websocket.payloads[0]["pid"] == 4242
 

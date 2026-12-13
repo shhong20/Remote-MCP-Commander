@@ -13,8 +13,10 @@ from pathlib import Path
 
 from remote_mcp_commander.agent.env_policy import merge_command_env
 from remote_mcp_commander.agent.file_ops import resolve_allowed_directory
-from remote_mcp_commander.agent.output_lines import wait_for_line_page
+from remote_mcp_commander.agent.input_receipt import input_receipt
+from remote_mcp_commander.agent.output_lines import wait_for_line_page, wait_for_output_progress
 from remote_mcp_commander.agent.platform_adapter import native_adapter
+from remote_mcp_commander.agent.session_diagnostics import session_diagnostics
 from remote_mcp_commander.agent.system_ops import process_create_time_ms, process_signal_value
 from remote_mcp_commander.policy import TRUSTED_GENERIC_EXEC_PATH, validate_pty_argv
 from remote_mcp_commander.protocol import (
@@ -109,6 +111,14 @@ class PtySessionManager:
         self._sessions: dict[str, _PtySession] = {}
         self._lock = asyncio.Lock()
 
+    @staticmethod
+    def _diagnostics(session: _PtySession) -> dict:
+        phase, input_state = session_diagnostics(
+            session.state, input_enabled=True,
+            finishing=session.cancel_requested or session.process.returncode is not None,
+        )
+        return {"lifecycle_phase": phase, "input_state": input_state}
+
     def _snapshot(self, request_id: str, session: _PtySession) -> PtySessionSnapshot:
         return PtySessionSnapshot(
             request_id=request_id,
@@ -117,6 +127,7 @@ class PtySessionManager:
             pid=session.process.pid,
             create_time_ms=session.create_time_ms,
             state=session.state,
+            **self._diagnostics(session),
             cwd=session.cwd,
             columns=session.columns,
             rows=session.rows,
@@ -361,6 +372,11 @@ class PtySessionManager:
             except TimeoutError:
                 reader.cancel()
                 await asyncio.gather(reader, return_exceptions=True)
+                session.output_truncated = True
+                if terminal_state == "completed":
+                    terminal_state = "failed"
+                message = "PTY output drain timed out; descendant cleanup not confirmed"
+                terminal_error = f"{terminal_error}; {message}" if terminal_error else message
             except Exception as exc:
                 if terminal_state == "completed":
                     terminal_state = "failed"
@@ -386,6 +402,7 @@ class PtySessionManager:
                 pid=session.process.pid,
                 create_time_ms=session.create_time_ms,
                 state=session.state,
+                **self._diagnostics(session),
                 cwd=session.cwd,
                 started_at=session.started_at,
                 finished_at=session.finished_at,
@@ -403,7 +420,7 @@ class PtySessionManager:
         return self._snapshot(request_id, session)
 
     async def output(
-        self, request_id: str, session_id: str, *, offset: int, max_chars: int
+        self, request_id: str, session_id: str, *, offset: int, max_chars: int, wait_ms: int = 0
     ) -> PtySessionOutput:
         session = self._sessions.get(session_id)
         if session is None:
@@ -424,12 +441,19 @@ class PtySessionManager:
                 rejected=True,
                 error="PTY output offset exceeds retained output",
             )
+        waited, timed_out = await wait_for_output_progress(
+            lambda: session.state != "running" or len(session.output) > offset
+            or session.output_truncated, wait_ms=wait_ms,
+        )
         output = session.output[offset : offset + max_chars]
         return PtySessionOutput(
             request_id=request_id,
             session_id=session_id,
             state=session.state,
             output=output,
+            retained_chars=len(session.output),
+            eof=session.state != "running" and offset + len(output) >= len(session.output),
+            waited_ms=waited, wait_timed_out=timed_out,
             next_offset=offset + len(output),
             output_truncated=session.output_truncated,
             error=session.error,
@@ -536,6 +560,8 @@ class PtySessionManager:
         )
 
     async def input(self, request_id: str, session_id: str, data: str) -> PtySessionInputResult:
+        encoded = data.encode("utf-8")
+        requested = len(encoded)
         session = self._sessions.get(session_id)
         if session is None:
             return PtySessionInputResult(
@@ -543,6 +569,7 @@ class PtySessionManager:
                 session_id=session_id,
                 rejected=True,
                 error="PTY session not found",
+                **input_receipt(requested),
             )
         if session.state != "running":
             return PtySessionInputResult(
@@ -550,14 +577,15 @@ class PtySessionManager:
                 session_id=session_id,
                 rejected=True,
                 error="PTY session is not running",
+                **input_receipt(requested),
             )
-        encoded = data.encode("utf-8")
         if len(encoded) > self.max_input_bytes:
             return PtySessionInputResult(
                 request_id=request_id,
                 session_id=session_id,
                 rejected=True,
                 error="PTY input exceeds byte limit",
+                **input_receipt(requested),
             )
         try:
             written = os.write(session.master_fd, encoded)
@@ -567,6 +595,7 @@ class PtySessionManager:
                 session_id=session_id,
                 rejected=True,
                 error="PTY input would block",
+                **input_receipt(requested),
             )
         except OSError:
             return PtySessionInputResult(
@@ -574,11 +603,12 @@ class PtySessionManager:
                 session_id=session_id,
                 rejected=True,
                 error="PTY input failed",
+                **input_receipt(requested),
             )
         return PtySessionInputResult(
             request_id=request_id,
             session_id=session_id,
-            accepted_bytes=written,
+            **input_receipt(requested, written),
         )
 
     async def resize(

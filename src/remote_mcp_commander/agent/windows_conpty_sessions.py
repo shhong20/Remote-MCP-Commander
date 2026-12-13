@@ -6,6 +6,9 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+from remote_mcp_commander.agent.input_receipt import input_receipt
+from remote_mcp_commander.agent.output_lines import wait_for_output_progress
+from remote_mcp_commander.agent.session_diagnostics import session_diagnostics
 from remote_mcp_commander.agent.windows_conpty_async import (
     LocalAsyncConPty,
     LocalConPtySessionManager,
@@ -67,6 +70,14 @@ class WindowsPtySessionManager:
             rejected=True, error=error, error_code=error_code,
         )
 
+    @staticmethod
+    def _diagnostics(session, view) -> dict:
+        phase, input_state = session_diagnostics(
+            protocol_state(view), input_enabled=session.accepts_input,
+            starting=view.state == "starting", finishing=view.state == "closing",
+        )
+        return {"lifecycle_phase": phase, "input_state": input_state}
+
     async def status(self, request_id: str, session_id: str) -> PtySessionSnapshot:
         session = self._sessions.get(session_id)
         if session is None:
@@ -76,6 +87,7 @@ class WindowsPtySessionManager:
         return PtySessionSnapshot(
             request_id=request_id, session_id=session_id, executable=session.profile,
             pid=view.pid, state=state, columns=view.columns, rows=view.rows,
+            **self._diagnostics(session, view),
             started_at=session.started_at, returncode=view.returncode, output=view.text,
             output_truncated=view.truncated, error=view.error,
             error_code="execution_timeout" if state == "timed_out" else None,
@@ -135,7 +147,7 @@ class WindowsPtySessionManager:
             return self._reject(request_id, session_id, str(exc))
 
     async def output(
-        self, request_id: str, session_id: str, *, offset: int, max_chars: int,
+        self, request_id: str, session_id: str, *, offset: int, max_chars: int, wait_ms: int = 0,
     ) -> PtySessionOutput:
         session = self._sessions.get(session_id)
         if session is None:
@@ -146,7 +158,15 @@ class WindowsPtySessionManager:
         request = PtySessionOutputRequest(
             request_id=request_id, session_id=session_id, offset=offset, max_chars=max_chars,
         )
-        return conpty_output(request, session.native.snapshot())
+        def ready():
+            view = session.native.snapshot()
+            return (offset != len(view.text) or view.truncated
+                    or protocol_state(view) != "running")
+
+        waited, timed_out = await wait_for_output_progress(ready, wait_ms=wait_ms)
+        return conpty_output(request, session.native.snapshot()).model_copy(
+            update={"waited_ms": waited, "wait_timed_out": timed_out},
+        )
 
     async def output_lines(
         self, request_id: str, session_id: str, *, offset: int, max_lines: int,
@@ -165,22 +185,34 @@ class WindowsPtySessionManager:
         return await conpty_output_lines(request, session.native.snapshot)
 
     async def input(self, request_id: str, session_id: str, data: str) -> PtySessionInputResult:
+        encoded = data.encode("utf-8")
+        requested = len(encoded)
         fields = dict(request_id=request_id, session_id=session_id)
         session = self._sessions.get(session_id)
         if session is None or not session.accepts_input:
-            return PtySessionInputResult(**fields, rejected=True, error="PTY input not allowed")
+            return PtySessionInputResult(
+                **fields, **input_receipt(requested), rejected=True, error="PTY input not allowed",
+            )
+        if not encoded or len(encoded) > min(self.settings.pty_input_max_bytes, 16384):
+            return PtySessionInputResult(
+                **fields, **input_receipt(requested), rejected=True,
+                error="PTY input exceeds byte bounds",
+            )
         try:
-            encoded = data.encode("utf-8")
-            if not encoded or len(encoded) > min(self.settings.pty_input_max_bytes, 16384):
-                raise ValueError("PTY input exceeds byte bounds")
             result = await session.native.write_input(encoded)
             rejected = result.closed or result.timed_out
             return PtySessionInputResult(
-                **fields, accepted_bytes=result.accepted_bytes, rejected=rejected,
+                **fields,
+                **input_receipt(requested, result.accepted_bytes, timed_out=result.timed_out),
+                rejected=rejected,
                 error="PTY input closed or timed out" if rejected else None,
             )
         except (OSError, ValueError, RuntimeError) as exc:
-            return PtySessionInputResult(**fields, rejected=True, error=type(exc).__name__)
+            return PtySessionInputResult(
+                **fields, **input_receipt(requested, timed_out=isinstance(exc, TimeoutError),
+                                         uncertain=True),
+                rejected=True, error=f"{type(exc).__name__}; delivery uncertain",
+            )
 
     async def resize(
         self, request_id: str, session_id: str, *, columns: int, rows: int,
@@ -236,6 +268,7 @@ class WindowsPtySessionManager:
             result.append(RuntimeSessionInfo(
                 session_id=identifier, kind="pty", executable=session.profile, pid=view.pid,
                 state=state, started_at=session.started_at, returncode=view.returncode,
+                **self._diagnostics(session, view),
                 timeout_s=self.settings.pty_timeout_s, output_chars=len(view.text),
                 output_truncated=view.truncated,
             ))

@@ -260,11 +260,15 @@ async def test_command_session_listing_filters_running_and_completed(tmp_path: P
     assert [item.session_id for item in active] == [running_id]
     assert active[0].kind == "command"
     assert active[0].state == "running"
+    assert active[0].lifecycle_phase == "running"
+    assert active[0].input_state == "enabled"
 
     all_infos = await manager.list_infos(include_completed=True)
     by_id = {item.session_id: item for item in all_infos}
     assert set(by_id) == {completed_id, running_id}
     assert by_id[completed_id].state == "completed"
+    assert by_id[completed_id].lifecycle_phase == "finished"
+    assert by_id[completed_id].input_state == "closed"
     assert by_id[completed_id].output_chars == len("done\n")
     await manager.cancel_all()
 
@@ -280,13 +284,17 @@ async def test_command_session_accepts_stdin_until_explicit_eof(tmp_path: Path) 
     started = await manager.start("start", session_id, ["uptime"])
     assert started.state == "running"
 
+    assert started.lifecycle_phase == "running" and started.input_state == "enabled"
+
     first = await manager.write_input("input-1", session_id, "hello\n")
     second = await manager.write_input("input-2", session_id, "world\n")
     assert first.accepted_bytes == len(b"hello\n")
+    assert first.delivery_status == "complete" and first.requested_bytes == 6
     assert second.accepted_bytes == len(b"world\n")
 
     closed = await manager.close_stdin("close", session_id)
     assert closed.closed is True
+    assert (await manager.status("closed", session_id)).input_state == "closed"
     result = await wait_terminal(manager, session_id)
     assert result.state == "completed"
     assert result.stdout == "got:hello\nworld\n"
@@ -614,3 +622,88 @@ async def test_command_session_context_diagnostics(tmp_path, monkeypatch):
     assert result.rejected and result.error_code == "invalid_execution_context"
     launch.assert_not_awaited()
     assert (await manager.status("r", sid)).error == "session not found"
+
+
+@pytest.mark.asyncio
+async def test_char_wait_returns_partial_prompt_and_incremental_offsets(tmp_path: Path):
+    make_fake_uptime(tmp_path, "import sys\nprint('한글>', end='', flush=True)\nsys.stdin.read()\n")
+    manager = make_manager(exec_search_path=str(tmp_path), timeout_s=5)
+    sid = "f" * 32
+    await manager.start("start", sid, ["uptime"])
+    try:
+        first = await manager.output(
+            "first", sid, stdout_offset=0, stderr_offset=0, max_chars=100, wait_ms=1000,
+        )
+        assert first.stdout == "한글>" and first.next_stdout_offset == 3
+        assert first.stdout_retained_chars == 3 and not first.stdout_eof
+        assert not first.wait_timed_out
+        idle = await manager.output(
+            "idle", sid, stdout_offset=3, stderr_offset=0, max_chars=100, wait_ms=40,
+        )
+        assert idle.stdout == "" and idle.wait_timed_out
+        await manager.close_stdin("close", sid)
+        end = await manager.output(
+            "end", sid, stdout_offset=3, stderr_offset=0, max_chars=100, wait_ms=1000,
+        )
+        assert end.stdout_eof and end.stderr_eof and not end.wait_timed_out
+    finally:
+        await manager.cancel_all()
+
+
+@pytest.mark.asyncio
+async def test_stalled_reader_cleanup_marks_only_affected_stream():
+    import asyncio
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    manager = make_manager()
+    transport = Mock()
+    pipe = transport.get_pipe_transport.return_value
+    session = SimpleNamespace(
+        process=SimpleNamespace(_transport=transport),
+        stdout_truncated=False, stderr_truncated=False,
+    )
+    complete = asyncio.create_task(asyncio.sleep(0))
+    stalled = asyncio.create_task(asyncio.Event().wait())
+    result = await asyncio.wait_for(manager._wait_readers(session, complete, stalled), 3)
+    assert "descendant cleanup not confirmed" in result
+    assert session.stderr_truncated and not session.stdout_truncated
+    assert complete.done() and stalled.cancelled()
+    transport.get_pipe_transport.assert_called_once_with(2)
+    pipe.close.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_disconnect_reaps_fixture_child_and_parent(tmp_path: Path):
+    import asyncio
+
+    make_fake_uptime(
+        tmp_path,
+        "import signal, subprocess, sys\n"
+        "child = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(10)'])\n"
+        "def stop(*args):\n"
+        "    child.wait(timeout=3)\n"
+        "    raise SystemExit(0)\n"
+        "signal.signal(signal.SIGTERM, stop)\n"
+        "print(child.pid, flush=True)\n"
+        "child.wait()\n",
+    )
+    manager = make_manager(timeout_s=15, exec_search_path=str(tmp_path))
+    sid = "c" * 32
+    started = await manager.start("start", sid, ["uptime"])
+    try:
+        async with asyncio.timeout(3):
+            while True:
+                view = await manager.status("status", sid)
+                if view.stdout.strip():
+                    break
+                await asyncio.sleep(0.02)
+        parent = psutil.Process(started.pid)
+        child = psutil.Process(int(view.stdout.strip()))
+        assert child.ppid() == parent.pid
+        await asyncio.wait_for(manager.cancel_all(), timeout=5)
+        end = await manager.status("status", sid)
+        assert end.state == "cancelled" and end.finished_at is not None
+        assert not parent.is_running() and not child.is_running()
+    finally:
+        await manager.cancel_all()

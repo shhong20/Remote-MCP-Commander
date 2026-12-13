@@ -405,6 +405,7 @@ class GatewayClient:
         stdout_offset: int = 0,
         stderr_offset: int = 0,
         max_chars: int = 8192,
+        wait_ms: int = 0,
     ) -> CommandSessionOutput:
         payload = await self._request(
             "POST",
@@ -412,8 +413,9 @@ class GatewayClient:
             json_body={
                 "stdout_offset": stdout_offset,
                 "stderr_offset": stderr_offset,
-                "max_chars": max_chars,
+                "max_chars": max_chars, "wait_ms": wait_ms,
             },
+            timeout_s=max(self.settings.mcp_gateway_timeout_s, wait_ms / 1000 + 3),
         )
         return CommandSessionOutput.model_validate(payload)
 
@@ -506,11 +508,13 @@ class GatewayClient:
         *,
         offset: int = 0,
         max_chars: int = 8192,
+        wait_ms: int = 0,
     ) -> PtySessionOutput:
         payload = await self._request(
             "POST",
             f"/api/v1/agents/{agent_id}/pty/sessions/{session_id}/output",
-            json_body={"offset": offset, "max_chars": max_chars},
+            json_body={"offset": offset, "max_chars": max_chars, "wait_ms": wait_ms},
+            timeout_s=max(self.settings.mcp_gateway_timeout_s, wait_ms / 1000 + 3),
         )
         return PtySessionOutput.model_validate(payload)
 

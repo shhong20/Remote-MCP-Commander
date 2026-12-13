@@ -513,6 +513,9 @@ async def agent_loop() -> None:
 
                         if message_type == "command_session_output_request":
                             request = CommandSessionOutputRequest.model_validate(payload)
+                            if request.wait_ms:
+                                await line_waits.submit_chars(request, websocket.send)
+                                continue
                             result = await sessions.output(
                                 request.request_id,
                                 request.session_id,
@@ -600,6 +603,9 @@ async def agent_loop() -> None:
 
                         if message_type == "pty_session_output_request":
                             request = PtySessionOutputRequest.model_validate(payload)
+                            if request.wait_ms:
+                                await line_waits.submit_chars(request, websocket.send)
+                                continue
                             result = await pty_sessions.output(
                                 request.request_id,
                                 request.session_id,

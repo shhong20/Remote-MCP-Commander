@@ -725,14 +725,15 @@ def build_mcp(settings: Settings) -> MCPServer:
         stdout_offset: int = 0,
         stderr_offset: int = 0,
         max_chars: int = 8192,
+        wait_ms: int = 0,
     ) -> CommandSessionOutput:
-        """Read only new bounded output from a command session using character cursors."""
+        """Read bounded command output by character cursor; optionally wait up to 10 seconds."""
         return await GatewayClient(settings).command_session_output(
             agent_id,
             session_id,
             stdout_offset=stdout_offset,
             stderr_offset=stderr_offset,
-            max_chars=max_chars,
+            max_chars=max_chars, wait_ms=wait_ms,
         )
 
     @server.tool()
@@ -803,10 +804,11 @@ def build_mcp(settings: Settings) -> MCPServer:
         session_id: str,
         offset: int = 0,
         max_chars: int = 8192,
+        wait_ms: int = 0,
     ) -> PtySessionOutput:
-        """Read only new bounded PTY output using a character cursor."""
+        """Read bounded PTY output by character cursor; optionally wait up to 10 seconds."""
         return await GatewayClient(settings).pty_session_output(
-            agent_id, session_id, offset=offset, max_chars=max_chars
+            agent_id, session_id, offset=offset, max_chars=max_chars, wait_ms=wait_ms
         )
 
     @server.tool()

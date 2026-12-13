@@ -1807,6 +1807,12 @@ class ProcessInfo(BaseModel):
     username: str | None = None
     status: str | None = None
     memory_rss: int | None = None
+    parent_pid: int | None = Field(default=None, ge=0)
+    thread_count: int | None = Field(default=None, ge=0)
+    memory_vms: int | None = Field(default=None, ge=0)
+    cpu_user_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    cpu_system_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    elapsed_seconds: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
 
 class ProcessInfoRequest(BaseModel):
@@ -2478,6 +2484,8 @@ class AuditVerificationResult(BaseModel):
 
 
 CommandSessionState = Literal["running", "completed", "cancelled", "timed_out", "failed"]
+SessionLifecyclePhase = Literal["starting", "running", "finishing", "finished"]
+SessionInputState = Literal["enabled", "disabled", "closed", "unavailable"]
 RuntimeSessionKind = Literal["command", "pty"]
 RuntimeSessionFilter = Literal["all", "command", "pty"]
 
@@ -2489,6 +2497,8 @@ class RuntimeSessionInfo(BaseModel):
     pid: int | None = None
     create_time_ms: int | None = None
     state: CommandSessionState
+    lifecycle_phase: SessionLifecyclePhase | None = None
+    input_state: SessionInputState | None = None
     cwd: str | None = None
     timeout_s: float | None = None
     started_at: datetime | None = None
@@ -2577,6 +2587,7 @@ class CommandSessionOutputRequest(BaseModel):
     stdout_offset: int = Field(default=0, ge=0)
     stderr_offset: int = Field(default=0, ge=0)
     max_chars: int = Field(default=8192, ge=1, le=65_536)
+    wait_ms: int = Field(default=0, ge=0, le=10_000)
 
 
 CommandOutputStream = Literal["stdout", "stderr"]
@@ -2604,6 +2615,9 @@ class CommandSessionInputResult(BaseModel):
     request_id: str
     session_id: str = Field(pattern=SESSION_ID_PATTERN)
     accepted_bytes: int = 0
+    requested_bytes: int | None = Field(default=None, ge=0)
+    delivery_status: Literal["complete", "partial", "not_sent", "uncertain"] | None = None
+    timed_out: bool | None = None
     rejected: bool = False
     error: str | None = None
 
@@ -2637,6 +2651,8 @@ class CommandSessionSnapshot(BaseModel):
     pid: int | None = None
     create_time_ms: int | None = None
     state: CommandSessionState
+    lifecycle_phase: SessionLifecyclePhase | None = None
+    input_state: SessionInputState | None = None
     cwd: str | None = None
     timeout_s: float | None = None
     started_at: datetime | None = None
@@ -2663,6 +2679,12 @@ class CommandSessionOutput(BaseModel):
     next_stderr_offset: int = 0
     stdout_truncated: bool = False
     stderr_truncated: bool = False
+    stdout_retained_chars: int | None = Field(default=None, ge=0)
+    stderr_retained_chars: int | None = Field(default=None, ge=0)
+    stdout_eof: bool | None = None
+    stderr_eof: bool | None = None
+    waited_ms: int = Field(default=0, ge=0)
+    wait_timed_out: bool = False
     rejected: bool = False
     error: str | None = None
 
@@ -2717,6 +2739,7 @@ class CommandSessionOutputBody(BaseModel):
     stdout_offset: int = Field(default=0, ge=0)
     stderr_offset: int = Field(default=0, ge=0)
     max_chars: int = Field(default=8192, ge=1, le=65_536)
+    wait_ms: int = Field(default=0, ge=0, le=10_000)
 
 
 class PtySessionStartRequest(BaseModel):
@@ -2764,6 +2787,7 @@ class PtySessionOutputRequest(BaseModel):
     session_id: str = Field(pattern=SESSION_ID_PATTERN)
     offset: int = Field(default=0, ge=0)
     max_chars: int = Field(default=8192, ge=1, le=65_536)
+    wait_ms: int = Field(default=0, ge=0, le=10_000)
 
 
 class PtySessionLineOutputRequest(BaseModel):
@@ -2789,6 +2813,8 @@ class PtySessionSnapshot(BaseModel):
     pid: int | None = None
     create_time_ms: int | None = None
     state: CommandSessionState
+    lifecycle_phase: SessionLifecyclePhase | None = None
+    input_state: SessionInputState | None = None
     cwd: str | None = None
     columns: int = 80
     rows: int = 24
@@ -2811,6 +2837,10 @@ class PtySessionOutput(BaseModel):
     output: str = ""
     next_offset: int = 0
     output_truncated: bool = False
+    retained_chars: int | None = Field(default=None, ge=0)
+    eof: bool | None = None
+    waited_ms: int = Field(default=0, ge=0)
+    wait_timed_out: bool = False
     rejected: bool = False
     error: str | None = None
 
@@ -2838,6 +2868,9 @@ class PtySessionInputResult(BaseModel):
     request_id: str
     session_id: str = Field(pattern=SESSION_ID_PATTERN)
     accepted_bytes: int = 0
+    requested_bytes: int | None = Field(default=None, ge=0)
+    delivery_status: Literal["complete", "partial", "not_sent", "uncertain"] | None = None
+    timed_out: bool | None = None
     rejected: bool = False
     error: str | None = None
 
@@ -2883,6 +2916,7 @@ class PtySessionResizeBody(BaseModel):
 class PtySessionOutputBody(BaseModel):
     offset: int = Field(default=0, ge=0)
     max_chars: int = Field(default=8192, ge=1, le=65_536)
+    wait_ms: int = Field(default=0, ge=0, le=10_000)
 
 
 class PtySessionLineOutputBody(BaseModel):
