@@ -372,6 +372,11 @@ class PtySessionManager:
             except TimeoutError:
                 reader.cancel()
                 await asyncio.gather(reader, return_exceptions=True)
+                session.output_truncated = True
+                if terminal_state == "completed":
+                    terminal_state = "failed"
+                message = "PTY output drain timed out; descendant cleanup not confirmed"
+                terminal_error = f"{terminal_error}; {message}" if terminal_error else message
             except Exception as exc:
                 if terminal_state == "completed":
                     terminal_state = "failed"
